@@ -135,6 +135,81 @@ fn sigterm_and_sighup_are_caught_for_the_event_loop() {
 }
 
 #[cfg(unix)]
+#[test]
+fn the_shortest_input_poll_is_not_zero() {
+    assert!(!crate::terminal::SHORTEST_POLL.is_zero());
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_the_terminal_ends_the_input_loop() {
+    use crate::terminal::{install_shutdown_signals, take_shutdown_signal};
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use std::io::Read;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const CHILD: &str = "NEVI_TEST_HANGUP_CHILD";
+    const READY: &str = "hangup-child-ready";
+
+    if std::env::var_os(CHILD).is_some() {
+        let (quiet, _writer) = pipe();
+        let mut terminal = Terminal::new_for_test(Box::new(SharedOutput::default()));
+        terminal.hangup_probe = Some(probe_on(quiet));
+        install_shutdown_signals();
+        println!("{READY}");
+        while take_shutdown_signal().is_none()
+            && terminal.poll_key(Duration::from_millis(16)).is_ok()
+        {}
+        let _ = terminal.poll_key(Duration::from_millis(16));
+        return;
+    }
+
+    let (_, name) = concat!(module_path!(), "::closing_the_terminal_ends_the_input_loop")
+        .split_once("::")
+        .unwrap();
+    let mut command = CommandBuilder::new(std::env::current_exe().unwrap());
+    command.args(["--exact", name, "--nocapture"]);
+    command.env(CHILD, "1");
+    let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    let mut child = pair.slave.spawn_command(command).unwrap();
+    drop(pair.slave);
+
+    let (ready_tx, ready_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut seen = Vec::new();
+        let mut buf = [0; 256];
+        while let Ok(read @ 1..) = reader.read(&mut buf) {
+            seen.extend_from_slice(&buf[..read]);
+            if String::from_utf8_lossy(&seen).contains(READY) {
+                drop(reader);
+                let _ = ready_tx.send(());
+                break;
+            }
+        }
+    });
+    let ready = ready_rx.recv_timeout(Duration::from_secs(10));
+    thread::sleep(Duration::from_millis(200));
+    drop(pair.master);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut exited = false;
+    while ready.is_ok() && !exited && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+        exited = matches!(child.try_wait(), Ok(Some(_)));
+    }
+    if !exited {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    ready.expect("the child never became ready");
+    assert!(exited, "the child outlived its terminal");
+}
+
+#[cfg(unix)]
 fn pipe() -> (std::fs::File, std::fs::File) {
     use std::os::fd::FromRawFd;
     let mut fds = [0; 2];

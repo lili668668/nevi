@@ -1309,6 +1309,14 @@ enum PartialRenderKind {
     EditorRowsAndStatusLine(Vec<usize>),
 }
 
+/// Shortest wait passed to `event::poll`. Not zero on Unix, where crossterm's
+/// `use-dev-tty` source neither reads nor checks buffered events with a zero timeout.
+const SHORTEST_POLL: std::time::Duration = if cfg!(unix) {
+    std::time::Duration::from_micros(100)
+} else {
+    std::time::Duration::ZERO
+};
+
 impl Terminal {
     pub fn new() -> anyhow::Result<Self> {
         Self::new_with_writer(Box::new(io::stdout()), ScreenTarget::Stdout)
@@ -6131,22 +6139,22 @@ impl Terminal {
     #[allow(dead_code)]
     pub fn poll_key(&self, timeout: std::time::Duration) -> anyhow::Result<bool> {
         let Some(probe) = self.hangup_probe.as_ref() else {
-            return Ok(event::poll(timeout)?);
+            return Ok(event::poll(timeout.max(SHORTEST_POLL))?);
         };
         // Once the tty hangs up, crossterm's read loop spins forever instead
         // of returning, so it is only asked once the tty is known to be alive.
         probe.check(std::time::Duration::ZERO)?;
         if !probe.usable() {
-            return Ok(event::poll(timeout)?);
+            return Ok(event::poll(timeout.max(SHORTEST_POLL))?);
         }
-        if event::poll(std::time::Duration::ZERO)? {
+        if event::poll(SHORTEST_POLL)? {
             return Ok(true);
         }
         if timeout.is_zero() {
             return Ok(false);
         }
         probe.check(timeout)?;
-        Ok(event::poll(std::time::Duration::ZERO)?)
+        Ok(event::poll(SHORTEST_POLL)?)
     }
 }
 

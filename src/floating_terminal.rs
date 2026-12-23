@@ -27,7 +27,7 @@ use crossterm::{
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
 /// Terminal buffer size (scrollback)
@@ -42,6 +42,7 @@ const MAX_TITLE_LEN: usize = 120;
 const VISIBLE_OUTPUT_CHUNK_BYTES: usize = 256 * 1024;
 const BACKGROUND_OUTPUT_CHUNK_BYTES: usize = 32 * 1024;
 const MOUSE_SCROLL_LINES: i32 = 3;
+const MAX_PENDING_OUTPUT_BYTES: usize = 1024 * 1024;
 
 fn shell_supports_login_arg(shell: &str) -> bool {
     let shell_name = Path::new(shell)
@@ -512,6 +513,75 @@ impl Default for TerminalCell {
     }
 }
 
+#[derive(Default)]
+struct OutputState {
+    bytes: Vec<u8>,
+    closed: bool,
+    limit_lifted: bool,
+}
+
+/// PTY output waiting for the UI thread. A full buffer blocks the reader thread,
+/// so the program blocks on write as it would in a normal terminal.
+#[derive(Default)]
+struct OutputBuffer {
+    state: Mutex<OutputState>,
+    drained: Condvar,
+}
+
+impl OutputBuffer {
+    fn lock(&self) -> MutexGuard<'_, OutputState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Append `data`, waiting while the buffer is full. A closed buffer discards it.
+    fn push(&self, data: &[u8]) {
+        let mut state = self.lock();
+        while !state.closed && !state.limit_lifted && state.bytes.len() >= MAX_PENDING_OUTPUT_BYTES
+        {
+            state = self
+                .drained
+                .wait(state)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        if !state.closed {
+            state.bytes.extend_from_slice(data);
+        }
+    }
+
+    /// Remove up to `max_bytes` from the front and wake the reader.
+    fn take(&self, max_bytes: usize) -> Vec<u8> {
+        let mut state = self.lock();
+        let data = if state.bytes.len() <= max_bytes {
+            std::mem::take(&mut state.bytes)
+        } else {
+            let remaining = state.bytes.split_off(max_bytes);
+            std::mem::replace(&mut state.bytes, remaining)
+        };
+        self.drained.notify_all();
+        data
+    }
+
+    /// Run `write` with the limit lifted: a program blocked on a full buffer may
+    /// not read its input until its output moves again.
+    fn without_limit<T>(&self, write: impl FnOnce() -> T) -> T {
+        self.lock().limit_lifted = true;
+        self.drained.notify_all();
+        let result = write();
+        self.lock().limit_lifted = false;
+        result
+    }
+
+    /// Drop the pending bytes, discard later ones and release a waiting reader.
+    fn close(&self) {
+        let mut state = self.lock();
+        state.closed = true;
+        state.bytes = Vec::new();
+        self.drained.notify_all();
+    }
+}
+
 /// One PTY-backed terminal session.
 struct TerminalSession {
     id: usize,
@@ -538,7 +608,7 @@ struct TerminalSession {
     /// Child process
     child: Option<Box<dyn Child + Send + Sync>>,
     /// Reader thread output buffer
-    output_buffer: Arc<Mutex<Vec<u8>>>,
+    output_buffer: Arc<OutputBuffer>,
     /// Terminal emulator responses that must be written back to the PTY
     pty_write_buffer: Arc<Mutex<Vec<u8>>>,
     /// OSC52 clipboard writes requested by terminal applications
@@ -581,7 +651,7 @@ impl TerminalSession {
             pty_master: None,
             pty_writer: None,
             child: None,
-            output_buffer: Arc::new(Mutex::new(Vec::new())),
+            output_buffer: Arc::new(OutputBuffer::default()),
             pty_write_buffer,
             clipboard_store_buffer,
             reader_thread: None,
@@ -654,6 +724,8 @@ impl TerminalSession {
 
         // Set up reader thread
         let mut reader = pair.master.try_clone_reader()?;
+        self.output_buffer.close();
+        self.output_buffer = Arc::new(OutputBuffer::default());
         let output_buffer = self.output_buffer.clone();
 
         let reader_handle = thread::spawn(move || {
@@ -661,11 +733,7 @@ impl TerminalSession {
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break, // EOF
-                    Ok(n) => {
-                        if let Ok(mut output) = output_buffer.lock() {
-                            output.extend_from_slice(&buf[..n]);
-                        }
-                    }
+                    Ok(n) => output_buffer.push(&buf[..n]),
                     Err(_) => break,
                 }
             }
@@ -678,9 +746,6 @@ impl TerminalSession {
         self.reader_thread = Some(reader_handle);
         self.process_exited = false;
 
-        if let Ok(mut output) = self.output_buffer.lock() {
-            output.clear();
-        }
         if let Ok(mut pending) = self.pty_write_buffer.lock() {
             pending.clear();
         }
@@ -735,7 +800,10 @@ impl TerminalSession {
     /// Send input to the terminal
     fn send_input(&mut self, data: &[u8]) {
         if let Some(ref mut writer) = self.pty_writer {
-            if writer.write_all(data).and_then(|_| writer.flush()).is_err() {
+            let written = self
+                .output_buffer
+                .without_limit(|| writer.write_all(data).and_then(|_| writer.flush()));
+            if written.is_err() {
                 self.mark_process_exited();
             }
         }
@@ -1277,21 +1345,10 @@ impl TerminalSession {
         }
 
         // Get output from buffer (recover from poisoned mutex if needed)
-        let data = {
-            let mut output = self
-                .output_buffer
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if output.is_empty() {
-                return process_exited;
-            }
-            if output.len() <= max_bytes {
-                std::mem::take(&mut *output)
-            } else {
-                let remaining = output.split_off(max_bytes);
-                std::mem::replace(&mut *output, remaining)
-            }
-        };
+        let data = self.output_buffer.take(max_bytes);
+        if data.is_empty() {
+            return process_exited;
+        }
 
         // Process the output bytes
         self.process_bytes(&data);
@@ -1428,6 +1485,7 @@ impl TerminalSession {
     /// Close the terminal (kill process)
     fn close(&mut self) {
         self.visible = false;
+        self.output_buffer.close();
 
         // Kill the child process first
         if let Some(ref mut child) = self.child {
@@ -2305,7 +2363,8 @@ fn strip_paste_markers(text: &str) -> String {
 mod tests {
     use super::*;
     use std::ffi::OsString;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
 
     struct TestWriter {
         data: Arc<Mutex<Vec<u8>>>,
@@ -3226,18 +3285,139 @@ mod tests {
     fn terminal_output_processing_respects_byte_budget() {
         let mut session =
             TerminalSession::new(1, "server".to_string(), 3, 20, PathBuf::from("/tmp"));
-        {
-            let mut output = session.output_buffer.lock().unwrap();
-            output.extend_from_slice(b"abcdef");
-        }
+        session.output_buffer.push(b"abcdef");
 
         assert!(session.process_output(3));
         assert_eq!(session.get_visible_lines(1, 20)[0], "abc");
-        assert_eq!(session.output_buffer.lock().unwrap().as_slice(), b"def");
+        assert_eq!(session.output_buffer.lock().bytes.as_slice(), b"def");
 
         assert!(session.process_output(3));
         assert_eq!(session.get_visible_lines(1, 20)[0], "abcdef");
-        assert!(session.output_buffer.lock().unwrap().is_empty());
+        assert!(session.output_buffer.lock().bytes.is_empty());
+    }
+
+    #[test]
+    fn full_output_buffer_blocks_the_writer_until_bytes_are_taken() {
+        const CHUNK: usize = 3000;
+        let filling = MAX_PENDING_OUTPUT_BYTES.div_ceil(CHUNK);
+        let chunks = filling * 2 + 1;
+        let expected: Vec<u8> = (0..chunks * CHUNK).map(|i| (i % 251) as u8).collect();
+        let buffer = Arc::new(OutputBuffer::default());
+        let (pushed_tx, pushed_rx) = mpsc::channel();
+        let writer = {
+            let buffer = buffer.clone();
+            let data = expected.clone();
+            thread::spawn(move || {
+                for chunk in data.chunks(CHUNK) {
+                    buffer.push(chunk);
+                    pushed_tx.send(()).unwrap();
+                }
+            })
+        };
+
+        for _ in 0..filling {
+            pushed_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        assert!(pushed_rx.recv_timeout(Duration::from_millis(100)).is_err());
+        assert_eq!(buffer.lock().bytes.len(), filling * CHUNK);
+
+        let mut received = Vec::new();
+        while received.len() < expected.len() {
+            assert!(buffer.lock().bytes.len() < MAX_PENDING_OUTPUT_BYTES + CHUNK);
+            let data = buffer.take(BACKGROUND_OUTPUT_CHUNK_BYTES);
+            if data.is_empty() {
+                pushed_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            received.extend(data);
+        }
+
+        writer.join().unwrap();
+        assert!(received == expected);
+    }
+
+    #[test]
+    fn closing_output_buffer_releases_the_writer_and_discards_later_output() {
+        let buffer = Arc::new(OutputBuffer::default());
+        buffer.push(&vec![b'a'; MAX_PENDING_OUTPUT_BYTES]);
+        let (done_tx, done_rx) = mpsc::channel();
+        {
+            let buffer = buffer.clone();
+            thread::spawn(move || {
+                buffer.push(b"blocked");
+                buffer.push(b"later");
+                done_tx.send(()).unwrap();
+            });
+        }
+        assert!(done_rx.recv_timeout(Duration::from_millis(100)).is_err());
+
+        buffer.close();
+
+        done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(buffer.take(usize::MAX).is_empty());
+    }
+
+    #[test]
+    fn input_write_lifts_the_output_limit_until_it_returns() {
+        struct WaitsForOutput(mpsc::Receiver<()>);
+
+        impl std::io::Write for WaitsForOutput {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .recv_timeout(Duration::from_secs(10))
+                    .map_err(std::io::Error::other)?;
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut session =
+            TerminalSession::new(1, "server".to_string(), 3, 20, PathBuf::from("/tmp"));
+        session
+            .output_buffer
+            .push(&vec![b'a'; MAX_PENDING_OUTPUT_BYTES]);
+        let (pushed_tx, pushed_rx) = mpsc::channel();
+        let buffer = session.output_buffer.clone();
+        thread::spawn(move || {
+            buffer.push(b"echo");
+            pushed_tx.send(()).unwrap();
+        });
+        session.pty_writer = Some(Box::new(WaitsForOutput(pushed_rx)));
+
+        session.send_input(b"paste");
+
+        assert!(!session.process_exited);
+        let (later_tx, later_rx) = mpsc::channel();
+        let buffer = session.output_buffer.clone();
+        thread::spawn(move || {
+            buffer.push(b"more");
+            later_tx.send(()).unwrap();
+        });
+        assert!(later_rx.recv_timeout(Duration::from_millis(100)).is_err());
+        session.output_buffer.close();
+        later_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_a_session_does_not_wait_on_a_reader_blocked_by_full_output() {
+        let mut session =
+            TerminalSession::new(1, "server".to_string(), 3, 20, PathBuf::from("/tmp"));
+        session
+            .output_buffer
+            .push(&vec![b'a'; MAX_PENDING_OUTPUT_BYTES]);
+        let buffer = session.output_buffer.clone();
+        session.reader_thread = Some(thread::spawn(move || buffer.push(b"blocked")));
+        let (closed_tx, closed_rx) = mpsc::channel();
+
+        thread::spawn(move || {
+            session.close();
+            closed_tx.send(()).unwrap();
+        });
+
+        closed_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     }
 
     #[test]
@@ -3443,10 +3623,7 @@ mod tests {
         terminal.resize(3, 20);
         let idx = terminal.ensure_active_index();
         terminal.sessions[idx].hide();
-        {
-            let mut output = terminal.sessions[idx].output_buffer.lock().unwrap();
-            output.extend_from_slice(b"background");
-        }
+        terminal.sessions[idx].output_buffer.push(b"background");
 
         assert!(!terminal.process_output());
         assert_eq!(terminal.get_visible_lines(1, 20)[0], "background");

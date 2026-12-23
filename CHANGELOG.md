@@ -62,6 +62,8 @@
 - On Windows, Copilot reported "Node.js not found" even with Node.js installed, unless `copilot.node_path` named the exact `node.exe`. Node.js is now found on `PATH` the same way as other commands, and `node_path` can also be written without the `.exe`, as in `C:/Program Files/nodejs/node`, or as just `node`. A `node_path` that cannot be found falls back to the Node.js on `PATH`. The Copilot language server is not found automatically on Windows yet when it comes from a Neovim plugin, so `copilot.server_path` still has to be set for it. macOS and Linux are not affected. (#123)
 - After a macro or a counted `@:` that switched buffers, such as one holding `:bn`, the buffer it left kept an undo group open, so the next edits there were undone together. Leaving a buffer now closes its open undo group. (#467)
 - Dot repeat after an arrow-key move in Insert mode repeats the text typed after the move. Verified against real Neovim. (#371)
+- Closing the terminal window or tmux pane when Nevi was started directly as its command, not from a shell, could leave Nevi running at full CPU. It now shuts down.
+- A program that prints faster than Nevi can draw in the floating terminal, such as `yes`, no longer makes memory grow without limit. It now waits at 1 MiB of undrawn output.
 
 - LSP rename now reports skipped edits to unopened files and leaves the file untouched when none of its edits apply. (#460)
 - LSP rename and code actions now skip and report edits with a reversed range or a line past the end of an open buffer. These edits could insert stray text and count toward the total. (#484)
