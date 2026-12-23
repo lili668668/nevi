@@ -32,6 +32,7 @@ macro_rules! terminal_print {
 }
 
 const THEME_PICKER_TITLE: &str = " Themes ";
+const THEME_PICKER_ROWS: usize = 10;
 
 /// Finder timings under `NEVI_PROFILE=1`. Opened once, so the path is never
 /// looked up again mid-session; unset otherwise, which keeps logging to one
@@ -4864,8 +4865,7 @@ impl Terminal {
             return Ok(());
         }
         let filtered_count = picker.filtered.len();
-        let max_visible = 10usize; // Max visible items
-        let visible_count = filtered_count.min(max_visible);
+        let visible_count = theme_picker_rows(picker);
         // +5 for: top border, search input, separator, help, bottom border
         let popup_height = (visible_count as u16 + 5).max(7);
 
@@ -5524,7 +5524,7 @@ impl Terminal {
 
         // Layout: top border, items list, separator, input line, bottom border
         // Height calculation: total height - 4 (top border, separator, input, bottom border)
-        let list_height = (win.height - 4) as usize;
+        let list_height = win.list_rows();
         let total_items = editor.finder.filtered.len();
         let scroll_offset = editor.finder.scroll_offset;
 
@@ -6183,6 +6183,17 @@ fn handle_references_picker_key(editor: &mut Editor, key: KeyEvent) {
             }
         }
 
+        (KeyModifiers::NONE, KeyCode::PageUp) => {
+            if let Some(ref mut picker) = editor.references_picker {
+                picker.move_page_up(lsp_pickers::reference_rows(picker));
+            }
+        }
+        (KeyModifiers::NONE, KeyCode::PageDown) => {
+            if let Some(ref mut picker) = editor.references_picker {
+                picker.move_page_down(lsp_pickers::reference_rows(picker));
+            }
+        }
+
         // Select and jump
         (KeyModifiers::NONE, KeyCode::Enter) => {
             if let Some(picker) = editor.references_picker.take() {
@@ -6226,6 +6237,17 @@ fn handle_code_actions_picker_key(editor: &mut Editor, key: KeyEvent) {
             }
         }
 
+        (KeyModifiers::NONE, KeyCode::PageUp) => {
+            if let Some(ref mut picker) = editor.code_actions_picker {
+                picker.move_page_up(lsp_pickers::action_rows(picker));
+            }
+        }
+        (KeyModifiers::NONE, KeyCode::PageDown) => {
+            if let Some(ref mut picker) = editor.code_actions_picker {
+                picker.move_page_down(lsp_pickers::action_rows(picker));
+            }
+        }
+
         // Apply selected action
         (KeyModifiers::NONE, KeyCode::Enter) => {
             if let Some(msg) = editor.apply_selected_code_action() {
@@ -6252,6 +6274,11 @@ fn handle_code_actions_picker_key(editor: &mut Editor, key: KeyEvent) {
 
         _ => {}
     }
+}
+
+/// Themes the picker lists at once.
+fn theme_picker_rows(picker: &crate::editor::ThemePicker) -> usize {
+    picker.filtered.len().min(THEME_PICKER_ROWS)
 }
 
 /// Preview the theme under the theme picker's selection.
@@ -6306,6 +6333,15 @@ fn handle_theme_picker_key(editor: &mut Editor, key: KeyEvent) {
         }
         (KeyModifiers::NONE, KeyCode::Char('j')) if is_normal_mode => {
             picker.move_down();
+            preview_selected_theme(editor);
+        }
+
+        (KeyModifiers::NONE, KeyCode::PageUp) => {
+            picker.move_page_up(theme_picker_rows(picker));
+            preview_selected_theme(editor);
+        }
+        (KeyModifiers::NONE, KeyCode::PageDown) => {
+            picker.move_page_down(theme_picker_rows(picker));
             preview_selected_theme(editor);
         }
 
@@ -6366,6 +6402,7 @@ fn handle_theme_picker_key(editor: &mut Editor, key: KeyEvent) {
 fn handle_markdown_preview_key(editor: &mut Editor, key: KeyEvent) {
     let visible_rows = Terminal::markdown_preview_visible_rows(editor).max(1);
     let half_page = (visible_rows / 2).max(1) as isize;
+    let page = visible_rows.saturating_sub(2).max(1) as isize;
 
     match (key.modifiers, key.code) {
         (KeyModifiers::NONE, KeyCode::Esc)
@@ -6382,6 +6419,12 @@ fn handle_markdown_preview_key(editor: &mut Editor, key: KeyEvent) {
         }
         (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
             editor.scroll_markdown_preview(-half_page, visible_rows)
+        }
+        (KeyModifiers::NONE, KeyCode::PageDown) => {
+            editor.scroll_markdown_preview(page, visible_rows)
+        }
+        (KeyModifiers::NONE, KeyCode::PageUp) => {
+            editor.scroll_markdown_preview(-page, visible_rows)
         }
         (KeyModifiers::NONE, KeyCode::Char('g')) => editor.jump_markdown_preview_to_top(),
         (KeyModifiers::SHIFT, KeyCode::Char('G')) | (KeyModifiers::NONE, KeyCode::Char('G')) => {
@@ -9386,15 +9429,19 @@ fn execute_visual_keymap_action(editor: &mut Editor, action: &LeaderAction) {
     }
 }
 
-fn finder_preview_scroll_amount(editor: &Editor) -> usize {
+/// Results the finder lists at once.
+fn finder_list_rows(editor: &Editor) -> usize {
     let preview_enabled = editor.finder.preview_enabled && editor.finder.mode_supports_preview();
-    let win = crate::finder::FloatingWindow::centered_with_preview(
+    crate::finder::FloatingWindow::centered_with_preview(
         editor.term_width,
         editor.term_height,
         preview_enabled,
-    );
-    let visible_rows = win.height.saturating_sub(4) as usize;
-    (visible_rows / 2).max(1)
+    )
+    .list_rows()
+}
+
+fn finder_preview_scroll_amount(editor: &Editor) -> usize {
+    (finder_list_rows(editor) / 2).max(1)
 }
 
 fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
@@ -9408,14 +9455,7 @@ fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
 
     // Helper to adjust scroll after navigation
     let adjust_scroll = |editor: &mut Editor| {
-        let preview_enabled =
-            editor.finder.preview_enabled && editor.finder.mode_supports_preview();
-        let win = crate::finder::FloatingWindow::centered_with_preview(
-            editor.term_width,
-            editor.term_height,
-            preview_enabled,
-        );
-        let list_height = (win.height - 4) as usize;
+        let list_height = finder_list_rows(editor);
         editor.finder.adjust_scroll(list_height);
     };
 
@@ -9506,6 +9546,19 @@ fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
         | (KeyModifiers::CONTROL, KeyCode::Char('j'))
         | (KeyModifiers::CONTROL, KeyCode::Char('n')) => {
             editor.finder.select_prev(); // Visually goes DOWN
+            adjust_scroll(editor);
+            selection_changed = true;
+        }
+
+        (KeyModifiers::NONE, KeyCode::PageUp) => {
+            let rows = finder_list_rows(editor);
+            editor.finder.select_next_page(rows);
+            adjust_scroll(editor);
+            selection_changed = true;
+        }
+        (KeyModifiers::NONE, KeyCode::PageDown) => {
+            let rows = finder_list_rows(editor);
+            editor.finder.select_prev_page(rows);
             adjust_scroll(editor);
             selection_changed = true;
         }
@@ -11150,6 +11203,7 @@ mod tests {
     mod hover;
     mod insert_paging;
     mod key_log;
+    mod list_paging;
     mod lsp_pickers;
     mod normal_interrupt;
     mod prompt_paging;

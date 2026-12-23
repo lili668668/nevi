@@ -1029,8 +1029,8 @@ fn main() -> anyhow::Result<()> {
 
                     let mut key_went_to_terminal = false;
                     if let Some(key) = key {
-                        // Ctrl-d / Ctrl-u page a hover that doesn't fit; any
-                        // other key closes it.
+                        // Ctrl-d / Ctrl-u and PageDown / PageUp page a hover
+                        // that doesn't fit; any other key closes it.
                         if nevi::terminal::scroll_hover(&mut editor, key) {
                             last_input_at = Some(Instant::now());
                             needs_redraw = true;

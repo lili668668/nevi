@@ -700,6 +700,8 @@ vim_default = true
             "Down" => Some("Down"),
             "Left" => Some("Left"),
             "Right" => Some("Right"),
+            "PageUp" => Some("PageUp"),
+            "PageDown" => Some("PageDown"),
             // The named editing keys the search prompt honours; a
             // KEYBINDINGS.md row for them is spelled `Home`, not `<Home>`.
             "Home" => Some("Home"),

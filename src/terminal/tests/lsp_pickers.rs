@@ -146,3 +146,99 @@ fn code_actions_are_numbered_and_tagged_and_a_digit_applies_one() {
 
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+fn press(editor: &mut Editor, code: KeyCode) {
+    handle_key(editor, KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+fn selections_after(
+    editor: &mut Editor,
+    code: KeyCode,
+    presses: usize,
+    selected: fn(&Editor) -> usize,
+) -> Vec<usize> {
+    (0..presses)
+        .map(|_| {
+            press(editor, code);
+            selected(editor)
+        })
+        .collect()
+}
+
+fn references_editor(name: &str, count: usize) -> (PathBuf, Editor) {
+    let path = temp_file(name, &"total\n".repeat(count));
+    let mut editor = editor_on(&path);
+    let uri = path_to_uri(&path);
+    editor.show_references_picker(
+        (0..count)
+            .map(|line| Location {
+                uri: uri.clone(),
+                line,
+                col: 0,
+            })
+            .collect(),
+    );
+    (path, editor)
+}
+
+fn selected_reference(editor: &Editor) -> usize {
+    editor.references_picker.as_ref().unwrap().selected
+}
+
+fn selected_action(editor: &Editor) -> usize {
+    editor.code_actions_picker.as_ref().unwrap().selected
+}
+
+#[test]
+fn page_keys_move_the_references_picker_by_the_rows_it_shows() {
+    let (path, mut editor) = references_editor("refs-page", 40);
+    let rows_on_screen = screen(&editor)
+        .iter()
+        .filter(|row| row.contains("main.go:"))
+        .count();
+
+    let down = selections_after(&mut editor, KeyCode::PageDown, 4, selected_reference);
+    let up = selections_after(&mut editor, KeyCode::PageUp, 4, selected_reference);
+
+    assert_eq!(rows_on_screen, 13);
+    assert_eq!(down, [13, 26, 39, 39]);
+    assert_eq!(up, [26, 13, 0, 0]);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn a_page_in_a_short_references_picker_stops_at_its_ends() {
+    let (path, mut editor) = references_editor("refs-short", 5);
+
+    let down = selections_after(&mut editor, KeyCode::PageDown, 2, selected_reference);
+    let up = selections_after(&mut editor, KeyCode::PageUp, 2, selected_reference);
+
+    assert_eq!(down, [4, 4]);
+    assert_eq!(up, [0, 0]);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn page_keys_move_the_code_actions_picker_by_the_rows_it_shows() {
+    let path = temp_file("actions-page", "package main\n");
+    let mut editor = editor_on(&path);
+    let uri = path_to_uri(&path);
+    editor.show_code_actions_picker(
+        (0..25)
+            .map(|n| action(&format!("Choice {n:02}"), None, &uri, "// x\n"))
+            .collect(),
+    );
+    let rows_on_screen = screen(&editor)
+        .iter()
+        .filter(|row| row.contains("Choice "))
+        .count();
+
+    let down = selections_after(&mut editor, KeyCode::PageDown, 4, selected_action);
+    let up = selections_after(&mut editor, KeyCode::PageUp, 4, selected_action);
+
+    assert_eq!(rows_on_screen, 10);
+    assert_eq!(down, [10, 20, 24, 24]);
+    assert_eq!(up, [14, 4, 0, 0]);
+    assert_eq!(editor.buffer().content(), "package main\n");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

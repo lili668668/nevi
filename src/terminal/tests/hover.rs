@@ -88,3 +88,50 @@ fn a_hover_that_fits_lets_ctrl_d_scroll_the_buffer() {
 
     assert!(!scroll_hover(&mut editor, ctrl('d')));
 }
+
+fn plain(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn page_of_a_long_hover(editor: &mut Editor, code: KeyCode) -> usize {
+    assert!(scroll_hover(editor, plain(code)));
+    editor.hover.as_ref().unwrap().scroll
+}
+
+fn long_hover_editor() -> Editor {
+    let items: Vec<String> = (1..=40).map(|i| format!("- item {i}")).collect();
+    hover_editor(&items.join("\n"))
+}
+
+#[test]
+fn page_down_and_page_up_page_a_long_hover() {
+    let mut editor = long_hover_editor();
+
+    assert_eq!(page_of_a_long_hover(&mut editor, KeyCode::PageDown), 16);
+    assert!(row_with(&screen(&editor), "2/3 · Ctrl-d more").is_some());
+    assert_eq!(page_of_a_long_hover(&mut editor, KeyCode::PageDown), 32);
+    assert_eq!(page_of_a_long_hover(&mut editor, KeyCode::PageDown), 32);
+    assert_eq!(page_of_a_long_hover(&mut editor, KeyCode::PageUp), 16);
+    assert_eq!(page_of_a_long_hover(&mut editor, KeyCode::PageUp), 0);
+    assert_eq!(page_of_a_long_hover(&mut editor, KeyCode::PageUp), 0);
+}
+
+#[test]
+fn a_hover_that_fits_does_not_take_the_page_keys() {
+    let mut editor = hover_editor("short doc");
+
+    assert!(!scroll_hover(&mut editor, plain(KeyCode::PageDown)));
+    assert!(!scroll_hover(&mut editor, plain(KeyCode::PageUp)));
+}
+
+#[test]
+fn a_modified_page_key_does_not_page_a_hover() {
+    let mut editor = long_hover_editor();
+
+    for code in [KeyCode::PageDown, KeyCode::PageUp] {
+        for modifiers in [KeyModifiers::CONTROL, KeyModifiers::SHIFT] {
+            assert!(!scroll_hover(&mut editor, KeyEvent::new(code, modifiers)));
+        }
+    }
+    assert_eq!(editor.hover.as_ref().unwrap().scroll, 0);
+}

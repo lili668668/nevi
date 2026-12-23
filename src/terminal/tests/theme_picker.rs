@@ -311,3 +311,49 @@ fn theme_picker_cuts_the_help_short_but_keeps_the_count() {
     assert!(help_row.contains('…'), "help is cut short: {help_row:?}");
     assert!(help_row.contains(&count), "count is kept: {help_row:?}");
 }
+
+#[test]
+fn theme_picker_page_keys_move_and_preview_by_the_rows_shown() {
+    for enter_insert_mode in [false, true] {
+        let mut editor = picker_editor(80, 24);
+        if enter_insert_mode {
+            feed(&mut editor, "i");
+        }
+        let last = picker(&editor).filtered.len() - 1;
+
+        feed(&mut editor, "<PageDown>");
+        assert_eq!(picker(&editor).selected, 10);
+        assert_eq!(active_theme(&editor), selected(&editor));
+        assert_eq!(selected(&editor), name_at(&editor, 10));
+
+        for _ in 0..last {
+            feed(&mut editor, "<PageDown>");
+        }
+        assert_eq!(picker(&editor).selected, last);
+        assert_eq!(active_theme(&editor), selected(&editor));
+
+        feed(&mut editor, "<PageUp>");
+        assert_eq!(picker(&editor).selected, last - 10);
+        assert_eq!(active_theme(&editor), selected(&editor));
+
+        for _ in 0..last {
+            feed(&mut editor, "<PageUp>");
+        }
+        assert_eq!(picker(&editor).selected, 0);
+        assert_eq!(picker(&editor).query, "");
+    }
+}
+
+#[test]
+fn theme_picker_page_keys_do_nothing_when_no_theme_matches() {
+    let mut editor = picker_editor(80, 24);
+    feed(&mut editor, "qqqq");
+    assert!(picker(&editor).filtered.is_empty());
+    let theme = active_theme(&editor);
+
+    feed(&mut editor, "<PageDown><PageUp><PageDown>");
+
+    assert_eq!(picker(&editor).selected, 0);
+    assert_eq!(picker(&editor).query, "qqqq");
+    assert_eq!(active_theme(&editor), theme);
+}

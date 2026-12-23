@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **427 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **429 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
 - **279 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 238 verified against real Neovim (v0.11.3) by the Vim oracle
   - 40 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
 - **929 oracle cases**: motions (174), editing (307), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (20), visual (110)
 - **0 tracked coverage gaps**
-- **287 of 522 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **288 of 527 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -342,7 +342,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>235 untracked rows</summary>
+<summary>239 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -391,12 +391,12 @@ rows may already be covered compositionally.)
 | `gI` | Go to implementation |
 | `gf` | Open file under cursor |
 | `gx` | Open URL under cursor |
-| `gr` | Find references |
-| `K` | Show hover documentation (`Ctrl+d` / `Ctrl+u` page through a long one) |
+| `gr` | Find references (`PageUp` / `PageDown` move a page through the list) |
+| `K` | Show hover documentation (`Ctrl+d` / `Ctrl+u` or `PageDown` / `PageUp` page through a long one) |
 | `gl` | Show diagnostic in floating window |
 | `]d` | Go to next diagnostic |
 | `[d` | Go to previous diagnostic |
-| `<leader>ca` | Code actions (`1`-`9` apply that one) |
+| `<leader>ca` | Code actions (`1`-`9` apply that one, `PageUp` / `PageDown` move a page) |
 | `<leader>rn` | Rename symbol |
 | `<leader>d` | Search all diagnostics |
 | `<leader>D` | Show line diagnostic |
@@ -456,7 +456,7 @@ rows may already be covered compositionally.)
 | `Ctrl+Shift+W` | Close current terminal session |
 | `Ctrl+Shift+C` | Copy the current terminal selection |
 | `Cmd+C` | Copy the current terminal selection when the outer terminal forwards the key to Nevi |
-| `<leader>ca` | Code actions (`1`-`9` apply that one) |
+| `<leader>ca` | Code actions (`1`-`9` apply that one, `PageUp` / `PageDown` move a page) |
 | `<leader>rn` | Rename symbol |
 | `<leader>d` | Search diagnostics |
 | `<leader>D` | Show line diagnostic |
@@ -470,7 +470,11 @@ rows may already be covered compositionally.)
 | `<leader>4` | Jump to harpoon slot 4 |
 | `Ctrl+j` / `Ctrl+n` / `Down` | Move to next result |
 | `Ctrl+k` / `Ctrl+p` / `Up` | Move to previous result |
+| `PageUp` | Move up a page of results |
+| `PageDown` | Move down a page of results |
 | `Ctrl+t` | Toggle preview panel |
+| `PageUp` | Move up a page of results |
+| `PageDown` | Move down a page of results |
 | `g` | Go to first result |
 | `K` | Move selected Harpoon item up |
 | `Tab` | Toggle expand/collapse |
@@ -538,9 +542,9 @@ rows may already be covered compositionally.)
 | `:codeaction` / `:ca` | Show code actions |
 | `:ToolInstall` / `:LspInstall` | Open read-only `[tool-installer]` report with missing LSP/tool install commands |
 | `:LspRestart` / `:lsprestart` | Restart the current file's language server |
-| `:Themes` | Open theme picker |
+| `:Themes` | Open theme picker (`PageUp` / `PageDown` move a page) |
 | `:Keymaps` / `:keys` | Open the searchable keybinding cheatsheet |
-| `:MarkdownPreview` / `:mdp` | Open a rendered Markdown reader for the current `.md` file (`j`/`k`, `Ctrl+d`/`Ctrl+u`, `g`/`G`, `q`) |
+| `:MarkdownPreview` / `:mdp` | Open a rendered Markdown reader for the current `.md` file (`j`/`k`, `Ctrl+d`/`Ctrl+u`, `PageDown`/`PageUp`, `g`/`G`, `q`) |
 | `:set mouse` / `:set nomouse` / `:set mouse=` | Turn mouse capture on or off for the session |
 | `:set signcolumn={auto,yes,no}` / `:set scl=...` | Show the git/diagnostic gutter always, only while a sign exists, or never |
 | `:set number` / `:set nu` | Show line numbers. `:set nonumber` hides them, `:set number!` or `:set invnumber` flips the setting |

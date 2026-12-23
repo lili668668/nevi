@@ -58,12 +58,19 @@ pub(super) fn hover_box(editor: &Editor) -> Option<HoverBox> {
     })
 }
 
-/// Ctrl-d / Ctrl-u turn the page of a hover that doesn't fit. Returns
-/// false for every other key (and for a hover that fits), which closes it.
+/// Ctrl-d / Ctrl-u and PageDown / PageUp turn the page of a hover that
+/// doesn't fit. Returns false for every other key (and for a hover that
+/// fits), which closes it.
 pub fn scroll_hover(editor: &mut Editor, key: KeyEvent) -> bool {
-    if key.modifiers != KeyModifiers::CONTROL {
-        return false;
-    }
+    let forward = match (key.modifiers, key.code) {
+        (KeyModifiers::CONTROL, KeyCode::Char('d')) | (KeyModifiers::NONE, KeyCode::PageDown) => {
+            true
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('u')) | (KeyModifiers::NONE, KeyCode::PageUp) => {
+            false
+        }
+        _ => return false,
+    };
     let Some(body) = hover_box(editor).map(|b| b.body_rows) else {
         return false;
     };
@@ -73,11 +80,10 @@ pub fn scroll_hover(editor: &mut Editor, key: KeyEvent) -> bool {
     if hover.rows.len() <= body {
         return false;
     }
-    match key.code {
-        KeyCode::Char('d') if hover.scroll + body < hover.rows.len() => hover.scroll += body,
-        KeyCode::Char('u') => hover.scroll = hover.scroll.saturating_sub(body),
-        KeyCode::Char('d') => {}
-        _ => return false,
+    if !forward {
+        hover.scroll = hover.scroll.saturating_sub(body);
+    } else if hover.scroll + body < hover.rows.len() {
+        hover.scroll += body;
     }
     editor.render_damage.mark_full();
     true

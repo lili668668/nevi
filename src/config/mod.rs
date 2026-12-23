@@ -756,6 +756,8 @@ fn default_explorer_mappings() -> Vec<ExplorerModeMapping> {
         ("<C-u>", "half_page_up", "Move half page up"),
         ("<C-f>", "page_down", "Move page down"),
         ("<C-b>", "page_up", "Move page up"),
+        ("<PageDown>", "page_down", "Move page down"),
+        ("<PageUp>", "page_up", "Move page up"),
         ("<CR>", "toggle_or_open", "Toggle directory or open file"),
         ("l", "expand_or_open", "Expand directory or open file"),
         ("<Right>", "expand_or_open", "Expand directory or open file"),

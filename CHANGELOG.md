@@ -37,6 +37,8 @@
 
 ### Interface
 
+- `PageUp` and `PageDown` now work in lists and floating views. They move a page through every finder picker, the file explorer and the references, code actions and theme pickers, stopping at the first and last entry, and they scroll a page in the Markdown preview and in a long `K` hover. Before, they did nothing in the lists and the preview, and closed the hover.
+- If your config maps the explorer's `page_down` or `page_up` action to its own key, that key still replaces all the action's defaults, so map `<PageDown>` or `<PageUp>` there too if you want them.
 - `:set bufferline` and `:set nobufferline` show or hide the bufferline for the session, so trying it no longer needs `bufferline = true` in the config and a restart. `:set bufferline!`, `:set invbufferline` and `:set bufferline?` work as for the other flags, and the option shows up in the `:set` completion list. (#357)
 - The end-of-buffer marker now starts at the left edge of each window, even with line numbers or the sign column enabled. (#415)
 - An `[openers]` table in `config.toml` names a program for a file extension, such as `pdf = "zathura"`. Picking a file with that extension in the explorer or the finder starts the program with the file instead of failing to open it as text, and the status line says so. The program gets the file's path as its only argument and runs without a shell. Extensions you don't list, grep results and `:e` open as text as before. (#547)

@@ -222,6 +222,11 @@ impl FloatingWindow {
             height,
         }
     }
+
+    /// Result rows between the top border and the input line.
+    pub fn list_rows(&self) -> usize {
+        self.height.saturating_sub(4) as usize
+    }
 }
 
 /// The main fuzzy finder state
@@ -883,6 +888,17 @@ impl FuzzyFinder {
         if self.selected > 0 {
             self.selected -= 1;
         }
+    }
+
+    /// Select the item a page further on, stopping at the last one
+    pub fn select_next_page(&mut self, rows: usize) {
+        let last = self.filtered.len().saturating_sub(1);
+        self.selected = self.selected.saturating_add(rows).min(last);
+    }
+
+    /// Select the item a page back, stopping at the first one
+    pub fn select_prev_page(&mut self, rows: usize) {
+        self.selected = self.selected.saturating_sub(rows);
     }
 
     /// Adjust scroll offset for given visible height

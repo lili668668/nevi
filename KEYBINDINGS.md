@@ -598,8 +598,8 @@ Language Server Protocol features for code intelligence.
 | `gI` | Go to implementation |
 | `gf` | Open file under cursor |
 | `gx` | Open URL under cursor |
-| `gr` | Find references |
-| `K` | Show hover documentation (`Ctrl+d` / `Ctrl+u` page through a long one) |
+| `gr` | Find references (`PageUp` / `PageDown` move a page through the list) |
+| `K` | Show hover documentation (`Ctrl+d` / `Ctrl+u` or `PageDown` / `PageUp` page through a long one) |
 | `gl` | Show diagnostic in floating window |
 | `]d` | Go to next diagnostic |
 | `[d` | Go to previous diagnostic |
@@ -608,7 +608,7 @@ Language Server Protocol features for code intelligence.
 **Via Leader:**
 | Key | Action |
 |-----|--------|
-| `<leader>ca` | Code actions (`1`-`9` apply that one) |
+| `<leader>ca` | Code actions (`1`-`9` apply that one, `PageUp` / `PageDown` move a page) |
 | `<leader>rn` | Rename symbol |
 | `<leader>d` | Search all diagnostics |
 | `<leader>D` | Show line diagnostic |
@@ -755,7 +755,7 @@ the popup, or press `Esc` or `Ctrl+c` to cancel.
 
 | Key | Action |
 |-----|--------|
-| `<leader>ca` | Code actions (`1`-`9` apply that one) |
+| `<leader>ca` | Code actions (`1`-`9` apply that one, `PageUp` / `PageDown` move a page) |
 | `<leader>rn` | Rename symbol |
 | `<leader>d` | Search diagnostics |
 | `<leader>D` | Show line diagnostic |
@@ -790,6 +790,8 @@ When a finder popup is open (file finder, grep, buffers, etc.):
 |-----|--------|
 | `Ctrl+j` / `Ctrl+n` / `Down` | Move to next result |
 | `Ctrl+k` / `Ctrl+p` / `Up` | Move to previous result |
+| `PageUp` | Move up a page of results |
+| `PageDown` | Move down a page of results |
 | `Enter` | Open selected file |
 | `Esc` | Switch to normal mode |
 | `Ctrl+c` | Close finder |
@@ -802,6 +804,8 @@ When a finder popup is open (file finder, grep, buffers, etc.):
 | Key | Action |
 |-----|--------|
 | `j` / `k` | Move down/up |
+| `PageUp` | Move up a page of results |
+| `PageDown` | Move down a page of results |
 | `g` | Go to first result |
 | `G` | Go to last result |
 | `Enter` | Open selected file |
@@ -833,7 +837,8 @@ When the file explorer sidebar is focused:
 | `gg` | Move to top |
 | `G` | Move to bottom |
 | `Ctrl+d` / `Ctrl+u` | Move half page down/up |
-| `Ctrl+f` / `Ctrl+b` | Move page down/up |
+| `Ctrl+f` / `PageDown` | Move page down |
+| `Ctrl+b` / `PageUp` | Move page up |
 | `Enter` | Toggle directory or open file |
 | `l` / `Right` | Expand directory or open file |
 | `h` / `Left` | Collapse directory |
@@ -1014,9 +1019,9 @@ for example `:ProjectReplace#/api/v1#/api/v2#g`.
 
 | Command | Action |
 |---------|--------|
-| `:Themes` | Open theme picker |
+| `:Themes` | Open theme picker (`PageUp` / `PageDown` move a page) |
 | `:Keymaps` / `:keys` | Open the searchable keybinding cheatsheet |
-| `:MarkdownPreview` / `:mdp` | Open a rendered Markdown reader for the current `.md` file (`j`/`k`, `Ctrl+d`/`Ctrl+u`, `g`/`G`, `q`) |
+| `:MarkdownPreview` / `:mdp` | Open a rendered Markdown reader for the current `.md` file (`j`/`k`, `Ctrl+d`/`Ctrl+u`, `PageDown`/`PageUp`, `g`/`G`, `q`) |
 | `:set mouse` / `:set nomouse` / `:set mouse=` | Turn mouse capture on or off for the session |
 | `:set signcolumn={auto,yes,no}` / `:set scl=...` | Show the git/diagnostic gutter always, only while a sign exists, or never |
 | `:set number` / `:set nu` | Show line numbers. `:set nonumber` hides them, `:set number!` or `:set invnumber` flips the setting |

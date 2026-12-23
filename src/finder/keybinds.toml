@@ -2289,6 +2289,18 @@ desc = "Move page up"
 status = "implemented"
 
 [[explorer.navigation]]
+key = "<PageDown>"
+action = "page_down"
+desc = "Move page down"
+status = "implemented"
+
+[[explorer.navigation]]
+key = "<PageUp>"
+action = "page_up"
+desc = "Move page up"
+status = "implemented"
+
+[[explorer.navigation]]
 key = "Enter"
 action = "toggle_or_open"
 desc = "Toggle directory or open file"
@@ -2513,6 +2525,20 @@ desc = "Go to last result (normal mode)"
 status = "implemented"
 vim_default = true
 note = "Only in finder normal mode"
+
+[[finder.navigation]]
+key = "<PageUp>"
+action = "page_up"
+desc = "Move up a page of results"
+status = "implemented"
+vim_default = false
+
+[[finder.navigation]]
+key = "<PageDown>"
+action = "page_down"
+desc = "Move down a page of results"
+status = "implemented"
+vim_default = false
 
 [[finder.actions]]
 key = "<CR>"

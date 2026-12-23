@@ -4,7 +4,7 @@
 
 use super::Terminal;
 use super::explorer_prompt::{edge, fit};
-use crate::editor::Editor;
+use crate::editor::{CodeActionsPicker, Editor, ReferencesPicker};
 use crate::finder::row::{GrepCell, cell_width, grep_row};
 use crossterm::{
     cursor, queue,
@@ -41,6 +41,16 @@ pub(super) fn kind_tag(kind: Option<&str>) -> String {
     tag.to_string()
 }
 
+/// Rows the references picker lists at once.
+pub(super) fn reference_rows(picker: &ReferencesPicker) -> usize {
+    picker.rows.len().min(REFERENCE_ROWS)
+}
+
+/// Rows the code actions picker lists at once.
+pub(super) fn action_rows(picker: &CodeActionsPicker) -> usize {
+    picker.items.len().min(ACTION_ROWS)
+}
+
 /// First row on screen so `selected` stays visible.
 fn scroll(selected: usize, rows: usize) -> usize {
     (selected + 1).saturating_sub(rows)
@@ -69,7 +79,7 @@ impl Terminal {
         if picker.rows.is_empty() || width < 12 {
             return Ok(());
         }
-        let rows = picker.rows.len().min(REFERENCE_ROWS);
+        let rows = reference_rows(picker);
         let x = ((editor.term_width as usize - width) / 2) as u16;
         let y = ((editor.term_height as usize).saturating_sub(rows + 2) / 2) as u16;
         let theme = editor.theme();
@@ -189,7 +199,7 @@ impl Terminal {
         if width < 12 {
             return Ok(());
         }
-        let rows = picker.items.len().min(ACTION_ROWS);
+        let rows = action_rows(picker);
         let height = rows + 2;
         let (col, row) = Self::cursor_screen_cell(editor);
         let x = (col as usize).min((editor.term_width as usize).saturating_sub(width + 2)) as u16;

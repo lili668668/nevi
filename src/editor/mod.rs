@@ -1547,6 +1547,17 @@ impl ReferencesPicker {
         }
     }
 
+    /// Move the selection up by a page, stopping at the first location.
+    pub fn move_page_up(&mut self, rows: usize) {
+        self.selected = self.selected.saturating_sub(rows);
+    }
+
+    /// Move the selection down by a page, stopping at the last location.
+    pub fn move_page_down(&mut self, rows: usize) {
+        let last = self.items.len().saturating_sub(1);
+        self.selected = self.selected.saturating_add(rows).min(last);
+    }
+
     pub fn selected_item(&self) -> Option<&Location> {
         self.items.get(self.selected)
     }
@@ -1576,6 +1587,17 @@ impl CodeActionsPicker {
         if self.selected + 1 < self.items.len() {
             self.selected += 1;
         }
+    }
+
+    /// Move the selection up by a page, stopping at the first action.
+    pub fn move_page_up(&mut self, rows: usize) {
+        self.selected = self.selected.saturating_sub(rows);
+    }
+
+    /// Move the selection down by a page, stopping at the last action.
+    pub fn move_page_down(&mut self, rows: usize) {
+        let last = self.items.len().saturating_sub(1);
+        self.selected = self.selected.saturating_add(rows).min(last);
     }
 
     pub fn selected_item(&self) -> Option<&CodeActionItem> {
@@ -1641,6 +1663,17 @@ impl ThemePicker {
         if self.selected + 1 < self.filtered.len() {
             self.selected += 1;
         }
+    }
+
+    /// Move the selection up by a page, stopping at the first theme.
+    pub fn move_page_up(&mut self, rows: usize) {
+        self.selected = self.selected.saturating_sub(rows);
+    }
+
+    /// Move the selection down by a page, stopping at the last theme.
+    pub fn move_page_down(&mut self, rows: usize) {
+        let last = self.filtered.len().saturating_sub(1);
+        self.selected = self.selected.saturating_add(rows).min(last);
     }
 
     /// Get the currently selected theme name
@@ -12830,8 +12863,7 @@ impl Editor {
             self.term_height,
             self.finder.preview_enabled,
         );
-        let list_height = win.height.saturating_sub(4) as usize;
-        self.finder.ensure_visible_match_indices(list_height);
+        self.finder.ensure_visible_match_indices(win.list_rows());
     }
 
     /// Open the fuzzy finder in marks mode
