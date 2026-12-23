@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **423 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **427 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
 - **279 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 238 verified against real Neovim (v0.11.3) by the Vim oracle
   - 40 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **918 oracle cases**: motions (174), editing (302), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (83), text-objects (30), undo-redo (2), viewport (20), visual (110)
+- **929 oracle cases**: motions (174), editing (307), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (20), visual (110)
 - **0 tracked coverage gaps**
-- **287 of 520 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **287 of 522 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -342,7 +342,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>233 untracked rows</summary>
+<summary>235 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -358,8 +358,8 @@ rows may already be covered compositionally.)
 | `End` | Move to end of search input |
 | `Del` | Delete the character under the cursor, or the one before it at the end of the pattern, where it acts like `Backspace` |
 | `Ctrl+t` | Step to the previous match, without leaving the prompt |
-| `Up` | Navigate to previous search history entry |
-| `Down` | Navigate to next search history entry |
+| `Up` / `PageUp` / `Shift+Up` | Navigate to previous search history entry |
+| `Down` / `PageDown` / `Shift+Down` | Navigate to next search history entry |
 | `m{A-Z}` | Set global mark (works across files) |
 | `` `{a-z} `` | Jump to exact position of local mark |
 | `'{A-Z}` | Jump to line of global mark |
@@ -483,6 +483,8 @@ rows may already be covered compositionally.)
 | `1` - `9` | Open the numbered recent file |
 | `Ctrl+k {char1}{char2}` | Insert a Vim-compatible digraph, for example `a:` -> `ä` |
 | `Ctrl+l` | Complete longest common command prefix |
+| `PageUp` / `Shift+Up` | Recall the older command from history, whatever is typed; with the command history window open, move up a page |
+| `PageDown` / `Shift+Down` | Recall the newer command from history, whatever is typed; with the command history window open, move down a page |
 | `Alt+r` | Toggle command history window |
 | `Tab` | Accept the selected completion: a command name, or an option name after `:set` |
 | `Shift+Tab` | Accept previous completion |

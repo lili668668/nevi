@@ -1619,4 +1619,29 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: SCREEN_POSITION_TEXT,
         keys: "50Ggc<S-Up>x",
     },
+    OracleCase {
+        name: "command line PageUp recalls older commands",
+        initial_text: "aaa\naaa\n",
+        keys: ":s/a/1/<CR>:s/a/2/<CR>j:<PageUp><PageUp><CR>",
+    },
+    OracleCase {
+        name: "command line PageDown returns to a newer command",
+        initial_text: "aaa\naaa\n",
+        keys: ":s/a/1/<CR>:s/a/2/<CR>j:<PageUp><PageUp><PageDown><CR>",
+    },
+    OracleCase {
+        name: "command line shift up recalls older commands",
+        initial_text: "aaa\naaa\n",
+        keys: ":s/a/1/<CR>:s/a/2/<CR>j:<S-Up><S-Up><CR>",
+    },
+    OracleCase {
+        name: "command line shift down returns to a newer command",
+        initial_text: "aaa\naaa\n",
+        keys: ":s/a/1/<CR>:s/a/2/<CR>j:<S-Up><S-Up><S-Down><CR>",
+    },
+    OracleCase {
+        name: "command line PageUp ignores what is typed",
+        initial_text: "ab\nab\n",
+        keys: ":s/a/1/<CR>:s/b/2/<CR>j:s/a<PageUp><CR>",
+    },
 ];

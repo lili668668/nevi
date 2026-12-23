@@ -4,6 +4,8 @@
 
 ### Vim Compatibility
 
+- `PageUp`, `PageDown`, `Shift+Up` and `Shift+Down` now recall history at the `:` command line and in the `/` and `?` search prompt, like Neovim: `PageUp` and `Shift+Up` bring back the older entry, `PageDown` and `Shift+Down` the newer one, whatever you have typed. Before, they did nothing at these prompts. Verified against real Neovim.
+- With the command history window open (`Alt+r`), the same four keys move through it a page at a time and stop at the first and last entry.
 - `PageUp`, `PageDown`, `Shift+Up` and `Shift+Down` now scroll a page in Insert and Replace mode, and you stay in the mode. Before, `PageUp` and `PageDown` did nothing there, and the Shift arrows moved one line. Verified against real Neovim.
 - Undo after one of these page moves deliberately differs from Neovim and follows the arrow keys of Insert mode. A move starts a new undo step, so the first `u` takes back only what you typed after it and the next one the rest, and the count of `3i` or `3R` is dropped. `.` repeats only the text typed after the move, without scrolling. In Neovim 0.11, the text typed after a page move stays in the buffer however often you press `u`.
 - With the completion popup open, the same four keys now move through the list a page at a time and stop at the first and last entry, like Neovim. Before, they closed the popup, and the Shift arrows also moved the cursor one line.

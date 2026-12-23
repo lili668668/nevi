@@ -485,6 +485,36 @@ six
         initial_text: "foo Foo FOO\n",
         keys: ":set ic scs<CR>:s/Foo/x/g<CR>",
     },
+    OracleCase {
+        name: "prompt PageUp recalls older searches",
+        initial_text: "alpha\nbeta\ngamma\nbeta gamma\n",
+        keys: "/beta<CR>/gamma<CR>gg/<PageUp><PageUp><CR>",
+    },
+    OracleCase {
+        name: "prompt PageDown returns to a newer search",
+        initial_text: "alpha\nbeta\ngamma\nbeta gamma\n",
+        keys: "/alpha<CR>/beta<CR>/gamma<CR>gg/<PageUp><PageUp><PageUp><PageDown><CR>",
+    },
+    OracleCase {
+        name: "prompt shift up recalls older searches",
+        initial_text: "alpha\nbeta\ngamma\nbeta gamma\n",
+        keys: "/beta<CR>/gamma<CR>gg/<S-Up><S-Up><CR>",
+    },
+    OracleCase {
+        name: "prompt shift down returns to a newer search",
+        initial_text: "alpha\nbeta\ngamma\nbeta gamma\n",
+        keys: "/alpha<CR>/beta<CR>/gamma<CR>gg/<S-Up><S-Up><S-Up><S-Down><CR>",
+    },
+    OracleCase {
+        name: "prompt PageUp ignores what is typed",
+        initial_text: "alpha\nbeta\ngamma\nbeta gamma\n",
+        keys: "/beta<CR>/gamma<CR>gg/b<PageUp><CR>",
+    },
+    OracleCase {
+        name: "backward prompt PageUp recalls older searches",
+        initial_text: "alpha\nbeta\ngamma\nbeta gamma\n",
+        keys: "/beta<CR>/gamma<CR>ggG?<PageUp><PageUp><CR>",
+    },
 ];
 
 // Known divergence, deliberately not an active case (it would fail CI):

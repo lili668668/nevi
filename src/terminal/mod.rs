@@ -3656,33 +3656,16 @@ impl Terminal {
             CommandPopupMode::None => (0, 0),
         };
 
-        if total_items == 0 {
+        let item_rows = command_popup_item_rows(editor, total_items);
+        if item_rows == 0 {
             return Ok(());
         }
 
         let status_row = editor.term_height.saturating_sub(2);
-        if status_row == 0 {
-            return Ok(());
-        }
-
         let term_width = editor.term_width as usize;
-        if term_width < 8 {
-            return Ok(());
-        }
-
         let minimal = editor.settings.resolved_ui_style().is_minimal();
         let glyphs = editor.ui_glyphs();
-        // Rich wraps the list in a bordered box (top border with title +
-        // bottom border); minimal keeps the flat one-row header.
-        let chrome_rows = if minimal { 1 } else { 2 };
-        let available_rows = status_row as usize;
-        if available_rows < chrome_rows + 1 {
-            return Ok(());
-        }
-        let item_rows = total_items.min(8).min(available_rows - chrome_rows);
-        if item_rows == 0 {
-            return Ok(());
-        }
+        let chrome_rows = command_popup_chrome_rows(editor);
 
         let mut first_visible = selected.saturating_sub(item_rows.saturating_sub(1));
         if first_visible + item_rows > total_items {
@@ -8586,6 +8569,33 @@ fn execute_command_mode_action(editor: &mut Editor, action: CommandModeAction) {
     }
 }
 
+/// Rows the command-line popup spends on its header and borders.
+fn command_popup_chrome_rows(editor: &Editor) -> usize {
+    // Rich wraps the list in a bordered box (top border with title +
+    // bottom border); minimal keeps the flat one-row header.
+    if editor.settings.resolved_ui_style().is_minimal() {
+        1
+    } else {
+        2
+    }
+}
+
+/// Number of entries the command-line popup shows at once.
+fn command_popup_item_rows(editor: &Editor, total_items: usize) -> usize {
+    if editor.term_width < 8 {
+        return 0;
+    }
+    let rows_above_status = editor.term_height.saturating_sub(2) as usize;
+    total_items
+        .min(8)
+        .min(rows_above_status.saturating_sub(command_popup_chrome_rows(editor)))
+}
+
+/// Entries one page key moves the history popup selection.
+fn history_popup_page_rows(editor: &Editor) -> usize {
+    command_popup_item_rows(editor, editor.command_line.history_popup_items.len()).max(1)
+}
+
 fn handle_command_mode(editor: &mut Editor, key: KeyEvent) {
     if editor.command_line.pending_digraph != PendingDigraph::None {
         handle_command_digraph_key(editor, key);
@@ -8617,6 +8627,7 @@ fn handle_command_mode(editor: &mut Editor, key: KeyEvent) {
         return;
     }
 
+    let key = shift_arrow_as_page_key(key);
     match (key.modifiers, key.code) {
         // Cancel command
         (KeyModifiers::NONE, KeyCode::Esc)
@@ -8676,14 +8687,26 @@ fn handle_command_mode(editor: &mut Editor, key: KeyEvent) {
         }
 
         // History navigation
-        (KeyModifiers::NONE, KeyCode::Up) => {
+        (KeyModifiers::NONE, KeyCode::PageUp)
+            if editor.command_line.popup_mode == CommandPopupMode::History =>
+        {
+            let rows = history_popup_page_rows(editor);
+            editor.command_line.history_popup_page_up(rows);
+        }
+        (KeyModifiers::NONE, KeyCode::PageDown)
+            if editor.command_line.popup_mode == CommandPopupMode::History =>
+        {
+            let rows = history_popup_page_rows(editor);
+            editor.command_line.history_popup_page_down(rows);
+        }
+        (KeyModifiers::NONE, KeyCode::Up | KeyCode::PageUp) => {
             if editor.command_line.popup_mode == CommandPopupMode::History {
                 editor.command_line.popup_prev();
             } else {
                 editor.command_line.history_prev();
             }
         }
-        (KeyModifiers::NONE, KeyCode::Down) => {
+        (KeyModifiers::NONE, KeyCode::Down | KeyCode::PageDown) => {
             if editor.command_line.popup_mode == CommandPopupMode::History {
                 editor.command_line.popup_next();
             } else {
@@ -8871,6 +8894,7 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
         return;
     }
 
+    let key = shift_arrow_as_page_key(key);
     match (key.modifiers, key.code) {
         // Cancel search
         (KeyModifiers::NONE, KeyCode::Esc)
@@ -8927,11 +8951,11 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
                 editor.update_incremental_search();
             }
         }
-        (KeyModifiers::NONE, KeyCode::Up) => {
+        (KeyModifiers::NONE, KeyCode::Up | KeyCode::PageUp) => {
             editor.search.history_prev();
             editor.update_incremental_search();
         }
-        (KeyModifiers::NONE, KeyCode::Down) => {
+        (KeyModifiers::NONE, KeyCode::Down | KeyCode::PageDown) => {
             editor.search.history_next();
             editor.update_incremental_search();
         }
@@ -11128,6 +11152,7 @@ mod tests {
     mod key_log;
     mod lsp_pickers;
     mod normal_interrupt;
+    mod prompt_paging;
     mod remap;
     mod replay;
     mod set_options;

@@ -2915,6 +2915,34 @@ desc = "Open command-line window"
 status = "implemented"
 vim_default = true
 
+[[cmdline.editing]]
+key = "<PageUp>"
+action = "command_line_history_older"
+desc = "Recall the older command from history"
+status = "implemented"
+vim_default = true
+
+[[cmdline.editing]]
+key = "<S-Up>"
+action = "command_line_history_older"
+desc = "Recall the older command from history"
+status = "implemented"
+vim_default = true
+
+[[cmdline.editing]]
+key = "<PageDown>"
+action = "command_line_history_newer"
+desc = "Recall the newer command from history"
+status = "implemented"
+vim_default = true
+
+[[cmdline.editing]]
+key = "<S-Down>"
+action = "command_line_history_newer"
+desc = "Recall the newer command from history"
+status = "implemented"
+vim_default = true
+
 # ============================================================================
 # SEARCH PROMPT EDITING (while typing `/` or `?`)
 # ============================================================================
@@ -2977,6 +3005,34 @@ vim_default = true
 
 [[search.editing]]
 key = "<Down>"
+action = "search_prompt_history_next"
+desc = "Navigate to next search history entry"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<PageUp>"
+action = "search_prompt_history_prev"
+desc = "Navigate to previous search history entry"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<S-Up>"
+action = "search_prompt_history_prev"
+desc = "Navigate to previous search history entry"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<PageDown>"
+action = "search_prompt_history_next"
+desc = "Navigate to next search history entry"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<S-Down>"
 action = "search_prompt_history_next"
 desc = "Navigate to next search history entry"
 status = "implemented"

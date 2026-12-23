@@ -1856,6 +1856,17 @@ impl CommandLine {
         true
     }
 
+    /// Move the history popup selection up by a page, stopping at the first entry.
+    pub fn history_popup_page_up(&mut self, rows: usize) {
+        self.history_popup_index = self.history_popup_index.saturating_sub(rows);
+    }
+
+    /// Move the history popup selection down by a page, stopping at the last entry.
+    pub fn history_popup_page_down(&mut self, rows: usize) {
+        let last = self.history_popup_items.len().saturating_sub(1);
+        self.history_popup_index = self.history_popup_index.saturating_add(rows).min(last);
+    }
+
     /// Move selection down in current popup.
     pub fn popup_next(&mut self) {
         match self.popup_mode {

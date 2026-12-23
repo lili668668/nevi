@@ -357,8 +357,8 @@ While typing a `/` or `?` search prompt.
 | `Ctrl+r {reg}` | Insert register contents |
 | `Ctrl+g` | Step to the next match, without leaving the prompt |
 | `Ctrl+t` | Step to the previous match, without leaving the prompt |
-| `Up` | Navigate to previous search history entry |
-| `Down` | Navigate to next search history entry |
+| `Up` / `PageUp` / `Shift+Up` | Navigate to previous search history entry |
+| `Down` / `PageDown` / `Shift+Down` | Navigate to next search history entry |
 
 ---
 
@@ -905,6 +905,8 @@ While typing an Ex command after `:`.
 | `Ctrl+l` | Complete longest common command prefix |
 | `Ctrl+a` | Insert all matching command completions |
 | `Ctrl+f` | Open command-line window |
+| `PageUp` / `Shift+Up` | Recall the older command from history, whatever is typed; with the command history window open, move up a page |
+| `PageDown` / `Shift+Down` | Recall the newer command from history, whatever is typed; with the command history window open, move down a page |
 | `Alt+r` | Toggle command history window |
 | `Tab` | Accept the selected completion: a command name, or an option name after `:set` |
 | `Shift+Tab` | Accept previous completion |
