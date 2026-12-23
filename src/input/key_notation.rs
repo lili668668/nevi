@@ -48,6 +48,8 @@ fn parse_key_token(token: &str) -> Result<KeyEvent, String> {
         "right" => Ok(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)),
         "up" => Ok(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
         "down" => Ok(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+        "s-up" | "shift-up" => Ok(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
+        "s-down" | "shift-down" => Ok(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT)),
         "del" | "delete" => Ok(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE)),
         "home" => Ok(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE)),
         "end" => Ok(KeyEvent::new(KeyCode::End, KeyModifiers::NONE)),
@@ -107,6 +109,8 @@ fn encode_key_event(key: &KeyEvent) -> Result<String, String> {
             }
             Ok(ch.to_string())
         }
+        KeyCode::Up if key.modifiers == KeyModifiers::SHIFT => Ok("<S-Up>".to_string()),
+        KeyCode::Down if key.modifiers == KeyModifiers::SHIFT => Ok("<S-Down>".to_string()),
         code => {
             if key.modifiers != KeyModifiers::NONE {
                 return Err(format!(
@@ -149,6 +153,7 @@ mod tests {
             "<C-r><C-d>",
             "<CR><Tab><BS><Esc>",
             "<Left><Right><Up><Down>",
+            "<S-Up><S-Down>",
             "<Del><Home><End><PageUp><PageDown>",
             "i<lt>div><CR><Esc>",
             "f x",

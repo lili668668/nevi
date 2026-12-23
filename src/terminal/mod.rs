@@ -95,6 +95,7 @@ use crate::editor::{
     CompletionState, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, Pane,
     PaneDirection, SearchDirection, SplitLayout,
 };
+use crate::input::page_keys::shift_arrow_as_page_key;
 use crate::input::{
     InsertPosition, KeyAction, Operator, TextObject, TextObjectModifier, TextObjectType,
 };
@@ -9032,12 +9033,14 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         editor.input_state.accumulate_count(digit);
         return;
     }
-    let count = editor
+    let key = shift_arrow_as_page_key(key);
+    let max_count = editor.buffer().len_chars().saturating_add(1);
+    let explicit_count = editor
         .input_state
         .count
         .take()
-        .unwrap_or(1)
-        .min(editor.buffer().len_chars().saturating_add(1));
+        .map(|count| count.min(max_count));
+    let count = explicit_count.unwrap_or(1);
 
     match (key.modifiers, key.code) {
         // Exit visual mode
@@ -9191,10 +9194,16 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
         // Page motions
         (KeyModifiers::CONTROL, KeyCode::Char('d')) => {
-            editor.apply_motion(Motion::HalfPageDown, 1);
+            editor.apply_page_motion(Motion::HalfPageDown, explicit_count);
         }
         (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
-            editor.apply_motion(Motion::HalfPageUp, 1);
+            editor.apply_page_motion(Motion::HalfPageUp, explicit_count);
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('f')) | (KeyModifiers::NONE, KeyCode::PageDown) => {
+            editor.apply_page_motion(Motion::PageDown, explicit_count);
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('b')) | (KeyModifiers::NONE, KeyCode::PageUp) => {
+            editor.apply_page_motion(Motion::PageUp, explicit_count);
         }
 
         // Swap cursor to other end of selection

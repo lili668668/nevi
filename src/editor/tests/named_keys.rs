@@ -133,6 +133,8 @@ fn operator_then_page_key_changes_no_text_register_cursor_or_view() {
     let page_keys = [
         (KeyCode::PageDown, NONE),
         (KeyCode::PageUp, NONE),
+        (KeyCode::Down, KeyModifiers::SHIFT),
+        (KeyCode::Up, KeyModifiers::SHIFT),
         (KeyCode::Char('f'), KeyModifiers::CONTROL),
         (KeyCode::Char('b'), KeyModifiers::CONTROL),
         (KeyCode::Char('d'), KeyModifiers::CONTROL),

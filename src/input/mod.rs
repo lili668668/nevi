@@ -1,5 +1,6 @@
 pub mod key_notation;
 pub mod motion;
+pub(crate) mod page_keys;
 
 pub use motion::{Motion, apply_motion};
 
@@ -599,6 +600,8 @@ impl InputState {
             self.pending_window_cmd = false;
             return self.handle_window_command(key);
         }
+
+        let key = page_keys::shift_arrow_as_page_key(key);
 
         // Handle surround delete (ds waiting for char)
         if self.pending_surround_delete {
@@ -2741,6 +2744,8 @@ mod tests {
         let page_keys = [
             KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
             KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT),
+            KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT),
             ctrl('f'),
             ctrl('b'),
             ctrl('d'),
@@ -2763,6 +2768,42 @@ mod tests {
                 "{pending:?} then {page_key:?} left state behind"
             );
         }
+    }
+
+    #[test]
+    fn shift_arrows_map_to_page_motions_with_counts() {
+        let shift_down = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+        let shift_up = KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT);
+
+        assert_page_motion(&[shift_down], Motion::PageDown, None);
+        assert_page_motion(&[shift_up], Motion::PageUp, None);
+        assert_page_motion(&[key('2'), shift_down], Motion::PageDown, Some(2));
+        assert_page_motion(&[key('3'), shift_up], Motion::PageUp, Some(3));
+    }
+
+    #[test]
+    fn arrows_with_other_modifiers_still_move_one_line() {
+        for modifiers in [
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            KeyModifiers::ALT | KeyModifiers::SHIFT,
+        ] {
+            assert_motion(&[KeyEvent::new(KeyCode::Down, modifiers)], Motion::Down, 1);
+            assert_motion(&[KeyEvent::new(KeyCode::Up, modifiers)], Motion::Up, 1);
+        }
+    }
+
+    #[test]
+    fn ctrl_w_then_shift_arrow_still_moves_between_windows() {
+        let shift_down = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+        let shift_up = KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT);
+
+        assert!(matches!(
+            run(&[ctrl('w'), shift_down]),
+            KeyAction::WindowDown
+        ));
+        assert!(matches!(run(&[ctrl('w'), shift_up]), KeyAction::WindowUp));
     }
 
     #[test]

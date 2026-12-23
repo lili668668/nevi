@@ -441,6 +441,13 @@ status = "implemented"
 vim_default = true
 
 [[normal.scroll]]
+key = "<S-Down>"
+action = "page_down"
+desc = "Scroll page down (same as Ctrl+f)"
+status = "implemented"
+vim_default = true
+
+[[normal.scroll]]
 key = "<C-b>"
 action = "page_up"
 desc = "Scroll page up"
@@ -449,6 +456,13 @@ vim_default = true
 
 [[normal.scroll]]
 key = "<PageUp>"
+action = "page_up"
+desc = "Scroll page up (same as Ctrl+b)"
+status = "implemented"
+vim_default = true
+
+[[normal.scroll]]
+key = "<S-Up>"
 action = "page_up"
 desc = "Scroll page up (same as Ctrl+b)"
 status = "implemented"
@@ -1807,6 +1821,62 @@ vim_default = false
 key = "_"
 action = "linewise_first_nonblank"
 desc = "Extend selection to first non-blank, [count] - 1 lines down"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-f>"
+action = "page_down"
+desc = "Extend selection one page down"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<PageDown>"
+action = "page_down"
+desc = "Extend selection one page down"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<S-Down>"
+action = "page_down"
+desc = "Extend selection one page down"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-b>"
+action = "page_up"
+desc = "Extend selection one page up"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<PageUp>"
+action = "page_up"
+desc = "Extend selection one page up"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<S-Up>"
+action = "page_up"
+desc = "Extend selection one page up"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-d>"
+action = "half_page_down"
+desc = "Extend selection half a page down"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-u>"
+action = "half_page_up"
+desc = "Extend selection half a page up"
 status = "implemented"
 vim_default = true
 

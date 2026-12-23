@@ -1579,4 +1579,44 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         initial_text: SCREEN_POSITION_TEXT,
         keys: "i<C-o>d<PageDown>X<Esc>",
     },
+    OracleCase {
+        name: "delete then shift down cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "d<S-Down>x",
+    },
+    OracleCase {
+        name: "delete then shift up cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gd<S-Up>x",
+    },
+    OracleCase {
+        name: "counted delete then shift down cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "2d<S-Down>x",
+    },
+    OracleCase {
+        name: "change then shift down cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "c<S-Down>x",
+    },
+    OracleCase {
+        name: "yank then shift down cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "yyjy<S-Down>p",
+    },
+    OracleCase {
+        name: "indent then shift down cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "><S-Down>x",
+    },
+    OracleCase {
+        name: "uppercase then shift down cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "gU<S-Down>x",
+    },
+    OracleCase {
+        name: "comment toggle then shift up cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Ggc<S-Up>x",
+    },
 ];

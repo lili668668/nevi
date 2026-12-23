@@ -1,4 +1,4 @@
-use super::OracleCase;
+use super::{OracleCase, SCREEN_POSITION_TEXT};
 
 /// Visual-mode operator cases, verified against real Neovim: the case
 /// operators in both spellings (`u`/`U`/`~` and `gu`/`gU`/`g~`), `r{char}`,
@@ -484,5 +484,85 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         name: "visual block dollar A uses each line length on the first line",
         initial_text: "abcdef\na\nabcdef\n",
         keys: "l<C-v>j$AX<Esc>",
+    },
+    OracleCase {
+        name: "visual PageDown scrolls a page",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "v<PageDown>",
+    },
+    OracleCase {
+        name: "visual PageDown extends the selection",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "v<PageDown>d",
+    },
+    OracleCase {
+        name: "visual counted PageDown extends the selection",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "v2<PageDown>d",
+    },
+    OracleCase {
+        name: "visual line PageUp extends the selection",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50GzzV<PageUp>d",
+    },
+    OracleCase {
+        name: "visual block PageDown extends the block",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gzzll<C-v>l<PageDown>d",
+    },
+    OracleCase {
+        name: "visual shift down extends the selection",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "v<S-Down>d",
+    },
+    OracleCase {
+        name: "visual counted shift down extends the selection",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "v2<S-Down>d",
+    },
+    OracleCase {
+        name: "visual shift up extends the selection",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gv<S-Up>d",
+    },
+    OracleCase {
+        name: "visual line counted shift up extends the selection",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "GV2<S-Up>d",
+    },
+    OracleCase {
+        name: "visual ctrl-f extends the selection",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "v<C-f>d",
+    },
+    OracleCase {
+        name: "visual counted ctrl-b extends the selection",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "90Gv2<C-b>d",
+    },
+    OracleCase {
+        name: "visual ctrl-d moves half a page",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gzzv<C-d>d",
+    },
+    OracleCase {
+        name: "visual counted ctrl-d moves that many lines",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gzzv3<C-d>d",
+    },
+    OracleCase {
+        name: "visual counted ctrl-d is remembered",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gzzv3<C-d><C-d>d",
+    },
+    OracleCase {
+        name: "visual counted ctrl-u is remembered",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gzzv3<C-u><C-u>d",
+    },
+    OracleCase {
+        name: "visual ctrl-d uses the distance set in normal mode",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gzz3<C-d>v<C-d>d",
     },
 ];

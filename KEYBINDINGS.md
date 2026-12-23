@@ -160,8 +160,8 @@ nothing.
 
 | Key | Action |
 |-----|--------|
-| `Ctrl+f` / `PageDown` | Scroll page down |
-| `Ctrl+b` / `PageUp` | Scroll page up |
+| `Ctrl+f` / `PageDown` / `Shift+Down` | Scroll page down |
+| `Ctrl+b` / `PageUp` / `Shift+Up` | Scroll page up |
 | `Ctrl+d` | Scroll half page down |
 | `Ctrl+u` | Scroll half page up |
 | `Ctrl+e` | Scroll view down one line (cursor stays put) |
@@ -489,6 +489,9 @@ Moving the cursor cancels that restoration and counted replay history.
 | `Esc` | Exit visual mode |
 | `Ctrl+z` | Exit visual mode and suspend to the shell |
 | `_` | Extend the selection to the first nonblank; a count moves to the count-th line starting at the cursor |
+| `Ctrl+f` / `PageDown` / `Shift+Down` | Extend the selection one page down |
+| `Ctrl+b` / `PageUp` / `Shift+Up` | Extend the selection one page up |
+| `Ctrl+d` / `Ctrl+u` | Extend the selection half a page down / up; a count sets the number of lines, as in Normal mode |
 | `d` | Delete selection |
 | `D` | Delete selected lines (or from block left edge to line end in block mode) |
 | `X` | Delete selected lines (or block in block mode) |

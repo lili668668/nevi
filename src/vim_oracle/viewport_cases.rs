@@ -91,4 +91,24 @@ pub(super) const VIEWPORT_CASES: &[OracleCase] = &[
         initial_text: SCREEN_POSITION_TEXT,
         keys: "90Gx50Gu",
     },
+    OracleCase {
+        name: "shift down scrolls a page down",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "<S-Down>",
+    },
+    OracleCase {
+        name: "counted shift down scrolls that many pages",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "2<S-Down>",
+    },
+    OracleCase {
+        name: "shift up scrolls a page up",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "90G<S-Up>",
+    },
+    OracleCase {
+        name: "counted shift up scrolls that many pages",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "G2<S-Up>",
+    },
 ];

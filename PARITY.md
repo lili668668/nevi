@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **413 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **114 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **265 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 224 verified against real Neovim (v0.11.3) by the Vim oracle
+- **419 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **114 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **275 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 234 verified against real Neovim (v0.11.3) by the Vim oracle
   - 40 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **881 oracle cases**: motions (174), editing (294), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (83), text-objects (30), undo-redo (2), viewport (16), visual (94)
+- **909 oracle cases**: motions (174), editing (302), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (83), text-objects (30), undo-redo (2), viewport (20), visual (110)
 - **0 tracked coverage gaps**
-- **284 of 513 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **287 of 516 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -37,6 +37,8 @@ claim protection.
 | Keybind | Behavior | Oracle case |
 |---------|----------|-----------|
 | `h` | Move cursor left | `move left` |
+| `<S-Down>` | Scroll page down, same as PageDown | `shift down scrolls a page down` |
+| `<S-Up>` | Scroll page up, same as PageUp | `shift up scrolls a page up` |
 | `j` | Move cursor down | `move down` |
 | `k` | Move cursor up | `move up` |
 | `l` | Move cursor right | `move right` |
@@ -163,6 +165,14 @@ claim protection.
 | `Esc` | Exit visual mode | `escape cancels visual selection` |
 | `gv` | Reselect last visual selection | `reselect last visual selection` |
 | `_` | Extend selection to the first nonblank | `visual underscore deletes back to the first nonblank` |
+| `<C-f>` | Extend selection one page down | `visual ctrl-f extends the selection` |
+| `<PageDown>` | Extend selection one page down | `visual PageDown extends the selection` |
+| `<S-Down>` | Extend selection one page down | `visual shift down extends the selection` |
+| `<C-b>` | Extend selection one page up | `visual counted ctrl-b extends the selection` |
+| `<PageUp>` | Extend selection one page up | `visual line PageUp extends the selection` |
+| `<S-Up>` | Extend selection one page up | `visual shift up extends the selection` |
+| `<C-d>` | Extend selection half a page down | `visual counted ctrl-d is remembered` |
+| `<C-u>` | Extend selection half a page up | `visual counted ctrl-u is remembered` |
 | `u` | Lowercase selection | `visual lowercase charwise` |
 | `U` | Uppercase selection | `visual uppercase linewise` |
 | `~` | Toggle case of selection | `visual toggle case block` |

@@ -128,3 +128,21 @@ fn leader_mapping_that_runs_itself_stops_without_running_its_other_keys() {
     feed(&mut editor, "x");
     assert_eq!(editor.buffer().content(), "bcdefghijklmnop\n");
 }
+
+#[test]
+fn shift_arrow_mappings_win_over_the_page_scroll_default() {
+    let mut settings = Settings::default();
+    settings.keymap.normal.push(entry("<S-Down>", "x"));
+    settings.keymap.visual.push(entry("<S-Down>", "l"));
+    let mut editor = editor_with(settings, "abcdef\nghi\n");
+
+    feed(&mut editor, "<S-Down>");
+
+    assert_eq!(editor.buffer().content(), "bcdef\nghi\n");
+    assert_eq!(editor.cursor.line, 0);
+
+    feed(&mut editor, "v<S-Down>");
+
+    assert_eq!((editor.cursor.line, editor.cursor.col), (0, 1));
+    assert_eq!(editor.mode, Mode::Visual);
+}

@@ -74,6 +74,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Delete character under cursor, or drop the last digit of a pending count",
         "delete_removes_the_character_under_the_cursor_like_x",
     ),
+    vim_oracle(
+        "<S-Down>",
+        "Scroll page down, same as PageDown",
+        "shift down scrolls a page down",
+    ),
+    vim_oracle(
+        "<S-Up>",
+        "Scroll page up, same as PageUp",
+        "shift up scrolls a page up",
+    ),
     vim_oracle("j", "Move cursor down", "move down"),
     vim_oracle("k", "Move cursor up", "move up"),
     vim_oracle("l", "Move cursor right", "move right"),
@@ -582,6 +592,46 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "_",
         "Extend selection to the first nonblank",
         "visual underscore deletes back to the first nonblank",
+    ),
+    visual_oracle(
+        "<C-f>",
+        "Extend selection one page down",
+        "visual ctrl-f extends the selection",
+    ),
+    visual_oracle(
+        "<PageDown>",
+        "Extend selection one page down",
+        "visual PageDown extends the selection",
+    ),
+    visual_oracle(
+        "<S-Down>",
+        "Extend selection one page down",
+        "visual shift down extends the selection",
+    ),
+    visual_oracle(
+        "<C-b>",
+        "Extend selection one page up",
+        "visual counted ctrl-b extends the selection",
+    ),
+    visual_oracle(
+        "<PageUp>",
+        "Extend selection one page up",
+        "visual line PageUp extends the selection",
+    ),
+    visual_oracle(
+        "<S-Up>",
+        "Extend selection one page up",
+        "visual shift up extends the selection",
+    ),
+    visual_oracle(
+        "<C-d>",
+        "Extend selection half a page down",
+        "visual counted ctrl-d is remembered",
+    ),
+    visual_oracle(
+        "<C-u>",
+        "Extend selection half a page up",
+        "visual counted ctrl-u is remembered",
     ),
     // Operators pressed inside visual mode.
     visual_oracle("u", "Lowercase selection", "visual lowercase charwise"),
