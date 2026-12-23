@@ -386,12 +386,16 @@ impl Default for EditorSettings {
 pub struct ThemeSettings {
     /// Color scheme name (default: "onedark")
     pub colorscheme: String,
+    /// Leave backgrounds to the terminal instead of painting the theme's
+    /// (default: true)
+    pub transparent: bool,
 }
 
 impl Default for ThemeSettings {
     fn default() -> Self {
         Self {
             colorscheme: "onedark".to_string(),
+            transparent: true,
         }
     }
 }
@@ -1311,6 +1315,9 @@ fn default_config_template() -> &'static str {
 # ============================================================================
 # [theme]
 # colorscheme = "onedark"    # Color scheme name
+# transparent = true         # Keep the terminal's own background. Set false to
+#                            # paint the theme's, or pick a theme that matches
+#                            # the terminal (github-light on a light one).
 
 # ============================================================================
 # UI CHROME
@@ -2053,6 +2060,18 @@ fn merge_explorer_mappings(user_mappings: &[ExplorerModeMapping]) -> Vec<Explore
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_is_transparent_unless_the_config_turns_it_off() {
+        assert!(Settings::default().theme.transparent);
+        let settings: Settings =
+            toml::from_str("[theme]\ncolorscheme = \"nord\"\n").expect("parse [theme]");
+        assert!(settings.theme.transparent);
+        let settings: Settings =
+            toml::from_str("[theme]\ntransparent = false\n").expect("parse transparent");
+        assert!(!settings.theme.transparent);
+        assert_eq!(settings.theme.colorscheme, "onedark");
+    }
 
     #[test]
     fn openers_default_empty_and_parse_with_normalized_keys() {

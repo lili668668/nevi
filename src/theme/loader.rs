@@ -2,7 +2,9 @@
 //!
 //! Handles parsing theme TOML files and converting them to Theme structs.
 
-use super::{DiagnosticColors, GitColors, StyleDef, SyntaxColors, Theme, UiColors};
+use super::{
+    DiagnosticColors, GitColors, SolidBackgrounds, StyleDef, SyntaxColors, Theme, UiColors,
+};
 use crossterm::style::Color;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -296,13 +298,28 @@ fn load_theme_from_toml_inner(name: &str, toml: &ThemeToml) -> Theme {
         .as_ref()
         .and_then(|v| resolve_color(v, palette))
         .unwrap_or(base.ui.search_match_fg);
+    let background = toml
+        .ui
+        .background
+        .as_ref()
+        .and_then(|v| resolve_color(v, palette))
+        .unwrap_or(base.ui.background);
+    let statusline_bg = toml
+        .ui
+        .statusline
+        .background
+        .as_ref()
+        .and_then(|v| resolve_color(v, palette))
+        .unwrap_or(base.ui.statusline_bg);
+    let popup_bg = toml
+        .ui
+        .popup
+        .background
+        .as_ref()
+        .and_then(|v| resolve_color(v, palette))
+        .unwrap_or(base.ui.popup_bg);
     let ui = UiColors {
-        background: toml
-            .ui
-            .background
-            .as_ref()
-            .and_then(|v| resolve_color(v, palette))
-            .unwrap_or(base.ui.background),
+        background,
         foreground: toml
             .ui
             .foreground
@@ -329,13 +346,7 @@ fn load_theme_from_toml_inner(name: &str, toml: &ThemeToml) -> Theme {
             .and_then(|v| resolve_color(v, palette))
             .unwrap_or(base.ui.line_number_active),
 
-        statusline_bg: toml
-            .ui
-            .statusline
-            .background
-            .as_ref()
-            .and_then(|v| resolve_color(v, palette))
-            .unwrap_or(base.ui.statusline_bg),
+        statusline_bg,
         statusline_fg: toml
             .ui
             .statusline
@@ -386,13 +397,7 @@ fn load_theme_from_toml_inner(name: &str, toml: &ThemeToml) -> Theme {
             .and_then(|v| resolve_color(v, palette))
             .unwrap_or(cursor_line),
 
-        popup_bg: toml
-            .ui
-            .popup
-            .background
-            .as_ref()
-            .and_then(|v| resolve_color(v, palette))
-            .unwrap_or(base.ui.popup_bg),
+        popup_bg,
         popup_border: toml
             .ui
             .popup
@@ -554,6 +559,11 @@ fn load_theme_from_toml_inner(name: &str, toml: &ThemeToml) -> Theme {
             .as_ref()
             .and_then(|v| resolve_color(v, palette))
             .unwrap_or(base.ui.harpoon_selected),
+        solid: SolidBackgrounds {
+            editor: background,
+            statusline: statusline_bg,
+            popup: popup_bg,
+        },
     };
 
     // Parse diagnostic colors
@@ -738,6 +748,9 @@ boolean = { fg = "orange" }              # true, false
 # UI COLORS
 # =============================================================================
 
+# The background keys below are painted only with `transparent = false` under
+# [theme] in config.toml. By default the terminal's own background shows, and
+# the line_number color replaces the border keys.
 [ui]
 background = "bg"                        # main editor background
 foreground = "fg"                        # default text color

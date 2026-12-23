@@ -204,9 +204,14 @@ fn build_rich(ctx: &StatusContext, glyphs: &UiGlyphs, theme: &Theme) -> StatusLi
     let base_bg = theme.ui.statusline_bg;
     let base_fg = theme.ui.statusline_fg;
     let section_bg = theme.ui.statusline_section_bg;
+    let block_fg = theme.ui.solid.statusline;
 
     let mut left = Vec::new();
-    left.push(seg_bold(format!(" {} ", mode_label(ctx)), base_bg, mode_bg));
+    left.push(seg_bold(
+        format!(" {} ", mode_label(ctx)),
+        block_fg,
+        mode_bg,
+    ));
 
     // Mode → git (or file) powerline transition.
     let after_mode_bg = if ctx.branch.is_some() {
@@ -272,7 +277,7 @@ fn build_rich(ctx: &StatusContext, glyphs: &UiGlyphs, theme: &Theme) -> StatusLi
     right.push(seg(glyphs.sep_right.to_string(), mode_bg, section_bg));
     right.push(seg_bold(
         format!(" {}:{}  {} ", ctx.line, ctx.col, ctx.position.label()),
-        base_bg,
+        block_fg,
         mode_bg,
     ));
 

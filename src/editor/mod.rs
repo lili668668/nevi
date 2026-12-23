@@ -2171,9 +2171,14 @@ impl Editor {
             .map(Self::extension_to_language)
     }
 
-    /// Get the current theme
+    /// Get the current theme, with transparent surfaces while `[theme]
+    /// transparent` is on
     pub fn theme(&self) -> &crate::theme::Theme {
-        self.theme_manager.theme()
+        if self.settings.theme.transparent {
+            self.theme_manager.transparent_theme()
+        } else {
+            self.theme_manager.theme()
+        }
     }
 
     /// Set theme by name and sync syntax highlighting

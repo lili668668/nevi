@@ -175,15 +175,18 @@ struct TerminalRenderStyle {
 }
 
 impl TerminalRenderStyle {
+    /// `solid_default_bg` colors the text of an inverse cell that names no
+    /// background, since `default_bg` may be the terminal's own.
     fn from_terminal_cell(
         cell: &crate::floating_terminal::TerminalCell,
         default_fg: Color,
         default_bg: Color,
+        solid_default_bg: Color,
     ) -> Self {
         let mut fg = cell.fg.unwrap_or(default_fg);
         let mut bg = cell.bg.unwrap_or(default_bg);
         if cell.inverse {
-            std::mem::swap(&mut fg, &mut bg);
+            (fg, bg) = (cell.bg.unwrap_or(solid_default_bg), fg);
         }
 
         Self {
@@ -205,6 +208,8 @@ impl TerminalRenderStyle {
 #[derive(Clone, Copy)]
 struct RenderLineColors {
     editor_bg: Color,
+    /// `editor_bg` as a real color, for faded text to mix toward.
+    editor_fade_bg: Color,
     editor_fg: Color,
     cursor_line_bg: Color,
     selection_bg: Color,
@@ -224,6 +229,7 @@ impl RenderLineColors {
         let theme = editor.theme();
         Self {
             editor_bg: theme.ui.background,
+            editor_fade_bg: theme.ui.solid.editor,
             editor_fg: theme.ui.foreground,
             cursor_line_bg: theme.ui.cursor_line,
             selection_bg: theme.ui.selection,
@@ -355,6 +361,15 @@ impl RenderLineContext<'_> {
         }
     }
 
+    /// The theme color behind this line, for faded text to mix toward.
+    fn fade_bg(&self) -> Color {
+        if self.is_cursor_line {
+            self.colors.cursor_line_bg
+        } else {
+            self.colors.editor_fade_bg
+        }
+    }
+
     fn source_col_for_position(&self, visual_idx: usize) -> Option<usize> {
         source_col_for_wrap_segment_position(self.col_offset, self.virtual_prefix_chars, visual_idx)
     }
@@ -397,7 +412,10 @@ impl RenderLineContext<'_> {
             } else {
                 syntax_color.unwrap_or(self.colors.editor_fg)
             };
-            (base_bg, fade_toward(fg, base_bg, JUMP_DIMMED_TEXT_KEEP))
+            (
+                base_bg,
+                fade_toward(fg, self.fade_bg(), JUMP_DIMMED_TEXT_KEEP),
+            )
         } else if in_visual {
             (
                 self.colors.selection_bg,
@@ -411,7 +429,10 @@ impl RenderLineContext<'_> {
             (base_bg, self.colors.diagnostic_hint_color)
         } else if tags.unnecessary {
             let fg = syntax_color.unwrap_or(self.colors.editor_fg);
-            (base_bg, fade_toward(fg, base_bg, UNNECESSARY_TEXT_KEEP))
+            (
+                base_bg,
+                fade_toward(fg, self.fade_bg(), UNNECESSARY_TEXT_KEEP),
+            )
         } else {
             (base_bg, syntax_color.unwrap_or(self.colors.editor_fg))
         };
@@ -986,7 +1007,7 @@ fn pane_text_color(theme: &crate::theme::Theme, is_active: bool) -> Color {
     } else {
         fade_toward(
             theme.ui.foreground,
-            theme.ui.background,
+            theme.ui.solid.editor,
             INACTIVE_PANE_TEXT_KEEP,
         )
     }
@@ -5268,7 +5289,12 @@ impl Terminal {
 
             let mut active_style = None;
             for cell in line {
-                let mut style = TerminalRenderStyle::from_terminal_cell(cell, text_color, bg_color);
+                let mut style = TerminalRenderStyle::from_terminal_cell(
+                    cell,
+                    text_color,
+                    bg_color,
+                    theme.ui.solid.popup,
+                );
                 if cell.search_match {
                     style.fg = theme.ui.search_match_fg;
                     style.bg = theme.ui.search_match_bg;
@@ -11287,6 +11313,7 @@ mod tests {
     mod split_buffers;
     mod suspend;
     mod theme_picker;
+    mod transparent;
     mod viewport_rendering;
     mod zero_size;
 
@@ -13449,6 +13476,7 @@ mod tests {
     fn signature_help_uses_theme_colors_and_underlines_the_active_argument() {
         use crate::lsp::types::{ParameterInfo, SignatureHelpResult, SignatureInfo};
         let mut editor = Editor::default();
+        editor.settings.theme.transparent = false;
         editor.set_size(100, 20);
         editor.replace_buffer_content("\n\n\nfmt.Printf(\"x\", )\n");
         editor.cursor.line = 3;
@@ -13526,6 +13554,7 @@ mod tests {
     #[test]
     fn completion_render_uses_active_theme_colors() {
         let mut editor = Editor::default();
+        editor.settings.theme.transparent = false;
         editor.set_size(160, 30);
         editor.replace_buffer_content("dem\n");
         editor.mode = Mode::Insert;
@@ -13600,6 +13629,7 @@ mod tests {
     #[test]
     fn hover_render_uses_active_theme_colors() {
         let mut editor = Editor::default();
+        editor.settings.theme.transparent = false;
         editor.set_size(120, 30);
         editor.replace_buffer_content("demo\n");
         assert!(editor.set_theme("github-light"));
@@ -13687,6 +13717,7 @@ mod tests {
         std::fs::write(&path, "demo\n").expect("write diagnostic fixture");
 
         let mut editor = Editor::default();
+        editor.settings.theme.transparent = false;
         editor.set_size(120, 30);
         editor
             .open_file(path.clone())
@@ -13755,6 +13786,7 @@ mod tests {
     #[test]
     fn finder_first_frame_sets_active_theme_background_before_top_border() {
         let mut editor = Editor::default();
+        editor.settings.theme.transparent = false;
         editor.set_size(120, 30);
         editor
             .finder
@@ -16800,7 +16832,8 @@ mod tests {
 
     #[test]
     fn unfocused_split_fades_its_text_toward_the_background() {
-        let (editor, _) = split_with_unfocused_cursor_on_line_three();
+        let (mut editor, _) = split_with_unfocused_cursor_on_line_three();
+        editor.settings.theme.transparent = false;
         let theme = editor.theme();
         let faded = foreground_sequence(fade_toward(
             theme.ui.foreground,
@@ -16816,6 +16849,7 @@ mod tests {
         );
 
         let mut single = Editor::default();
+        single.settings.theme.transparent = false;
         single.replace_buffer_content("a\nb\nc\nd\ne\n");
         single.set_size(80, 24);
         let rendered = render_editor_to_string(&single);
@@ -17768,6 +17802,7 @@ mod tests {
             diagnostics,
             colors: RenderLineColors {
                 editor_bg: TAG_TEST_BG,
+                editor_fade_bg: TAG_TEST_BG,
                 editor_fg: Color::White,
                 cursor_line_bg: Color::DarkGrey,
                 selection_bg: Color::DarkBlue,
@@ -18026,6 +18061,7 @@ mod tests {
         let search_matches = vec![(3, 2, 5)];
         let colors = RenderLineColors {
             editor_bg: Color::Black,
+            editor_fade_bg: Color::Black,
             editor_fg: Color::White,
             cursor_line_bg: Color::DarkGrey,
             selection_bg: Color::DarkBlue,
@@ -18070,6 +18106,7 @@ mod tests {
         let search_matches = vec![(3, 2, 5), (3, 7, 10)];
         let colors = RenderLineColors {
             editor_bg: Color::Black,
+            editor_fade_bg: Color::Black,
             editor_fg: Color::White,
             cursor_line_bg: Color::DarkGrey,
             selection_bg: Color::DarkBlue,
@@ -18156,6 +18193,7 @@ mod tests {
         let search_matches = Vec::<(usize, usize, usize)>::new();
         let colors = RenderLineColors {
             editor_bg: Color::Black,
+            editor_fade_bg: Color::Black,
             editor_fg: Color::White,
             cursor_line_bg: Color::DarkGrey,
             selection_bg: Color::DarkBlue,
@@ -18210,6 +18248,7 @@ mod tests {
         let search_matches = Vec::<(usize, usize, usize)>::new();
         let colors = RenderLineColors {
             editor_bg: Color::Black,
+            editor_fade_bg: Color::Black,
             editor_fg: Color::White,
             cursor_line_bg: Color::DarkGrey,
             selection_bg: Color::DarkBlue,
@@ -22539,6 +22578,7 @@ mod tests {
 
         for show_popup in [true, false] {
             let mut editor = Editor::default();
+            editor.settings.theme.transparent = false;
             editor.settings.keymap.show_leader_popup = show_popup;
             editor.set_size(cols, rows);
             let output = SharedOutput::default();

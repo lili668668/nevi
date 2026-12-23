@@ -137,6 +137,19 @@ pub struct UiColors {
     pub harpoon_bg: Color,
     pub harpoon_border: Color,
     pub harpoon_selected: Color,
+
+    /// Not read from TOML: see [`SolidBackgrounds`].
+    pub solid: SolidBackgrounds,
+}
+
+/// The theme's own background colors, kept by [`Theme::transparent`] too:
+/// faded text and text drawn in a background color need a real color where the
+/// terminal's default is painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SolidBackgrounds {
+    pub editor: Color,
+    pub statusline: Color,
+    pub popup: Color,
 }
 
 /// Diagnostic colors (LSP errors, warnings, etc.)
@@ -372,6 +385,12 @@ impl Theme {
                     g: 77,
                     b: 95,
                 },
+
+                solid: SolidBackgrounds {
+                    editor: bg,
+                    statusline: bg_dark,
+                    popup: bg_dark,
+                },
             },
             diagnostic: DiagnosticColors {
                 error: Color::Rgb {
@@ -393,6 +412,36 @@ impl Theme {
                 deleted: red,
             },
         }
+    }
+
+    /// This theme with every surface left to the terminal's default
+    /// background. Popup borders and the explorer separator take the line
+    /// number color, which stands out on more backgrounds than the border
+    /// colors picked for the theme's own.
+    pub fn transparent(&self) -> Self {
+        let mut theme = self.clone();
+        let ui = &mut theme.ui;
+        for surface in [
+            &mut ui.background,
+            &mut ui.statusline_bg,
+            &mut ui.popup_bg,
+            &mut ui.completion_bg,
+            &mut ui.finder_bg,
+            &mut ui.explorer_bg,
+            &mut ui.harpoon_bg,
+        ] {
+            *surface = Color::Reset;
+        }
+        for border in [
+            &mut ui.popup_border,
+            &mut ui.completion_border,
+            &mut ui.finder_border,
+            &mut ui.explorer_border,
+            &mut ui.harpoon_border,
+        ] {
+            *border = ui.line_number;
+        }
+        theme
     }
 
     /// Get the syntax color for a highlight group by name
@@ -470,7 +519,10 @@ impl Theme {
 /// Theme manager for loading and switching themes
 pub struct ThemeManager {
     /// Currently active theme
-    pub current: Theme,
+    current: Theme,
+    /// `current` with transparent surfaces, built when the theme changes so
+    /// that drawing a frame never has to.
+    transparent: Theme,
     /// All available themes (bundled + user)
     pub available: HashMap<String, Theme>,
     /// Original theme (for cancel restore in picker)
@@ -493,8 +545,10 @@ impl ThemeManager {
             available.insert(theme.name.clone(), theme);
         }
 
+        let current = Theme::default();
         Self {
-            current: Theme::default(),
+            transparent: current.transparent(),
+            current,
             available,
             original_theme_name: None,
         }
@@ -552,6 +606,7 @@ impl ThemeManager {
     pub fn set_theme(&mut self, name: &str) -> bool {
         if let Some(theme) = self.available.get(name) {
             self.current = theme.clone();
+            self.transparent = self.current.transparent();
             true
         } else {
             false
@@ -583,5 +638,81 @@ impl ThemeManager {
     /// Get the current theme
     pub fn theme(&self) -> &Theme {
         &self.current
+    }
+
+    /// Get the current theme with transparent surfaces
+    pub fn transparent_theme(&self) -> &Theme {
+        &self.transparent
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transparent_leaves_surfaces_to_the_terminal_and_keeps_highlights() {
+        for theme in bundled::get_bundled_themes() {
+            let name = theme.name.clone();
+            let (solid, clear) = (&theme.ui, theme.transparent().ui);
+
+            for surface in [
+                clear.background,
+                clear.statusline_bg,
+                clear.popup_bg,
+                clear.completion_bg,
+                clear.finder_bg,
+                clear.explorer_bg,
+                clear.harpoon_bg,
+            ] {
+                assert_eq!(surface, Color::Reset, "{name}");
+            }
+            for border in [
+                clear.popup_border,
+                clear.completion_border,
+                clear.finder_border,
+                clear.explorer_border,
+                clear.harpoon_border,
+            ] {
+                assert_eq!(border, solid.line_number, "{name}");
+            }
+            let real = SolidBackgrounds {
+                editor: solid.background,
+                statusline: solid.statusline_bg,
+                popup: solid.popup_bg,
+            };
+            assert_eq!(solid.solid, real, "{name}");
+            assert_eq!(clear.solid, real, "{name}");
+            assert_eq!(clear.cursor_line, solid.cursor_line, "{name}");
+            assert_eq!(clear.selection, solid.selection, "{name}");
+            assert_eq!(clear.visual_bg, solid.visual_bg, "{name}");
+            assert_eq!(
+                clear.statusline_section_bg, solid.statusline_section_bg,
+                "{name}"
+            );
+            assert_eq!(clear.popup_selection, solid.popup_selection, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_transparent_theme_follows_switching_and_previewing() {
+        let mut manager = ThemeManager::new();
+        let in_step = |manager: &ThemeManager, name: &str| {
+            assert_eq!(manager.theme().name, name);
+            assert_eq!(manager.transparent_theme().name, name);
+            assert_eq!(
+                manager.transparent_theme().ui.line_number,
+                manager.theme().ui.line_number
+            );
+            assert_eq!(manager.transparent_theme().ui.background, Color::Reset);
+        };
+        in_step(&manager, "onedark");
+        assert!(manager.set_theme("nord"));
+        in_step(&manager, "nord");
+        manager.start_preview();
+        assert!(manager.preview_theme("github-light"));
+        in_step(&manager, "github-light");
+        manager.cancel_preview();
+        in_step(&manager, "nord");
     }
 }

@@ -1,7 +1,8 @@
-//! `:set`: change an `[editor]` option for the session, with Vim's option
+//! `:set`: change a config option for the session, with Vim's option
 //! names, short names, and argument forms (`nu`, `nonu`, `nu!`, `invnu`,
 //! `nu?`, `ts=4`). Messages follow Vim's wording without the error numbers.
-//! `wrapwidth` is the one name Vim does not have.
+//! `wrapwidth` and `transparent` are the names Vim does not have, and
+//! `transparent` is the one option from `[theme]` rather than `[editor]`.
 
 use super::Editor;
 use crate::config::{FillChars, SignColumn, WrapWidth};
@@ -25,10 +26,11 @@ pub enum SetOption {
     BufferLine,
     IgnoreCase,
     SmartCase,
+    Transparent,
 }
 
 impl SetOption {
-    pub(crate) const ALL: [SetOption; 13] = [
+    pub(crate) const ALL: [SetOption; 14] = [
         SetOption::Number,
         SetOption::RelativeNumber,
         SetOption::Wrap,
@@ -42,6 +44,7 @@ impl SetOption {
         SetOption::BufferLine,
         SetOption::IgnoreCase,
         SetOption::SmartCase,
+        SetOption::Transparent,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -59,6 +62,7 @@ impl SetOption {
             SetOption::BufferLine => "bufferline",
             SetOption::IgnoreCase => "ignorecase",
             SetOption::SmartCase => "smartcase",
+            SetOption::Transparent => "transparent",
         }
     }
 
@@ -74,9 +78,11 @@ impl SetOption {
             SetOption::FillChars => Some("fcs"),
             SetOption::IgnoreCase => Some("ic"),
             SetOption::SmartCase => Some("scs"),
-            SetOption::Wrap | SetOption::WrapWidth | SetOption::Mouse | SetOption::BufferLine => {
-                None
-            }
+            SetOption::Wrap
+            | SetOption::WrapWidth
+            | SetOption::Mouse
+            | SetOption::BufferLine
+            | SetOption::Transparent => None,
         }
     }
 
@@ -90,16 +96,17 @@ impl SetOption {
     /// Vim, but Nevi only tracks whether capture is on, so it also takes the
     /// boolean forms.
     fn flag(self, editor: &mut Editor) -> Option<&mut bool> {
-        let settings = &mut editor.settings.editor;
+        let settings = &mut editor.settings;
         match self {
-            SetOption::Number => Some(&mut settings.line_numbers),
-            SetOption::RelativeNumber => Some(&mut settings.relative_numbers),
-            SetOption::Wrap => Some(&mut settings.wrap),
-            SetOption::CursorLine => Some(&mut settings.cursor_line),
-            SetOption::Mouse => Some(&mut settings.mouse),
-            SetOption::BufferLine => Some(&mut settings.bufferline),
-            SetOption::IgnoreCase => Some(&mut settings.ignore_case),
-            SetOption::SmartCase => Some(&mut settings.smart_case),
+            SetOption::Number => Some(&mut settings.editor.line_numbers),
+            SetOption::RelativeNumber => Some(&mut settings.editor.relative_numbers),
+            SetOption::Wrap => Some(&mut settings.editor.wrap),
+            SetOption::CursorLine => Some(&mut settings.editor.cursor_line),
+            SetOption::Mouse => Some(&mut settings.editor.mouse),
+            SetOption::BufferLine => Some(&mut settings.editor.bufferline),
+            SetOption::IgnoreCase => Some(&mut settings.editor.ignore_case),
+            SetOption::SmartCase => Some(&mut settings.editor.smart_case),
+            SetOption::Transparent => Some(&mut settings.theme.transparent),
             SetOption::WrapWidth
             | SetOption::TabStop
             | SetOption::ScrollOff
@@ -136,6 +143,7 @@ impl SetOption {
             SetOption::BufferLine => on_off(settings.bufferline),
             SetOption::IgnoreCase => on_off(settings.ignore_case),
             SetOption::SmartCase => on_off(settings.smart_case),
+            SetOption::Transparent => on_off(editor.settings.theme.transparent),
             SetOption::TabStop => editor.get_effective_tab_width().to_string(),
             SetOption::ScrollOff => settings.scroll_off.to_string(),
             SetOption::SignColumn => settings.sign_column.as_str().to_string(),
@@ -164,6 +172,7 @@ impl SetOption {
             SetOption::BufferLine => flag(settings.bufferline),
             SetOption::IgnoreCase => flag(settings.ignore_case),
             SetOption::SmartCase => flag(settings.smart_case),
+            SetOption::Transparent => flag(editor.settings.theme.transparent),
             SetOption::TabStop => format!("  {name}={}", editor.get_effective_tab_width()),
             SetOption::ScrollOff => format!("  {name}={}", settings.scroll_off),
             SetOption::SignColumn => format!("  {name}={}", settings.sign_column.as_str()),
@@ -303,7 +312,8 @@ impl Editor {
             | SetOption::CursorLine
             | SetOption::BufferLine
             | SetOption::IgnoreCase
-            | SetOption::SmartCase => return Err(format!("Invalid argument: {word}")),
+            | SetOption::SmartCase
+            | SetOption::Transparent => return Err(format!("Invalid argument: {word}")),
         }
         Ok(())
     }
@@ -389,7 +399,7 @@ mod tests {
     #[test]
     fn flags_take_every_vim_form_under_both_names() {
         type Field = fn(&Editor) -> bool;
-        let flags: [(&str, Field); 12] = [
+        let flags: [(&str, Field); 13] = [
             ("number", |e| e.settings.editor.line_numbers),
             ("nu", |e| e.settings.editor.line_numbers),
             ("relativenumber", |e| e.settings.editor.relative_numbers),
@@ -402,6 +412,7 @@ mod tests {
             ("ic", |e| e.settings.editor.ignore_case),
             ("smartcase", |e| e.settings.editor.smart_case),
             ("scs", |e| e.settings.editor.smart_case),
+            ("transparent", |e| e.settings.theme.transparent),
         ];
         for (name, field) in flags {
             let mut editor = editor();
@@ -508,6 +519,31 @@ mod tests {
             set(&mut editor, "wrap? cul?").as_deref(),
             Some("nowrap  nocursorline")
         );
+    }
+
+    #[test]
+    fn transparent_answers_queries_takes_no_value_and_repaints() {
+        let mut editor = editor();
+        assert_eq!(
+            set(&mut editor, "transparent?").as_deref(),
+            Some("  transparent")
+        );
+        assert_eq!(SetOption::Transparent.value(&editor), "on");
+
+        editor.render_damage.clear_after_full_render();
+        assert_eq!(set(&mut editor, "notransparent"), None);
+        assert!(editor.render_damage.requires_full_render());
+        assert_eq!(
+            set(&mut editor, "transparent?").as_deref(),
+            Some("notransparent")
+        );
+        assert_eq!(SetOption::Transparent.value(&editor), "off");
+
+        assert_eq!(
+            error(&mut editor, "transparent=1"),
+            "Invalid argument: transparent=1"
+        );
+        assert!(!editor.settings.theme.transparent, "nothing changed");
     }
 
     #[test]

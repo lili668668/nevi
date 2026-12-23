@@ -589,6 +589,7 @@ fn screen(editor: &Editor) -> Vec<Vec<Cell>> {
                 ('m', [0]) => (fg, bg) = (Color::Reset, Color::Reset),
                 ('m', &[38, 2, r, g, b]) => fg = Color::Rgb { r, g, b },
                 ('m', &[48, 2, r, g, b]) => bg = Color::Rgb { r, g, b },
+                ('m', [49]) => bg = Color::Reset,
                 _ => {}
             }
             continue;
@@ -604,6 +605,7 @@ fn screen(editor: &Editor) -> Vec<Vec<Cell>> {
 fn plain_editor(text: &str) -> Editor {
     let mut settings = no_gutter_settings();
     settings.editor.cursor_line = false;
+    settings.theme.transparent = false;
     sized(settings, 40, 8, text)
 }
 

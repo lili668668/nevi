@@ -201,6 +201,11 @@ keymap action, and formatter setting is documented in
 `everforest`, `github-dark`, `ayu-dark`, `palenight`, `nightfox`,
 `github-light`.
 
+Nevi leaves the background to your terminal and takes only the other colors from
+the theme, so pick one that matches it, such as `github-light` in a light
+terminal. `transparent = false` under `[theme]`, or `:set notransparent`, paints
+the theme's own background.
+
 Drop a `.toml` file into `~/.config/nevi/themes/` and the filename becomes the
 theme name. See [Custom themes](CONFIGURATION.md#custom-themes) in
 CONFIGURATION.md.

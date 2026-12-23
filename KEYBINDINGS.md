@@ -1046,6 +1046,7 @@ for example `:ProjectReplace#/api/v1#/api/v2#g`.
 | `:set bufferline` / `:set nobufferline` | Show or hide the bufferline for the session, with the same `!` and `inv` forms |
 | `:set ignorecase` / `:set ic` | Ignore case in `/`, `?`, `n`, `N`, `*`, `#` and `:s` patterns, with the same `no`, `!`, and `inv` forms |
 | `:set smartcase` / `:set scs` | With `ignorecase` on, a typed pattern that has an uppercase letter matches case. `*` and `#` are not affected. Same `no`, `!`, and `inv` forms |
+| `:set transparent` / `:set notransparent` | Keep the terminal's background, or paint the theme's, for the session, with the same `!` and `inv` forms |
 | `:set tabstop={n}` / `:set ts={n}` | Tab width |
 | `:set scrolloff={n}` / `:set so={n}` | Lines kept visible above and below the cursor |
 | `:set fillchars=eob:{c}` / `:set fcs=...` | Character drawn on rows past the end of the file, like `eob:~`. `eob:\ ` is a blank, and `:set fcs=` goes back to the UI style's default |

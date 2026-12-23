@@ -59,15 +59,19 @@ until you set it. Every key below is optional.
 | `mouse` | `true` | Wheel scrolls the buffer and clicks move the cursor, like nvim's `mouse=nvi`. `:set mouse=` or `:set nomouse` turns it off for the session. |
 | `use_nerd_font_icons` | `true` | Setting this to `false` selects the minimal UI style automatically |
 
-`:set` changes some of these until you quit, with Vim's option names:
+`:set` changes some of these, and `transparent` from `[theme]`, until you quit,
+with Vim's option names:
 `number` (`nu`), `relativenumber` (`rnu`), `wrap`, `wrapwidth`, `cursorline` (`cul`),
 `tabstop` (`ts`), `scrolloff` (`so`), `signcolumn` (`scl`), `fillchars`
-(`fcs`), `mouse`, `bufferline`, `ignorecase` (`ic`), and `smartcase` (`scs`). For example `:set nonu`, `:set wrap!`,
+(`fcs`), `mouse`, `bufferline`, `ignorecase` (`ic`), `smartcase` (`scs`), and `transparent`. For example `:set nonu`, `:set wrap!`,
 `:set ts=2`, `:set fcs=eob:~`, or `:set so?` to see a value. Like Vim, a
 backslash keeps a space in a value: `:set fcs=eob:\ ` blanks the filler.
 `:set tabstop` also changes the width `languages.toml` gives the current
 file's language. `wrapwidth` is Nevi's own option for `wrap_width`: it takes
 `window` or a column, has no short name, and does not turn `wrap` on or off.
+`transparent` is Nevi's own option too, a flag with no short name:
+`:set notransparent` paints the theme's backgrounds, `:set transparent` leaves
+them to the terminal again.
 
 Formatter failure still saves the buffer. `!` only overrides the external disk-change check; it does not disable formatting or bypass read-only protection. A new write, `:Format`, or write-and-quit command finishes pending saves without waiting for LSP before running.
 
@@ -76,6 +80,7 @@ Formatter failure still saves the buffer. `!` only overrides the external disk-c
 ```toml
 [theme]
 colorscheme = "onedark"      # any bundled theme or a file in ~/.config/nevi/themes/
+transparent = true           # keep the terminal's background; false paints the theme's
 
 [ui]
 style = "rich"               # "rich" needs a Nerd Font; "minimal" is plain ASCII
@@ -101,6 +106,19 @@ ignore_patterns = ["dist", "*.generated.ts"]   # on top of .gitignore
 [explorer]
 width = 35                   # sidebar width in columns
 ```
+
+`transparent` is on by default. Nevi then paints no background of its own
+anywhere, including the statusline, the explorer, popups and the floating
+terminal, so the terminal's color, translucency and background image show
+through, and switching the terminal between dark and light takes effect at once.
+The cursor line, selections, search matches and the colored statusline blocks are
+still painted. Popup borders and the explorer separator use the theme's
+`line_number` color.
+
+Text colors stay the theme's, chosen to read on its own background. A dark theme
+in a light terminal, or a light theme in a dark one, can be hard to read. Nevi
+does not detect this. Pick a theme that matches the terminal (`github-light` on a
+light one), or set `transparent = false`.
 
 ### [keymap]
 
@@ -328,6 +346,14 @@ section_bg = "#21252b"      # optional; falls back to cursor_line
 
 # Also: [ui.completion], [ui.finder], [diagnostic], [git]
 ```
+
+While `[theme] transparent` is on (the default), no `background` key is painted,
+neither `[ui] background` nor the ones under `[ui.statusline]`, `[ui.popup]`,
+`[ui.completion]`, `[ui.finder]`, `[ui.explorer]` and `[ui.harpoon]`, and the
+`border` keys give way to `line_number`. Keep the backgrounds accurate anyway:
+faded text is mixed toward `[ui] background`, the text on the statusline's mode
+blocks takes the statusline background, and reverse-video text in the floating
+terminal takes the popup background.
 
 `<Space>ft` previews themes live, so you can edit the file and switch back and
 forth while tuning it.
