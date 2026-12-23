@@ -531,12 +531,12 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
     OracleCase {
         name: "substitute char",
         initial_text: "abc\n",
-        keys: "sX<Esc>",
+        keys: "clX<Esc>",
     },
     OracleCase {
         name: "counted substitute chars",
         initial_text: "abcdef\n",
-        keys: "3sXY<Esc>",
+        keys: "3clXY<Esc>",
     },
     OracleCase {
         name: "substitute line",
@@ -630,7 +630,7 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
     OracleCase {
         name: "repeat substitute",
         initial_text: "abc def\n",
-        keys: "sX<Esc>w.",
+        keys: "clX<Esc>w.",
     },
     OracleCase {
         name: "undo reverts whole repeated insert",

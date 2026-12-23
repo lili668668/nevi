@@ -1652,7 +1652,7 @@ fn default_config_template() -> &'static str {
 # <leader>fg       - Live grep
 # <leader>fl       - Find lines in current buffer
 # <leader>sw       - Search word under cursor (grep)
-# <leader>j        - Labeled jump to visible text
+# <leader>j        - Labeled jump to visible text (same as s)
 # <leader>fb       - Find buffers
 # <leader>ft       - Theme picker
 # <leader>tt       - Terminal picker
@@ -1754,11 +1754,10 @@ fn default_config_template() -> &'static str {
 # action = ":Jump"
 # desc = "Labeled jump"
 #
-# Example: use plain `s` for labeled jump.
-# This overrides Vim's default `s` substitute behavior.
+# Example: give `s` back to Vim's substitute instead of the labeled jump.
 # [[keymap.normal]]
 # from = "s"
-# to = ":Jump<CR>"
+# to = "cl"
 #
 # To override command-mode command-line UX bindings:
 # [[keymap.command_mappings]]

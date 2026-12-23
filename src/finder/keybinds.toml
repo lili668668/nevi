@@ -3461,10 +3461,10 @@ vim_default = true
 
 [[normal.editing]]
 key = "s"
-action = "substitute_char"
-desc = "Substitute character(s) under cursor and insert"
+action = "labeled_jump"
+desc = "Labeled jump to visible text (use cl for substitute)"
 status = "implemented"
-vim_default = true
+vim_default = false
 
 [[normal.surround]]
 key = "yss"

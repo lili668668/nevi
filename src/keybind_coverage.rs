@@ -804,7 +804,11 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Delete character before cursor",
         "delete char before cursor",
     ),
-    vim_oracle("s", "Substitute character and insert", "substitute char"),
+    nevi_regression(
+        "s",
+        "Labeled jump to visible text",
+        "s_jumps_to_the_label_typed_after_the_query",
+    ),
     vim_oracle("S", "Substitute entire line", "substitute line"),
     vim_oracle(
         "gp",
@@ -888,7 +892,7 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         description: "Start labeled jump navigation",
         kind: CoverageKind::NeviRegression,
         state: CoverageState::Protected {
-            test_id: "labeled_jump_jumps_to_selected_visible_match",
+            test_id: "leader_j_starts_the_same_labeled_jump",
         },
     },
     KeybindCoverage {

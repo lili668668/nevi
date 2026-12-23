@@ -12,7 +12,7 @@ use nevi::copilot::{
 use nevi::editor::{CopilotAction, CopilotGhostText, LspAction};
 use nevi::lsp;
 use nevi::perf::PerfStats;
-use nevi::terminal::{EditorEvent, SuspendOutcome, execute_leader_action, handle_key};
+use nevi::terminal::{EditorEvent, SuspendOutcome, execute_timed_out_leader_action, handle_key};
 
 use nevi::{
     AutosaveMode, Editor, LanguageId, LspNotification, Mode, MultiLspManager, Terminal,
@@ -2348,7 +2348,7 @@ fn main() -> anyhow::Result<()> {
                         editor.leader_sequence = None;
                         editor.leader_sequence_start = None;
                         editor.clear_status();
-                        execute_leader_action(&mut editor, &action);
+                        execute_timed_out_leader_action(&mut editor, &action);
                         needs_redraw = true;
                     }
                 }

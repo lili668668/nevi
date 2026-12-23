@@ -10,6 +10,8 @@ pub struct MacroState {
     recording: Option<char>,
     /// Keys being recorded for the current macro
     current_recording: Vec<KeyEvent>,
+    /// Where the command being typed starts in `current_recording`
+    command_start: usize,
     /// Last executed macro register (for @@)
     last_executed: Option<char>,
     /// Last register recorded into (for Q)
@@ -63,6 +65,16 @@ impl MacroState {
         if self.recording.is_some() {
             self.current_recording.push(key);
         }
+    }
+
+    /// Note that the next recorded key begins a new command
+    pub fn mark_command_start(&mut self) {
+        self.command_start = self.current_recording.len();
+    }
+
+    /// Leave the command being typed, its count included, out of the macro
+    pub fn discard_current_command(&mut self) {
+        self.current_recording.truncate(self.command_start);
     }
 
     /// Get a stored macro by register

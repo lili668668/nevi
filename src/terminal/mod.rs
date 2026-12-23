@@ -100,6 +100,7 @@ use crate::input::page_keys::shift_arrow_as_page_key;
 use crate::input::{
     InsertPosition, KeyAction, Motion, Operator, TextObject, TextObjectModifier, TextObjectType,
 };
+use crate::labeled_jump::LabeledJumpTarget;
 use crate::lsp::types::{CompletionKind, Diagnostic, DiagnosticSeverity, DiagnosticTags};
 use crate::replay::{play_macro, repeat_last_change};
 use crate::syntax::{HighlightSpan, SyntaxStyle};
@@ -147,13 +148,13 @@ fn completion_kind_color(kind: CompletionKind, theme: &crate::theme::Theme) -> C
 
 /// A wrapped segment of a line
 #[derive(Debug, Clone)]
-struct WrapSegment {
+pub(crate) struct WrapSegment {
     /// Start column in the original line
-    start_col: usize,
+    pub(crate) start_col: usize,
     /// Number of display characters inserted before source text on this segment.
-    virtual_prefix_chars: usize,
+    pub(crate) virtual_prefix_chars: usize,
     /// The text content of this segment
-    text: String,
+    pub(crate) text: String,
     /// Whether this is the first segment (shows line number)
     is_first: bool,
 }
@@ -263,7 +264,8 @@ struct RenderLineContext<'a> {
     search_matches: &'a [(usize, usize, usize)],
     /// The search match under the cursor, drawn in the current-match colors.
     current_search_match: Option<(usize, usize, usize)>,
-    jump_labels: &'a [(usize, char)],
+    /// Matches on this line while a labeled jump is active here.
+    jump: Option<&'a [LabeledJumpTarget]>,
     diagnostics: &'a [&'a Diagnostic],
     colors: RenderLineColors,
     tab_width: usize,
@@ -306,7 +308,7 @@ impl<'a> RenderLineContextFactory<'a> {
         virtual_prefix_chars: usize,
         highlights: &'b [HighlightSpan],
         is_cursor_line: bool,
-        jump_labels: &'b [(usize, char)],
+        jump: Option<&'b [LabeledJumpTarget]>,
         diagnostics: &'b [&'b Diagnostic],
     ) -> RenderLineContext<'b> {
         RenderLineContext {
@@ -319,7 +321,7 @@ impl<'a> RenderLineContextFactory<'a> {
             is_cursor_line,
             search_matches: self.search_matches,
             current_search_match: self.current_search_match,
-            jump_labels,
+            jump,
             diagnostics,
             colors: self.colors,
             tab_width: self.tab_width,
@@ -370,12 +372,16 @@ impl RenderLineContext<'_> {
         let base_bg = self.base_bg();
         let syntax_color = syntax_style.map(|style| style.fg);
         let in_visual = self.is_visual_col(source_col);
-        let is_search = self.is_search_match(source_col);
+        let jumping = self.jump.is_some();
+        let jump_match = self.jump_match_at(source_col);
+        let is_search = !jumping && self.is_search_match(source_col);
         let is_current_search = is_search
             && self.current_search_match.is_some_and(|(line, start, end)| {
                 line == self.line_idx && (start..end).contains(&source_col)
             });
-        let jump_label = self.jump_label_at(source_col);
+        let jump_label = jump_match
+            .filter(|target| target.col == source_col)
+            .and_then(|target| target.label);
         let (diag_at_col, tags) = diagnostic_at_col(self.diagnostics, self.line_idx, source_col);
         // Tagged text keeps its syntax color; the fade or strike marks it.
         let is_hint_diagnostic = !(tags.unnecessary || tags.deprecated)
@@ -383,6 +389,15 @@ impl RenderLineContext<'_> {
 
         let (bg, fg) = if jump_label.is_some() {
             (self.colors.jump_label_bg, self.colors.jump_label_fg)
+        } else if jump_match.is_some() {
+            (self.colors.search_match_bg, self.colors.search_match_fg)
+        } else if jumping {
+            let fg = if is_hint_diagnostic {
+                self.colors.diagnostic_hint_color
+            } else {
+                syntax_color.unwrap_or(self.colors.editor_fg)
+            };
+            (base_bg, fade_toward(fg, base_bg, JUMP_DIMMED_TEXT_KEEP))
         } else if in_visual {
             (
                 self.colors.selection_bg,
@@ -401,12 +416,12 @@ impl RenderLineContext<'_> {
             (base_bg, syntax_color.unwrap_or(self.colors.editor_fg))
         };
         let desired_style =
-            if jump_label.is_none() && (in_visual || (!is_search && !is_hint_diagnostic)) {
+            if jump_match.is_none() && (in_visual || (!is_search && !is_hint_diagnostic)) {
                 syntax_style
             } else {
                 None
             };
-        let decorated = jump_label.is_none() && !in_visual && !is_search;
+        let decorated = jump_match.is_none() && !in_visual && !is_search;
         let error_underline = if decorated {
             diag_at_col.and_then(|diag| {
                 diagnostic_underline_color(diag, self.colors.diagnostic_error_color)
@@ -478,10 +493,10 @@ impl RenderLineContext<'_> {
         })
     }
 
-    fn jump_label_at(&self, source_col: usize) -> Option<char> {
-        self.jump_labels
-            .iter()
-            .find_map(|(col, label)| (*col == source_col).then_some(*label))
+    fn jump_match_at(&self, source_col: usize) -> Option<&LabeledJumpTarget> {
+        let targets = self.jump?;
+        let next = targets.partition_point(|target| target.col + target.len <= source_col);
+        targets.get(next).filter(|target| target.col <= source_col)
     }
 
     fn is_visual_col(&self, source_col: usize) -> bool {
@@ -820,7 +835,7 @@ fn take_display_width(text: &str, start_col: usize, max_width: usize, tab_width:
     out
 }
 
-fn take_rope_display_width(
+pub(crate) fn take_rope_display_width(
     line: ropey::RopeSlice<'_>,
     start_col: usize,
     max_width: usize,
@@ -935,6 +950,10 @@ const INACTIVE_PANE_TEXT_KEEP: f32 = 0.55;
 /// code, inactive `#[cfg]` blocks).
 const UNNECESSARY_TEXT_KEEP: f32 = 0.55;
 
+/// How much of its color text keeps while a labeled jump is active, so the
+/// matches and their labels stand out.
+const JUMP_DIMMED_TEXT_KEEP: f32 = 0.40;
+
 /// Mix `color` toward `bg`, keeping `keep` of the original (1.0 = unchanged).
 /// Unlike `dim_color`, which darkens toward black, this lowers contrast on
 /// light themes too.
@@ -1024,7 +1043,7 @@ fn fit_message(msg: &str, max: usize, home: Option<&str>) -> String {
 
 /// Calculate wrapped segments for a line
 /// Returns a vector of segments, each representing one visual row
-fn calculate_wrap_segments(
+pub(crate) fn calculate_wrap_segments(
     line: &str,
     max_width: usize,
     preserve_indent: bool,
@@ -1199,6 +1218,13 @@ fn render_line_text_with_context<W: Write>(
             restore_after_labeled_jump(writer, base_bg, context.colors.editor_fg)?;
             current_fg = Some(context.colors.editor_fg);
             current_bg = Some(base_bg);
+            let padding = editor_char_display_width(*ch, context.tab_width).saturating_sub(1);
+            if padding > 0 {
+                execute!(writer, SetBackgroundColor(context.colors.search_match_bg))?;
+                write!(writer, "{:padding$}", "")?;
+                current_bg = Some(context.colors.search_match_bg);
+                rendered_cols += padding;
+            }
             current_bold = false;
             current_italic = false;
             current_strikeout = false;
@@ -2404,18 +2430,16 @@ impl Terminal {
 
                 // Render segment content with syntax highlighting
                 let segment_text = segment.text.trim_end_matches('\n');
-                let jump_labels = if is_active {
-                    editor.labeled_jump_labels_for_line(file_line)
-                } else {
-                    Vec::new()
-                };
+                let jump = is_active
+                    .then(|| editor.labeled_jump_targets_for_line(file_line))
+                    .flatten();
                 let context = line_context_factory.context(
                     file_line,
                     segment.start_col,
                     segment.virtual_prefix_chars,
                     &highlights,
                     highlight_cursor_line && is_cursor_line,
-                    &jump_labels,
+                    jump,
                     &line_diagnostics,
                 );
 
@@ -2437,6 +2461,11 @@ impl Terminal {
                                 DiagnosticSeverity::Warning => (Color::Yellow, "●"),
                                 DiagnosticSeverity::Information => (Color::Blue, "●"),
                                 DiagnosticSeverity::Hint => (Color::Cyan, "○"),
+                            };
+                            let color = if editor.labeled_jump.is_some() {
+                                Color::DarkGrey
+                            } else {
+                                color
                             };
 
                             let msg: String = diag
@@ -2655,18 +2684,16 @@ impl Terminal {
                         Vec::new()
                     };
 
-                    let jump_labels = if is_active {
-                        editor.labeled_jump_labels_for_line(file_line)
-                    } else {
-                        Vec::new()
-                    };
+                    let jump = is_active
+                        .then(|| editor.labeled_jump_targets_for_line(file_line))
+                        .flatten();
                     let context = line_context_factory.context(
                         file_line,
                         h_offset,
                         0,
                         &highlights,
                         highlight_cursor_line && is_cursor_line,
-                        &jump_labels,
+                        jump,
                         &line_diagnostics,
                     );
 
@@ -2784,6 +2811,11 @@ impl Terminal {
                                     DiagnosticSeverity::Warning => (Color::Yellow, "●"),
                                     DiagnosticSeverity::Information => (Color::Blue, "●"),
                                     DiagnosticSeverity::Hint => (Color::Cyan, "○"),
+                                };
+                                let color = if editor.labeled_jump.is_some() {
+                                    Color::DarkGrey
+                                } else {
+                                    color
                                 };
 
                                 // Truncate message to fit
@@ -6818,7 +6850,8 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
         (_, KeyCode::Char('\x1c')) => true,                  // ASCII 28 = File Separator (Ctrl-\)
         _ => false,
     };
-    if is_ctrl_backslash {
+    if is_ctrl_backslash && (editor.labeled_jump.is_none() || editor.floating_terminal.is_visible())
+    {
         editor.floating_terminal.toggle();
         return;
     }
@@ -6885,6 +6918,9 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
 
     if editor.labeled_jump.is_some() {
         handle_labeled_jump_key(editor, key);
+        if editor.pending_insert_normal_once {
+            settle_insert_normal_once(editor);
+        }
         return;
     }
 
@@ -6908,6 +6944,9 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
             editor.macros.stop_recording();
             editor.set_status("Recording stopped");
             return;
+        }
+        if starts_recorded_command(editor) {
+            editor.macros.mark_command_start();
         }
         // Record the key (we record before processing so all keys including motions are captured)
         editor.macros.record_key(key);
@@ -6936,14 +6975,7 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
 
     if editor.pending_insert_normal_once && editor.mode == Mode::Normal {
         handle_normal_mode(editor, key);
-        if !editor.input_state.has_pending_sequence() {
-            // Ctrl-C clears the flag so the editor stays in Normal mode.
-            if editor.mode == Mode::Normal && editor.pending_insert_normal_once {
-                editor.finish_insert_normal_once();
-            } else {
-                editor.pending_insert_normal_once = false;
-            }
-        }
+        settle_insert_normal_once(editor);
         return;
     }
 
@@ -6970,27 +7002,42 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     }
 }
 
+/// Resume Insert mode once the command after i_CTRL-O is complete, which for a
+/// leader sequence or a labeled jump takes more than one key.
+fn settle_insert_normal_once(editor: &mut Editor) {
+    if editor.input_state.has_pending_sequence()
+        || editor.leader_sequence.is_some()
+        || editor.labeled_jump.is_some()
+    {
+        return;
+    }
+    // Ctrl-C clears the flag so the editor stays in Normal mode.
+    if editor.mode == Mode::Normal && editor.pending_insert_normal_once {
+        editor.finish_insert_normal_once();
+    } else {
+        editor.pending_insert_normal_once = false;
+    }
+}
+
+fn starts_recorded_command(editor: &Editor) -> bool {
+    editor.mode == Mode::Normal
+        && editor.leader_sequence.is_none()
+        && !editor.input_state.has_pending_sequence()
+}
+
 fn handle_labeled_jump_key(editor: &mut Editor, key: KeyEvent) {
+    let chorded = key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
     match (key.modifiers, key.code) {
-        (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {
+        (_, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[' | 'c')) => {
             editor.cancel_labeled_jump();
         }
-        (KeyModifiers::NONE, KeyCode::Backspace) => {
+        (_, KeyCode::Backspace) if !chorded => {
             editor.pop_labeled_jump_query_char();
         }
-        (modifiers, KeyCode::Char(ch))
-            if !modifiers.contains(KeyModifiers::CONTROL)
-                && !modifiers.contains(KeyModifiers::ALT)
-                && !ch.is_control() =>
-        {
-            let query_len = editor
-                .labeled_jump
-                .as_ref()
-                .map(|state| state.query.chars().count())
-                .unwrap_or(0);
-            if query_len >= 2 {
-                editor.select_labeled_jump_label(ch);
-            } else {
+        (_, KeyCode::Char(ch)) if !chorded && !ch.is_control() => {
+            if !editor.select_labeled_jump_label(ch) {
                 editor.push_labeled_jump_query_char(ch);
             }
         }
@@ -7301,12 +7348,19 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
             editor.delete_chars_before_normal(count, register);
         }
 
-        KeyAction::SubstituteChars(count) => {
-            let register = editor
-                .input_state
-                .take_register()
-                .or(register_before_action);
-            editor.substitute_chars_at(count, register);
+        KeyAction::LabeledJump => {
+            if editor.macros.is_recording() && !editor.remap.replaying() && !editor.replay.playing()
+            {
+                editor.macros.discard_current_command();
+                // The recorded Ctrl-O still needs a command, or playback
+                // would run the next typed character as one.
+                if editor.pending_insert_normal_once {
+                    editor
+                        .macros
+                        .record_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+                }
+            }
+            editor.start_labeled_jump();
         }
 
         KeyAction::PasteAfter(count) => {
@@ -11190,13 +11244,25 @@ pub fn execute_leader_action(editor: &mut Editor, action: &LeaderAction) {
                 return;
             }
             for key in keys {
-                if editor.remap.aborted() {
+                if editor.remap.aborted() || editor.remap.skip_rest {
                     break;
                 }
-                handle_normal_mode(editor, *key);
+                if editor.labeled_jump.is_some() {
+                    handle_labeled_jump_key(editor, *key);
+                } else {
+                    handle_normal_mode(editor, *key);
+                }
             }
             crate::remap::finish(editor);
         }
+    }
+}
+
+/// Run the leader action whose timeout elapsed, outside of any key press.
+pub fn execute_timed_out_leader_action(editor: &mut Editor, action: &LeaderAction) {
+    execute_leader_action(editor, action);
+    if editor.pending_insert_normal_once {
+        settle_insert_normal_once(editor);
     }
 }
 
@@ -11209,6 +11275,7 @@ mod tests {
     mod hover;
     mod insert_paging;
     mod key_log;
+    mod labeled_jump;
     mod list_paging;
     mod lsp_pickers;
     mod normal_interrupt;
@@ -14797,33 +14864,6 @@ mod tests {
     }
 
     #[test]
-    fn full_render_after_labeled_jump_workflow_keeps_actionable_labels_visible() {
-        let mut editor = Editor::default();
-        editor.set_size(80, 12);
-        editor.replace_buffer_content("alpha line\nbeta line\ngamma line\n");
-
-        let _ = render_editor_to_string(&editor);
-        execute_command(&mut editor, Command::Jump);
-        handle_key(&mut editor, key('l'));
-        handle_key(&mut editor, key('i'));
-
-        assert_eq!(editor.mode, Mode::Normal);
-        assert_eq!(editor.labeled_jump_labels_for_line(0), vec![(6, 'a')]);
-
-        let rendered = render_editor_to_string(&editor);
-        let jump_label_bg = background_sequence(editor.theme().ui.finder_match);
-
-        assert!(
-            rendered.contains(&jump_label_bg),
-            "labeled-jump render should include label background; output={rendered:?}"
-        );
-        assert!(
-            rendered.contains("a") && rendered.contains("s") && rendered.contains("d"),
-            "labeled-jump render should include visible labels; output={rendered:?}"
-        );
-    }
-
-    #[test]
     fn full_render_after_finder_workflow_shows_finder_overlay() {
         let mut editor = Editor::default();
         editor.set_size(100, 24);
@@ -17724,7 +17764,7 @@ mod tests {
             is_cursor_line: false,
             search_matches,
             current_search_match: None,
-            jump_labels: &[],
+            jump: None,
             diagnostics,
             colors: RenderLineColors {
                 editor_bg: TAG_TEST_BG,
@@ -17984,7 +18024,6 @@ mod tests {
             },
         }];
         let search_matches = vec![(3, 2, 5)];
-        let jump_labels = Vec::<(usize, char)>::new();
         let colors = RenderLineColors {
             editor_bg: Color::Black,
             editor_fg: Color::White,
@@ -18010,7 +18049,7 @@ mod tests {
             is_cursor_line: false,
             search_matches: &search_matches,
             current_search_match: None,
-            jump_labels: &jump_labels,
+            jump: None,
             diagnostics: &diagnostics,
             colors,
             tab_width: 4,
@@ -18029,7 +18068,6 @@ mod tests {
         let diagnostics = Vec::<&Diagnostic>::new();
         let highlights = Vec::<HighlightSpan>::new();
         let search_matches = vec![(3, 2, 5), (3, 7, 10)];
-        let jump_labels = Vec::<(usize, char)>::new();
         let colors = RenderLineColors {
             editor_bg: Color::Black,
             editor_fg: Color::White,
@@ -18055,7 +18093,7 @@ mod tests {
             is_cursor_line: true,
             search_matches: &search_matches,
             current_search_match: Some((3, 7, 10)),
-            jump_labels: &jump_labels,
+            jump: None,
             diagnostics: &diagnostics,
             colors,
             tab_width: 4,
@@ -18085,10 +18123,9 @@ mod tests {
         editor.search_matches = vec![(1, 0, 4)];
         let highlights = Vec::<HighlightSpan>::new();
         let diagnostics = Vec::<&Diagnostic>::new();
-        let jump_labels = Vec::<(usize, char)>::new();
 
         let factory = RenderLineContextFactory::new(&editor, Some((1, 0, 1, 3)), 8);
-        let context = factory.context(1, 2, 1, &highlights, true, &jump_labels, &diagnostics);
+        let context = factory.context(1, 2, 1, &highlights, true, None, &diagnostics);
 
         assert_eq!(context.line_idx, 1);
         assert_eq!(context.col_offset, 2);
@@ -18117,7 +18154,6 @@ mod tests {
         let diagnostics = Vec::<&Diagnostic>::new();
         let highlights = Vec::<HighlightSpan>::new();
         let search_matches = Vec::<(usize, usize, usize)>::new();
-        let jump_labels = Vec::<(usize, char)>::new();
         let colors = RenderLineColors {
             editor_bg: Color::Black,
             editor_fg: Color::White,
@@ -18143,7 +18179,7 @@ mod tests {
             is_cursor_line: false,
             search_matches: &search_matches,
             current_search_match: None,
-            jump_labels: &jump_labels,
+            jump: None,
             diagnostics: &diagnostics,
             colors,
             tab_width: 4,
@@ -18172,7 +18208,6 @@ mod tests {
         let diagnostics = Vec::<&Diagnostic>::new();
         let highlights = Vec::<HighlightSpan>::new();
         let search_matches = Vec::<(usize, usize, usize)>::new();
-        let jump_labels = Vec::<(usize, char)>::new();
         let colors = RenderLineColors {
             editor_bg: Color::Black,
             editor_fg: Color::White,
@@ -18198,7 +18233,7 @@ mod tests {
             is_cursor_line: false,
             search_matches: &search_matches,
             current_search_match: None,
-            jump_labels: &jump_labels,
+            jump: None,
             diagnostics: &diagnostics,
             colors,
             tab_width: 4,
@@ -18540,94 +18575,6 @@ mod tests {
         assert!(text.contains("show_leader_popup"));
         assert!(text.contains("explorer"));
         assert!(!text.starts_with("```toml"));
-    }
-
-    #[test]
-    fn jump_command_starts_labeled_jump_state() {
-        let mut editor = Editor::default();
-        editor.replace_buffer_content("alpha old\nbeta old\n");
-
-        execute_command(&mut editor, Command::Jump);
-
-        let state = editor.labeled_jump.as_ref().expect("jump state");
-        assert_eq!(state.query, "");
-        assert!(state.targets.is_empty());
-        assert_eq!(
-            editor.status_message.as_deref(),
-            Some("Jump: type 2 chars, label to jump, Esc cancels")
-        );
-    }
-
-    #[test]
-    fn labeled_jump_jumps_to_selected_visible_match() {
-        let mut editor = Editor::default();
-        editor.replace_buffer_content("first old\nsecond old\nthird\n");
-        editor.term_height = 8;
-        editor.update_pane_rects();
-
-        execute_command(&mut editor, Command::Jump);
-        handle_key(&mut editor, key('o'));
-        handle_key(&mut editor, key('l'));
-
-        let state = editor.labeled_jump.as_ref().expect("jump state");
-        assert_eq!(state.query, "ol");
-        assert_eq!(state.targets.len(), 2);
-        assert_eq!(state.targets[0].label, 'a');
-        assert_eq!((state.targets[0].line, state.targets[0].col), (0, 6));
-        assert_eq!(state.targets[1].label, 's');
-        assert_eq!((state.targets[1].line, state.targets[1].col), (1, 7));
-
-        handle_key(&mut editor, key('s'));
-
-        assert!(editor.labeled_jump.is_none());
-        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 7));
-    }
-
-    #[test]
-    fn labeled_jump_does_not_show_labels_until_query_is_actionable() {
-        let mut editor = Editor::default();
-        editor.replace_buffer_content("alpha line\nbeta line\ngamma line\n");
-        editor.term_height = 8;
-        editor.update_pane_rects();
-
-        execute_command(&mut editor, Command::Jump);
-        handle_key(&mut editor, key('l'));
-
-        assert_eq!(
-            editor.labeled_jump_labels_for_line(0),
-            Vec::<(usize, char)>::new(),
-            "labels should not render while label keys are still interpreted as query text"
-        );
-    }
-
-    #[test]
-    fn labeled_jump_two_char_query_selects_label_from_later_cursor_line() {
-        let mut editor = Editor::default();
-        editor.replace_buffer_content(
-            "alpha line\nbeta line\ngamma line\ndelta line\nepsilon line\nzeta line\n",
-        );
-        editor.term_height = 10;
-        editor.update_pane_rects();
-        editor.cursor.line = 5;
-
-        execute_command(&mut editor, Command::Jump);
-        handle_key(&mut editor, key('l'));
-        handle_key(&mut editor, key('i'));
-        handle_key(&mut editor, key('a'));
-
-        assert!(editor.labeled_jump.is_none());
-        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 6));
-    }
-
-    #[test]
-    fn escape_cancels_labeled_jump() {
-        let mut editor = Editor::default();
-
-        execute_command(&mut editor, Command::Jump);
-        handle_key(&mut editor, esc_key());
-
-        assert!(editor.labeled_jump.is_none());
-        assert_eq!(editor.status_message.as_deref(), Some("Jump cancelled"));
     }
 
     #[test]
@@ -19657,7 +19604,9 @@ mod tests {
         handle_key(&mut editor, key('l'));
         handle_key(&mut editor, key('i'));
         assert!(
-            !editor.labeled_jump_labels_for_line(0).is_empty(),
+            editor
+                .labeled_jump_targets_for_line(0)
+                .is_some_and(|targets| !targets.is_empty()),
             "test setup should produce visible labeled-jump labels"
         );
 
@@ -21283,13 +21232,14 @@ mod tests {
     }
 
     #[test]
-    fn normal_s_substitutes_counted_chars_and_enters_insert() {
+    fn normal_cl_substitutes_counted_chars_and_enters_insert() {
         let mut editor = Editor::default();
         editor.replace_buffer_content("abcdef\n");
         editor.cursor.col = 2;
 
         handle_key(&mut editor, key('3'));
-        handle_key(&mut editor, key('s'));
+        handle_key(&mut editor, key('c'));
+        handle_key(&mut editor, key('l'));
 
         assert_eq!(editor.buffer().content(), "abf\n");
         assert_eq!(editor.mode, Mode::Insert);
@@ -21304,11 +21254,12 @@ mod tests {
     }
 
     #[test]
-    fn normal_s_on_empty_line_enters_insert() {
+    fn normal_cl_on_empty_line_enters_insert() {
         let mut editor = Editor::default();
         editor.replace_buffer_content("\n");
 
-        handle_key(&mut editor, key('s'));
+        handle_key(&mut editor, key('c'));
+        handle_key(&mut editor, key('l'));
         handle_key(&mut editor, key('x'));
         handle_key(&mut editor, esc_key());
 

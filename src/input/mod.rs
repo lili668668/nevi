@@ -148,8 +148,8 @@ pub enum KeyAction {
     DeleteChar(usize),
     /// Delete character before cursor (X)
     DeleteCharBefore(usize),
-    /// Substitute character(s) under cursor and enter insert mode
-    SubstituteChars(usize),
+    /// Start a labeled jump (s)
+    LabeledJump,
     /// Replace character at cursor with given char (r)
     ReplaceChar(char, usize),
     /// Toggle case of count chars starting at cursor (~)
@@ -1254,7 +1254,7 @@ impl InputState {
             }
             (KeyModifiers::NONE, KeyCode::Char('s')) => {
                 self.reset();
-                KeyAction::SubstituteChars(count)
+                KeyAction::LabeledJump
             }
             (KeyModifiers::SHIFT, KeyCode::Char('S')) => {
                 self.reset();
@@ -2988,8 +2988,8 @@ mod tests {
             other => panic!("expected DeleteCharBefore, got {:?}", other),
         }
         match run(&[key('3'), key('s')]) {
-            KeyAction::SubstituteChars(3) => {}
-            other => panic!("expected SubstituteChars, got {:?}", other),
+            KeyAction::LabeledJump => {}
+            other => panic!("expected LabeledJump, got {:?}", other),
         }
         assert_operator_line(&[key('2'), shift('S')], Operator::Change, 2);
         match run(&[key('p')]) {

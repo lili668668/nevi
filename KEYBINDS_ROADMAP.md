@@ -191,6 +191,7 @@ difference is a decision, not an accident.
 |---------|---------------|--------------------|
 | `]m` `[m` `]M` `[M` | Tree-sitter function boundaries | Brace-scanning heuristic that misfires in Rust-style code |
 | `gI` | LSP go-to-implementation | Insert at column 1 |
+| `s` | Labeled jump to any visible text; `cl` still substitutes | Substitute characters under the cursor |
 | `S{char}` (visual) | Surround the selection | Substitute the selected lines |
 | `gd` / `gr` | LSP definition / references | Local declaration / none |
 | `Ctrl+n` / `Ctrl+p` (insert) | Navigate the completion popup | Keyword completion |

@@ -25,6 +25,13 @@ pub(crate) struct ReplayState {
     aborted: bool,
 }
 
+impl ReplayState {
+    /// A macro or `.` is feeding keys back.
+    pub(crate) fn playing(&self) -> bool {
+        self.depth > 0
+    }
+}
+
 /// Repeat the last change (`.`) by replaying its keys, like Vim's redobuff.
 pub(crate) fn repeat_last_change(editor: &mut Editor, count: Option<usize>) {
     // The `.` keystroke (and its count) is sitting in the capture candidate;

@@ -2556,120 +2556,6 @@ impl Editor {
         );
     }
 
-    /// Start labeled jump navigation over the currently visible editor text.
-    pub fn start_labeled_jump(&mut self) {
-        self.labeled_jump = Some(crate::labeled_jump::LabeledJumpState::new());
-        self.set_status("Jump: type 2 chars, label to jump, Esc cancels");
-    }
-
-    /// Cancel the active labeled jump prompt.
-    pub fn cancel_labeled_jump(&mut self) {
-        self.labeled_jump = None;
-        self.set_status("Jump cancelled");
-    }
-
-    /// Add one character to the labeled jump query and refresh visible targets.
-    pub fn push_labeled_jump_query_char(&mut self, ch: char) {
-        let Some(state) = self.labeled_jump.as_mut() else {
-            return;
-        };
-
-        if state.query.chars().count() >= 2 {
-            self.set_status("Jump: press a label or Esc");
-            return;
-        }
-
-        state.query.push(ch);
-        let query = state.query.clone();
-        let targets = if query.chars().count() >= 2 {
-            self.collect_labeled_jump_targets(&query)
-        } else {
-            Vec::new()
-        };
-
-        if let Some(state) = self.labeled_jump.as_mut() {
-            state.targets = targets;
-        }
-
-        self.set_labeled_jump_status();
-    }
-
-    /// Remove one character from the labeled jump query.
-    pub fn pop_labeled_jump_query_char(&mut self) {
-        let Some(state) = self.labeled_jump.as_mut() else {
-            return;
-        };
-
-        state.query.pop();
-        let query = state.query.clone();
-        let targets = if query.chars().count() >= 2 {
-            self.collect_labeled_jump_targets(&query)
-        } else {
-            Vec::new()
-        };
-
-        if let Some(state) = self.labeled_jump.as_mut() {
-            state.targets = targets;
-        }
-
-        self.set_labeled_jump_status();
-    }
-
-    /// Jump to the target assigned to a label, if one exists.
-    pub fn select_labeled_jump_label(&mut self, label: char) -> bool {
-        let target = self
-            .labeled_jump
-            .as_ref()
-            .and_then(|state| state.target_for_label(label).cloned());
-        let Some(target) = target else {
-            self.set_status(format!("Jump: no target for label '{}'", label));
-            return false;
-        };
-
-        self.record_jump();
-        self.cursor.line = target.line;
-        self.cursor.col = target.col;
-        self.clamp_cursor();
-        self.scroll_to_cursor();
-        self.labeled_jump = None;
-        self.set_status("Jumped");
-        true
-    }
-
-    /// Labels that should be drawn over one visible line.
-    pub fn labeled_jump_labels_for_line(&self, line: usize) -> Vec<(usize, char)> {
-        self.labeled_jump
-            .as_ref()
-            .map(|state| {
-                state
-                    .targets
-                    .iter()
-                    .filter_map(|target| {
-                        (target.line == line).then_some((target.col, target.label))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    fn collect_labeled_jump_targets(
-        &self,
-        query: &str,
-    ) -> Vec<crate::labeled_jump::LabeledJumpTarget> {
-        let (viewport_offset, visible_rows) = self.visible_text_region();
-        let end_line = viewport_offset
-            .saturating_add(visible_rows)
-            .min(self.buffer().len_lines());
-        let lines: Vec<String> = (viewport_offset..end_line)
-            .filter_map(|idx| {
-                self.buffer()
-                    .line(idx)
-                    .map(|line| line.to_string().trim_end_matches('\n').to_string())
-            })
-            .collect();
-        crate::labeled_jump::collect_visible_targets(&lines, viewport_offset, visible_rows, query)
-    }
-
     fn visible_text_region(&self) -> (usize, usize) {
         let Some(pane) = self.panes.get(self.active_pane) else {
             return (self.viewport_offset, self.text_rows());
@@ -2682,26 +2568,6 @@ impl Editor {
         };
 
         (pane.viewport_offset, rows)
-    }
-
-    fn set_labeled_jump_status(&mut self) {
-        let Some(state) = self.labeled_jump.as_ref() else {
-            return;
-        };
-
-        if state.query.is_empty() {
-            self.set_status("Jump: type 2 chars, label to jump, Esc cancels");
-        } else if state.query.chars().count() < 2 {
-            self.set_status(format!("Jump: `{}`, type next char", state.query));
-        } else if state.targets.is_empty() {
-            self.set_status(format!("Jump: no matches for `{}`", state.query));
-        } else {
-            self.set_status(format!(
-                "Jump: `{}` {} target(s), press label",
-                state.query,
-                state.targets.len()
-            ));
-        }
     }
 
     /// Close the floating Markdown preview.
@@ -4673,6 +4539,9 @@ impl Editor {
             }
         }
         self.resize_panes();
+        if size_changed {
+            self.refresh_labeled_jump();
+        }
         self.sync_floating_terminal_size();
     }
 
@@ -5643,34 +5512,6 @@ impl Editor {
             // Enter insert mode (don't start new undo group, reuse the one from change)
             self.enter_insert_mode_at_change(start_line, start_col);
         }
-    }
-
-    /// Substitute count characters under the cursor and enter insert mode.
-    pub fn substitute_chars_at(&mut self, count: usize, register: Option<char>) {
-        let line = self.cursor.line;
-        let line_len = self.buffers[self.current_buffer_idx].line_len(line);
-        let start_col = self.cursor.col.min(line_len.saturating_sub(1));
-
-        self.begin_change();
-
-        if line_len > 0 {
-            let end_col = (start_col + count.max(1) - 1).min(line_len.saturating_sub(1));
-            let deleted = self.get_range_text(line, start_col, line, end_col);
-
-            if !deleted.is_empty() {
-                self.record_change(Change::delete(line, start_col, deleted.clone()));
-                self.buffers[self.current_buffer_idx].delete_range(
-                    line,
-                    start_col,
-                    line,
-                    end_col + 1,
-                );
-                self.registers
-                    .delete(register, RegisterContent::Chars(deleted), true);
-            }
-        }
-
-        self.enter_insert_mode_at_change(line, start_col);
     }
 
     /// Change count lines (cc operation)

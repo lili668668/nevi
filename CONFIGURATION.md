@@ -129,7 +129,7 @@ to = "$"
 
 [[keymap.normal]]
 from = "s"
-to = ":Jump<CR>"             # replaces Vim's s (substitute character)
+to = "cl"                    # Vim's s (substitute) instead of the labeled jump
 
 [[keymap.visual]]
 from = "s"

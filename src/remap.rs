@@ -25,6 +25,9 @@ pub(crate) struct RemapState {
     depth: usize,
     /// The nesting limit was hit. Every level drops the keys it has left.
     aborted: bool,
+    /// The running mapping asked for something unavailable, so the keys it
+    /// has left must not run.
+    pub(crate) skip_rest: bool,
 }
 
 impl RemapState {
@@ -53,6 +56,9 @@ pub(crate) fn begin(editor: &mut Editor) -> bool {
 /// End the replay started by [`begin`].
 pub(crate) fn finish(editor: &mut Editor) {
     editor.remap.depth -= 1;
+    if editor.remap.depth == 0 {
+        editor.remap.skip_rest = false;
+    }
     if editor.remap.depth == 0 && editor.remap.aborted {
         editor.remap.aborted = false;
         // The dropped keys may have left half a command or a leader

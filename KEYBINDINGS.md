@@ -17,6 +17,7 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
   - [File Movement](#file-movement)
   - [Screen Movement](#screen-movement)
   - [Find Character](#find-character)
+  - [Labeled Jump](#labeled-jump)
   - [Scrolling](#scrolling)
   - [Jump List](#jump-list)
   - [Change List](#change-list)
@@ -156,6 +157,17 @@ nothing.
 
 > **Example:** `fa` moves cursor to the next `a`. `ta` moves cursor to just before the next `a`.
 
+### Labeled Jump
+
+Press `s`, type the text you want to reach, then press the letter drawn over that match. `<leader>j` and `:Jump` start the same jump.
+
+- Matches are found from the first character on, anywhere in the text visible in the current window, before or after the cursor. The search is plain text and always case-sensitive, and can be any length, spaces included.
+- A label is never a letter that could continue your search, so you can keep typing to narrow the matches. Matches nearest the cursor get the home-row letters first, uppercase letters follow when the lowercase ones run out, and a match keeps its letter while you type when it can.
+- `Backspace` removes a character, and leaves the jump when there is none to remove. `Esc`, `Ctrl+[` and `Ctrl+c` cancel without moving. A single remaining match still needs its label.
+- The match under the cursor is highlighted without a label. While the jump is active the other text is dimmed.
+- A jump goes into the jump list, so `Ctrl+o` returns. After Insert mode's `Ctrl+o`, `s` jumps and returns to Insert at the new position.
+- It is off while a macro is recorded or played back, and while `.` replays.
+
 ### Scrolling
 
 | Key | Action |
@@ -255,7 +267,7 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `Y` | Yank from cursor to end of line |
 | `x` / `{n}x` / `Del` | Delete character(s) under cursor. `Del` takes no count: typed after a count, it removes the count's last digit |
 | `X` / `{n}X` | Delete character(s) before cursor |
-| `s` / `{n}s` | Substitute character(s) under cursor |
+| `s` | Labeled jump to visible text: type any text, then press the letter shown on a match ([details](#labeled-jump)). For Vim's substitute, use `cl` / `{n}cl` |
 | `S` / `{n}S` | Substitute entire line(s) |
 | `p` / `{n}p` | Paste after cursor |
 | `P` / `{n}P` | Paste before cursor |
@@ -719,7 +731,7 @@ the popup, or press `Esc` or `Ctrl+c` to cancel.
 | `<leader>fg` | Live grep (search in files) |
 | `<leader>fl` | Find lines in current buffer |
 | `<leader>sw` | Search word under cursor |
-| `<leader>j` | Labeled jump to visible text |
+| `<leader>j` | Labeled jump to visible text, the same as `s` ([details](#labeled-jump)) |
 | `<leader>fb` | Find buffers |
 | `<leader>ft` | Theme picker |
 | `<leader>tt` | Terminal picker |
@@ -956,7 +968,7 @@ While typing an Ex command after `:`.
 | `:LiveGrep` / `:grep` / `:rg` | Search in files |
 | `:BufferSearch` / `:FindLines` / `:Lines` / `:bl` | Find lines in current buffer |
 | `:SearchWord` / `:sw` | Search word under cursor |
-| `:Jump` / `:jump` | Start labeled jump mode: type 2 chars, then press a visible label |
+| `:Jump` / `:jump` | Start labeled jump mode, the same as `s` |
 | `:FindBuffers` / `:fb` / `:buffers` | Open buffer finder |
 | `:FindDiagnostics` / `:diag` / `:fd` | Open diagnostics finder |
 | `:DiagnosticFloat` / `:df` / `:linediag` | Show diagnostics for cursor line |

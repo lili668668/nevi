@@ -11,8 +11,8 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 - **431 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
 - **279 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 238 verified against real Neovim (v0.11.3) by the Vim oracle
-  - 40 protected by focused Nevi regression tests
+  - 237 verified against real Neovim (v0.11.3) by the Vim oracle
+  - 41 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
 - **929 oracle cases**: motions (174), editing (307), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (20), visual (110)
 - **0 tracked coverage gaps**
@@ -212,7 +212,6 @@ claim protection.
 | `c` | Change with a motion | `change inner word` |
 | `y` | Yank with a motion | `yank to line end` |
 | `X` | Delete character before cursor | `delete char before cursor` |
-| `s` | Substitute character and insert | `substitute char` |
 | `S` | Substitute entire line | `substitute line` |
 | `gp` | Paste after, cursor after pasted text | `linewise paste after and move` |
 | `]p` | Paste after, matching the current line's indent | `bracket p pastes below with the current indent` |
@@ -305,7 +304,8 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | `={motion}` | Auto-indent with motion | `reindent_with_h_m_l_covers_the_lines_on_screen` |
 | `=` | Re-indent selected lines | `visual_equals_reindents_selection_like_double_equals` |
 | `<C-z>` | Leave Visual mode and suspend to the shell | `ctrl_z_in_visual_mode_returns_to_normal_and_asks_to_suspend` |
-| `<leader>j` | Start labeled jump navigation | `labeled_jump_jumps_to_selected_visible_match` |
+| `s` | Labeled jump to visible text | `s_jumps_to_the_label_typed_after_the_query` |
+| `<leader>j` | Start labeled jump navigation | `leader_j_starts_the_same_labeled_jump` |
 | `zh` | Scroll the view left, count columns | `scroll_columns_left_pulls_a_cursor_past_the_right_edge_back_in` |
 | `zL` | Scroll the view right half a screen | `half_screen_column_scroll_uses_half_the_text_width` |
 | `zH` | Scroll the view left half a screen | `half_screen_column_scroll_uses_half_the_text_width` |
@@ -518,7 +518,7 @@ rows may already be covered compositionally.)
 | `:LiveGrep` / `:grep` / `:rg` | Search in files |
 | `:BufferSearch` / `:FindLines` / `:Lines` / `:bl` | Find lines in current buffer |
 | `:SearchWord` / `:sw` | Search word under cursor |
-| `:Jump` / `:jump` | Start labeled jump mode: type 2 chars, then press a visible label |
+| `:Jump` / `:jump` | Start labeled jump mode, the same as `s` |
 | `:FindBuffers` / `:fb` / `:buffers` | Open buffer finder |
 | `:FindDiagnostics` / `:diag` / `:fd` | Open diagnostics finder |
 | `:DiagnosticFloat` / `:df` / `:linediag` | Show diagnostics for cursor line |
