@@ -1,4 +1,4 @@
-use super::OracleCase;
+use super::{OracleCase, SCREEN_POSITION_TEXT};
 
 /// Replace cases cover both the one-shot `r` command and interactive `R` mode.
 /// The oracle compares text, cursor position, viewport, and final mode.
@@ -137,5 +137,25 @@ pub(super) const REPLACE_CASES: &[OracleCase] = &[
         name: "redo replace mode session",
         initial_text: "abcdef\n",
         keys: "llRXY<Esc>u<C-r>",
+    },
+    OracleCase {
+        name: "replace PageDown scrolls a page and keeps replacing",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "R<PageDown>Z<Esc>",
+    },
+    OracleCase {
+        name: "replace PageUp scrolls a page and keeps replacing",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50GR<PageUp>Z<Esc>",
+    },
+    OracleCase {
+        name: "replace shift down scrolls a page and keeps replacing",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "R<S-Down>Z<Esc>",
+    },
+    OracleCase {
+        name: "replace shift up scrolls a page and keeps replacing",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50GR<S-Up>Z<Esc>",
     },
 ];

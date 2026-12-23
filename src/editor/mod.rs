@@ -6,6 +6,7 @@ mod save;
 pub use formatting::{BufferFormatOutcome, FormatPolicy};
 pub use save::{FormatRequest, SaveProgress, SaveSummary, WriteOptions};
 mod increment;
+mod insert_paging;
 mod macros;
 mod marks;
 mod mouse;
@@ -6146,7 +6147,7 @@ impl Editor {
         self.scroll_to_cursor();
         let version = self.buffer().version();
         self.dot_repeat
-            .resume_insert(version, self.current_buffer_idx);
+            .resume_session(version, self.current_buffer_idx, 'i');
     }
 
     fn begin_insert_session(&mut self) {

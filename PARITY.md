@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **419 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **114 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **275 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 234 verified against real Neovim (v0.11.3) by the Vim oracle
+- **423 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **279 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 238 verified against real Neovim (v0.11.3) by the Vim oracle
   - 40 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **909 oracle cases**: motions (174), editing (302), increment (31), insert-entry (17), linewise-operators (48), marks (45), open-line (20), replace (27), search (83), text-objects (30), undo-redo (2), viewport (20), visual (110)
+- **918 oracle cases**: motions (174), editing (302), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (83), text-objects (30), undo-redo (2), viewport (20), visual (110)
 - **0 tracked coverage gaps**
-- **287 of 516 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **287 of 520 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -156,6 +156,10 @@ claim protection.
 | `Ctrl+r {reg}` | Insert register contents | `insert ctrl-r pastes named register` |
 | `<C-e>` | Insert the character below the cursor | `insert ctrl-e copies char from line below` |
 | `<C-y>` | Insert the character above the cursor | `insert ctrl-y copies char from line above` |
+| `<PageDown>` | Scroll a page down and keep inserting | `insert PageDown scrolls a page and keeps inserting` |
+| `<S-Down>` | Scroll a page down and keep inserting | `insert shift down scrolls a page and keeps inserting` |
+| `<PageUp>` | Scroll a page up and keep inserting | `insert PageUp scrolls a page and keeps inserting` |
+| `<S-Up>` | Scroll a page up and keep inserting | `insert shift up scrolls a page and keeps inserting` |
 | `<C-o>` | Run one normal-mode command, then return to insert | `dot after ctrl-o redoes the restarted insert as i` |
 | `<C-a>` | Add count to the number at or after the cursor | `increment number after cursor` |
 | `<C-x>` | Subtract count from the number at or after the cursor | `decrement number after cursor` |
@@ -338,7 +342,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>229 untracked rows</summary>
+<summary>233 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -362,11 +366,15 @@ rows may already be covered compositionally.)
 | `` `{A-Z} `` | Jump to exact position of global mark |
 | `:Macros` | Open all recorded macros as notation in a read-only `[macros]` buffer |
 | `:MacroEdit {a-z}` | Edit one register's notation in a `[macro-{register}]` scratch buffer; `:w` applies it back to the register (empty content clears it) |
+| `PageDown` / `Shift+Down` | Scroll a page down and stay in Insert mode; with the completion popup open, move down a page in the popup instead |
+| `PageUp` / `Shift+Up` | Scroll a page up and stay in Insert mode; with the completion popup open, move up a page in the popup instead |
 | `Ctrl+t` | Increase indent of current line |
 | `Ctrl+v {key}` or `Ctrl+q {key}` | Insert the next key literally (e.g. `Ctrl+v` `Ctrl+y` inserts the `0x19` control character, `Ctrl+v` `Tab` a real tab) |
 | `Ctrl+l` | Accept visible Copilot suggestion |
 | `Alt+]` | Next visible Copilot suggestion |
 | `Alt+[` | Previous visible Copilot suggestion |
+| `PageDown` / `Shift+Down` | Scroll a page down and continue replacing; a move starts a new undo step |
+| `PageUp` / `Shift+Up` | Scroll a page up and continue replacing; a move starts a new undo step |
 | `>` | Indent selection |
 | `<` | Dedent selection |
 | `gc` | Toggle comment on selection |

@@ -1,4 +1,4 @@
-use super::OracleCase;
+use super::{OracleCase, SCREEN_POSITION_TEXT};
 
 /// Insert-entry cases protect Vim's cursor placement, count, and undo semantics
 /// for the normal-mode `i`, `a`, `I`, and `A` commands.
@@ -89,5 +89,30 @@ pub(super) const INSERT_ENTRY_CASES: &[OracleCase] = &[
         name: "redo counted append at line end",
         initial_text: "alpha\n",
         keys: "3Ax<Esc>u<C-r>",
+    },
+    OracleCase {
+        name: "insert PageDown scrolls a page and keeps inserting",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "i<PageDown>Z<Esc>",
+    },
+    OracleCase {
+        name: "insert PageUp scrolls a page and keeps inserting",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gi<PageUp>Z<Esc>",
+    },
+    OracleCase {
+        name: "insert shift down scrolls a page and keeps inserting",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "i<S-Down>Z<Esc>",
+    },
+    OracleCase {
+        name: "insert shift up scrolls a page and keeps inserting",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gi<S-Up>Z<Esc>",
+    },
+    OracleCase {
+        name: "insert PageDown from the line end stays past the last character",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50GA<PageDown>Z<Esc>",
     },
 ];

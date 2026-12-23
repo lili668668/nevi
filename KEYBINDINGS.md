@@ -436,6 +436,8 @@ View and edit recorded macros as readable key notation instead of re-recording.
 | Key | Action |
 |-----|--------|
 | `Esc` or `Ctrl+[` | Exit insert mode |
+| `PageDown` / `Shift+Down` | Scroll a page down and stay in Insert mode; with the completion popup open, move down a page in the popup instead |
+| `PageUp` / `Shift+Up` | Scroll a page up and stay in Insert mode; with the completion popup open, move up a page in the popup instead |
 | `Backspace` | Delete character before cursor |
 | `Ctrl+w` | Delete word before cursor |
 | `Ctrl+u` | Delete to start of line |
@@ -471,6 +473,8 @@ Moving the cursor cancels that restoration and counted replay history.
 | `Esc` or `Ctrl+[` | Exit replace mode |
 | `Backspace` | Restore the previous straight-line replacement, or navigate backward after cursor movement |
 | `Enter` | Insert a newline and continue replacing |
+| `PageDown` / `Shift+Down` | Scroll a page down and continue replacing; a move starts a new undo step |
+| `PageUp` / `Shift+Up` | Scroll a page up and continue replacing; a move starts a new undo step |
 
 ---
 

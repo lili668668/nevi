@@ -565,6 +565,26 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "insert ctrl-y copies char from line above",
     ),
     insert_oracle(
+        "<PageDown>",
+        "Scroll a page down and keep inserting",
+        "insert PageDown scrolls a page and keeps inserting",
+    ),
+    insert_oracle(
+        "<S-Down>",
+        "Scroll a page down and keep inserting",
+        "insert shift down scrolls a page and keeps inserting",
+    ),
+    insert_oracle(
+        "<PageUp>",
+        "Scroll a page up and keep inserting",
+        "insert PageUp scrolls a page and keeps inserting",
+    ),
+    insert_oracle(
+        "<S-Up>",
+        "Scroll a page up and keep inserting",
+        "insert shift up scrolls a page and keeps inserting",
+    ),
+    insert_oracle(
         "<C-o>",
         "Run one normal-mode command, then return to insert",
         "dot after ctrl-o redoes the restarted insert as i",

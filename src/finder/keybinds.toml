@@ -1689,6 +1689,34 @@ vim_default = true
 # INSERT MODE
 # ============================================================================
 
+[[insert.movement]]
+key = "<PageDown>"
+action = "page_down"
+desc = "Scroll a page down, or page through the completion popup"
+status = "implemented"
+vim_default = true
+
+[[insert.movement]]
+key = "<S-Down>"
+action = "page_down"
+desc = "Scroll a page down, or page through the completion popup"
+status = "implemented"
+vim_default = true
+
+[[insert.movement]]
+key = "<PageUp>"
+action = "page_up"
+desc = "Scroll a page up, or page through the completion popup"
+status = "implemented"
+vim_default = true
+
+[[insert.movement]]
+key = "<S-Up>"
+action = "page_up"
+desc = "Scroll a page up, or page through the completion popup"
+status = "implemented"
+vim_default = true
+
 [[insert.editing]]
 key = "<Esc>"
 action = "exit_insert"

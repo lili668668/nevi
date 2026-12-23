@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 419 keybinds implemented, 114 planned Vim/Neovim parity defaults.**
+**Status: 423 keybinds implemented, 112 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -43,9 +43,8 @@ immediately. The ones most hands reach for first:
 1. Ranges on the command line, starting with `:` from visual mode
    (`:'<,'>s/a/b/`) and `:{range}s`. One range parser unlocks most of the
    [line commands](#ranges-and-line-commands) below.
-2. The named keys: `Home`, `End`, `PageUp`, `PageDown` and `Del` in insert
-   mode, and `Backspace` in normal mode. People who are new to Vim press
-   these first.
+2. The named keys: `Home`, `End` and `Del` in insert mode, and `Backspace` in
+   normal mode. People who are new to Vim press these first.
 3. `gq` / `gw`.
 4. The small keys that are still missing. Each is a small, self-contained
    change.
@@ -82,7 +81,6 @@ immediately. The ones most hands reach for first:
 | Keybind | Planned behavior |
 |---------|------------------|
 | `Home` / `End` | Move to the start / end of the line |
-| `PageUp` / `PageDown` | Move one screen up / down |
 | `Del` | Delete the character under the cursor |
 | `Insert` | Switch between insert and replace mode |
 | `Ctrl+h` | Delete the character before the cursor, same as `Backspace` |
@@ -198,6 +196,7 @@ difference is a decision, not an accident.
 | `Ctrl+n` / `Ctrl+p` (insert) | Navigate the completion popup | Keyword completion |
 | `Ctrl+h` `Ctrl+j` `Ctrl+k` `Ctrl+l` | Move to the neighboring window | Cursor left, cursor down, unused, redraw the screen |
 | `Ctrl+s` | Save the file | Unmapped. Neovim 0.11 maps it to signature help in insert mode |
+| `PageUp` `PageDown` `Shift+Up` `Shift+Down` (insert, replace) | A move starts a new undo step and drops the count, like the arrow keys, so `u` can take everything back; `.` repeats only the text typed after the move | Neovim 0.11 leaves the text typed after the move in the buffer however often `u` is pressed; a count repeats that text too, and `.` repeats all of the text |
 
 Some Ex command names are also taken by a Nevi command:
 

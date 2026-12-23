@@ -4,6 +4,9 @@
 
 ### Vim Compatibility
 
+- `PageUp`, `PageDown`, `Shift+Up` and `Shift+Down` now scroll a page in Insert and Replace mode, and you stay in the mode. Before, `PageUp` and `PageDown` did nothing there, and the Shift arrows moved one line. Verified against real Neovim.
+- Undo after one of these page moves deliberately differs from Neovim and follows the arrow keys of Insert mode. A move starts a new undo step, so the first `u` takes back only what you typed after it and the next one the rest, and the count of `3i` or `3R` is dropped. `.` repeats only the text typed after the move, without scrolling. In Neovim 0.11, the text typed after a page move stays in the buffer however often you press `u`.
+- With the completion popup open, the same four keys now move through the list a page at a time and stop at the first and last entry, like Neovim. Before, they closed the popup, and the Shift arrows also moved the cursor one line.
 - `Shift+Up` and `Shift+Down` in Normal mode used to move one line, like `k` and `j`. They now scroll a page, like `PageUp`, `PageDown` and Neovim: they take a count, and after an operator they cancel it. `k`, `j` and the plain arrows still move one line, and your own mappings on the Shift arrows still win. Verified against real Neovim.
 - Visual mode, in all three kinds, now scrolls a page and extends the selection with `PageDown`, `PageUp`, `Ctrl+f`, `Ctrl+b`, `Shift+Down` and `Shift+Up`; before, the first four did nothing there and the Shift arrows moved one line. `Ctrl+d` and `Ctrl+u` now take a count there as they do in Normal mode, and remember it. Verified against real Neovim.
 - A page key after an operator now cancels the operator, like Neovim: `PageDown`, `PageUp`, `Ctrl+f`, `Ctrl+b`, `Ctrl+d` and `Ctrl+u` after `d`, `c`, `y`, `>`, `<` or `=` leave the text, the registers, the cursor and the view as they were. Before, `d` then `PageDown` deleted a screenful of lines. Verified against real Neovim.

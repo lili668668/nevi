@@ -92,12 +92,12 @@ fn finder_severity_color(display: &str) -> Option<Color> {
 use crate::commands::{Command, CommandPopupMode, CommandResult, PendingDigraph, parse_command};
 use crate::config::{CommandModeAction, LeaderAction};
 use crate::editor::{
-    CompletionState, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, Pane,
-    PaneDirection, SearchDirection, SplitLayout,
+    Cursor, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, Pane, PaneDirection,
+    SearchDirection, SplitLayout,
 };
 use crate::input::page_keys::shift_arrow_as_page_key;
 use crate::input::{
-    InsertPosition, KeyAction, Operator, TextObject, TextObjectModifier, TextObjectType,
+    InsertPosition, KeyAction, Motion, Operator, TextObject, TextObjectModifier, TextObjectType,
 };
 use crate::lsp::types::{CompletionKind, Diagnostic, DiagnosticSeverity, DiagnosticTags};
 use crate::replay::{play_macro, repeat_last_change};
@@ -3995,7 +3995,7 @@ impl Terminal {
             .min(35);
 
         // Popup dimensions (use filtered count)
-        let max_items = CompletionState::VISIBLE_ROWS.min(completion.filtered.len());
+        let max_items = completion.shown_rows();
         let popup_height = max_items as u16 + 2; // +2 for border
         let label_col_width = max_label_len + 5; // +5 for kind and padding
         let detail_col_width = if max_detail_len > 0 {
@@ -7984,7 +7984,7 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
     }
 
     // Apply custom keymap remapping for insert mode
-    let key = editor.keymap.remap_insert(key);
+    let key = shift_arrow_as_page_key(editor.keymap.remap_insert(key));
 
     if editor.pending_insert_register {
         editor.pending_insert_register = false;
@@ -8012,6 +8012,16 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
             }
             (KeyModifiers::NONE, KeyCode::Down) | (KeyModifiers::CONTROL, KeyCode::Char('n')) => {
                 editor.completion.select_next();
+                return;
+            }
+            (KeyModifiers::NONE, KeyCode::PageUp) => {
+                editor.completion.select_page_up();
+                editor.dot_repeat.replace_last_key(&[]);
+                return;
+            }
+            (KeyModifiers::NONE, KeyCode::PageDown) => {
+                editor.completion.select_page_down();
+                editor.dot_repeat.replace_last_key(&[]);
                 return;
             }
             // Accept completion (Ctrl+y is Vim's accept while the popup is up)
@@ -8329,24 +8339,14 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
             // A real move ends the insertion for dot repeat and starts a new
             // undo step, as in Neovim. A blocked arrow does not split either,
             // and neither arrow should be replayed.
-            if editor.cursor != previous {
-                editor
-                    .undo_stack
-                    .end_undo_group(previous.line, previous.col);
-                editor
-                    .undo_stack
-                    .begin_undo_group(editor.cursor.line, editor.cursor.col);
-                editor.drop_insert_repeat_count();
-                editor
-                    .dot_repeat
-                    .replace_last_key(&[KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)]);
-                let version = editor.buffer().version();
-                editor
-                    .dot_repeat
-                    .resume_insert(version, editor.current_buffer_index());
-            } else {
-                editor.dot_repeat.replace_last_key(&[]);
-            }
+            finish_cursor_key_while_typing(editor, previous);
+        }
+
+        (KeyModifiers::NONE, KeyCode::PageUp) => {
+            scroll_page_key_while_typing(editor, Motion::PageUp)
+        }
+        (KeyModifiers::NONE, KeyCode::PageDown) => {
+            scroll_page_key_while_typing(editor, Motion::PageDown)
         }
 
         _ => {}
@@ -8399,7 +8399,47 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
     }
 }
 
+/// Start a new undo step and change if a cursor key moved the cursor while typing
+fn finish_cursor_key_while_typing(editor: &mut Editor, previous: Cursor) {
+    if editor.cursor == previous {
+        editor.dot_repeat.replace_last_key(&[]);
+        return;
+    }
+    editor
+        .undo_stack
+        .end_undo_group(previous.line, previous.col);
+    let new_undo_step = editor
+        .undo_stack
+        .begin_undo_group(editor.cursor.line, editor.cursor.col);
+    let start_key = if editor.mode == Mode::Replace {
+        if new_undo_step {
+            editor
+                .undo_stack
+                .prefer_current_cursor_after(editor.cursor.line, editor.cursor.col);
+        }
+        editor.replace_mode_cursor_moved();
+        'R'
+    } else {
+        editor.drop_insert_repeat_count();
+        'i'
+    };
+    editor
+        .dot_repeat
+        .replace_last_key(&[KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)]);
+    let version = editor.buffer().version();
+    editor
+        .dot_repeat
+        .resume_session(version, editor.current_buffer_index(), start_key);
+}
+
+fn scroll_page_key_while_typing(editor: &mut Editor, motion: Motion) {
+    let previous = editor.cursor;
+    editor.scroll_page_while_typing(motion);
+    finish_cursor_key_while_typing(editor, previous);
+}
+
 fn handle_replace_mode(editor: &mut Editor, key: KeyEvent) {
+    let key = shift_arrow_as_page_key(key);
     match (key.modifiers, key.code) {
         // Exit replace mode
         (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {
@@ -8414,6 +8454,13 @@ fn handle_replace_mode(editor: &mut Editor, key: KeyEvent) {
         // Enter inserts a newline and keeps replace mode active.
         (KeyModifiers::NONE, KeyCode::Enter) => {
             editor.replace_mode_newline();
+        }
+
+        (KeyModifiers::NONE, KeyCode::PageUp) => {
+            scroll_page_key_while_typing(editor, Motion::PageUp)
+        }
+        (KeyModifiers::NONE, KeyCode::PageDown) => {
+            scroll_page_key_while_typing(editor, Motion::PageDown)
         }
 
         // Arrow keys for navigation
@@ -11077,6 +11124,7 @@ mod tests {
     mod final_newline;
     mod finder;
     mod hover;
+    mod insert_paging;
     mod key_log;
     mod lsp_pickers;
     mod normal_interrupt;
