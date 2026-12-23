@@ -4,6 +4,7 @@
 
 ### Vim Compatibility
 
+- Soft wrap now follows the window by default, like Neovim: lines break at the right edge of each window, also in splits and after a resize, instead of at column 80. If you have `wrap = true` and no `wrap_width`, long lines now wrap further to the right in wide windows; set `wrap_width = 80` under `[editor]` to get the old behavior. `wrap_width` also takes `"window"`, which is the new default, and `0` means the same. The new `:set wrapwidth=window` and `:set wrapwidth=80` change it until you quit, without turning `wrap` on or off.
 - `PageUp`, `PageDown`, `Shift+Up` and `Shift+Down` now recall history at the `:` command line and in the `/` and `?` search prompt, like Neovim: `PageUp` and `Shift+Up` bring back the older entry, `PageDown` and `Shift+Down` the newer one, whatever you have typed. Before, they did nothing at these prompts. Verified against real Neovim.
 - With the command history window open (`Alt+r`), the same four keys move through it a page at a time and stop at the first and last entry.
 - `PageUp`, `PageDown`, `Shift+Up` and `Shift+Down` now scroll a page in Insert and Replace mode, and you stay in the mode. Before, `PageUp` and `PageDown` did nothing there, and the Shift arrows moved one line. Verified against real Neovim.
@@ -48,6 +49,7 @@
 
 ### Fixed
 
+- The cursor stays on screen when its window changes size: after resizing the terminal, resizing, maximizing or equalizing windows, closing the other windows, or opening or widening the explorer. Before, with soft wrap on, a narrower window could push the cursor line below the bottom edge until the next key, and so could a shorter terminal with or without wrap.
 - If a language server failed to start or stopped, `:LspRestart` lets you retry for the current file without quitting Nevi. (#462)
 - Delayed autosave now saves the file you edited even if you switch buffers or leave the explorer open. A save due while a prompt or picker has focus runs when you return to editing. (#535)
 - External formatters now read and write concurrently so large buffers and formatter error output no longer stall formatting. The configured timeout covers sending input, collecting output, and waiting for the formatter to exit. Nevi stops the formatter with an error if its combined output exceeds 64 MiB. (#543)

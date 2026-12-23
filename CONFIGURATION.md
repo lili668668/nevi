@@ -51,7 +51,7 @@ until you set it. Every key below is optional.
 | `smart_case` | `false` | Vim's `smartcase`: with `ignore_case` on, a typed pattern that has an uppercase letter matches case. It does nothing on its own, and `*` and `#` are not affected. `:set smartcase` switches it for the session. |
 | `auto_indent` | `true` | Smart indentation on new lines |
 | `wrap` | `false` | Soft wrap |
-| `wrap_width` | `80` | Column to wrap at |
+| `wrap_width` | `"window"` | Where soft wrap breaks lines. `"window"` (or `0`) wraps at the edge of each window, like nvim, and follows splits and resizes. A number such as `80` wraps at that column, or at the window edge when that is narrower. `:set wrapwidth=80` switches it for the session. |
 | `auto_pairs` | `true` | Auto-close brackets and quotes |
 | `format_on_save` | `false` | Formats before `:w`, `Ctrl-S`, `:wa`, and `:w!`: the `languages.toml` formatter takes precedence, otherwise LSP. Write-and-quit commands use only an external formatter. Save-as and autosave skip formatting. |
 | `autosave` | `"off"` | `"off"`, `"after_delay"`, or `"on_focus_change"` |
@@ -60,13 +60,14 @@ until you set it. Every key below is optional.
 | `use_nerd_font_icons` | `true` | Setting this to `false` selects the minimal UI style automatically |
 
 `:set` changes some of these until you quit, with Vim's option names:
-`number` (`nu`), `relativenumber` (`rnu`), `wrap`, `cursorline` (`cul`),
+`number` (`nu`), `relativenumber` (`rnu`), `wrap`, `wrapwidth`, `cursorline` (`cul`),
 `tabstop` (`ts`), `scrolloff` (`so`), `signcolumn` (`scl`), `fillchars`
 (`fcs`), `mouse`, `bufferline`, `ignorecase` (`ic`), and `smartcase` (`scs`). For example `:set nonu`, `:set wrap!`,
 `:set ts=2`, `:set fcs=eob:~`, or `:set so?` to see a value. Like Vim, a
 backslash keeps a space in a value: `:set fcs=eob:\ ` blanks the filler.
 `:set tabstop` also changes the width `languages.toml` gives the current
-file's language.
+file's language. `wrapwidth` is Nevi's own option for `wrap_width`: it takes
+`window` or a column, has no short name, and does not turn `wrap` on or off.
 
 Formatter failure still saves the buffer. `!` only overrides the external disk-change check; it does not disable formatting or bypass read-only protection. A new write, `:Format`, or write-and-quit command finishes pending saves without waiting for LSP before running.
 

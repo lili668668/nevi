@@ -220,7 +220,7 @@ impl Editor {
         };
 
         if self.settings.editor.wrap {
-            let wrap_width = self.settings.editor.wrap_width.min(text_width);
+            let wrap_width = self.settings.editor.wrap_width.resolve(text_width);
             let mut line = pane.viewport_offset.min(last_line);
             let mut rows_left = row;
             loop {

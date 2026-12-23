@@ -141,7 +141,7 @@ fn vim_oracle_smoke_mouse_selection_matches_neovim() {
         let mut editor = editor(case["text"].as_str().unwrap());
         editor.set_size(case["width"].as_u64().unwrap_or(80) as u16, 24);
         editor.settings.editor.wrap = case["wrap"].as_bool().unwrap_or(false);
-        editor.settings.editor.wrap_width = 9999;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Window;
         let actions = case["actions"].as_array().unwrap();
         assert_eq!(snapshots.len(), actions.len());
         for (action, expected) in actions.iter().zip(snapshots) {

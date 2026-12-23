@@ -148,7 +148,7 @@ fn drag_maps_display_cells_for_wide_characters_and_tabs() {
 fn drag_maps_wrapped_rows() {
     let mut editor = editor("abcdefghij\nnext\n");
     editor.settings.editor.wrap = true;
-    editor.settings.editor.wrap_width = 4;
+    editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(4);
     press(&mut editor, 1, 0);
     drag(&mut editor, 2, 1);
     release(&mut editor, 2, 1);

@@ -1,9 +1,10 @@
 //! `:set`: change an `[editor]` option for the session, with Vim's option
 //! names, short names, and argument forms (`nu`, `nonu`, `nu!`, `invnu`,
 //! `nu?`, `ts=4`). Messages follow Vim's wording without the error numbers.
+//! `wrapwidth` is the one name Vim does not have.
 
 use super::Editor;
-use crate::config::{FillChars, SignColumn};
+use crate::config::{FillChars, SignColumn, WrapWidth};
 
 /// The largest `tabstop` Vim accepts.
 const MAX_TABSTOP: usize = 9999;
@@ -14,6 +15,7 @@ pub enum SetOption {
     Number,
     RelativeNumber,
     Wrap,
+    WrapWidth,
     CursorLine,
     TabStop,
     ScrollOff,
@@ -26,10 +28,11 @@ pub enum SetOption {
 }
 
 impl SetOption {
-    pub(crate) const ALL: [SetOption; 12] = [
+    pub(crate) const ALL: [SetOption; 13] = [
         SetOption::Number,
         SetOption::RelativeNumber,
         SetOption::Wrap,
+        SetOption::WrapWidth,
         SetOption::CursorLine,
         SetOption::TabStop,
         SetOption::ScrollOff,
@@ -46,6 +49,7 @@ impl SetOption {
             SetOption::Number => "number",
             SetOption::RelativeNumber => "relativenumber",
             SetOption::Wrap => "wrap",
+            SetOption::WrapWidth => "wrapwidth",
             SetOption::CursorLine => "cursorline",
             SetOption::TabStop => "tabstop",
             SetOption::ScrollOff => "scrolloff",
@@ -70,7 +74,9 @@ impl SetOption {
             SetOption::FillChars => Some("fcs"),
             SetOption::IgnoreCase => Some("ic"),
             SetOption::SmartCase => Some("scs"),
-            SetOption::Wrap | SetOption::Mouse | SetOption::BufferLine => None,
+            SetOption::Wrap | SetOption::WrapWidth | SetOption::Mouse | SetOption::BufferLine => {
+                None
+            }
         }
     }
 
@@ -94,7 +100,8 @@ impl SetOption {
             SetOption::BufferLine => Some(&mut settings.bufferline),
             SetOption::IgnoreCase => Some(&mut settings.ignore_case),
             SetOption::SmartCase => Some(&mut settings.smart_case),
-            SetOption::TabStop
+            SetOption::WrapWidth
+            | SetOption::TabStop
             | SetOption::ScrollOff
             | SetOption::SignColumn
             | SetOption::FillChars => None,
@@ -106,7 +113,8 @@ impl SetOption {
     pub(crate) fn takes_value(self) -> bool {
         matches!(
             self,
-            SetOption::TabStop
+            SetOption::WrapWidth
+                | SetOption::TabStop
                 | SetOption::ScrollOff
                 | SetOption::SignColumn
                 | SetOption::FillChars
@@ -122,6 +130,7 @@ impl SetOption {
             SetOption::Number => on_off(settings.line_numbers),
             SetOption::RelativeNumber => on_off(settings.relative_numbers),
             SetOption::Wrap => on_off(settings.wrap),
+            SetOption::WrapWidth => settings.wrap_width.to_string(),
             SetOption::CursorLine => on_off(settings.cursor_line),
             SetOption::Mouse => on_off(settings.mouse),
             SetOption::BufferLine => on_off(settings.bufferline),
@@ -150,6 +159,7 @@ impl SetOption {
             SetOption::Number => flag(settings.line_numbers),
             SetOption::RelativeNumber => flag(settings.relative_numbers),
             SetOption::Wrap => flag(settings.wrap),
+            SetOption::WrapWidth => format!("  {name}={}", settings.wrap_width),
             SetOption::CursorLine => flag(settings.cursor_line),
             SetOption::BufferLine => flag(settings.bufferline),
             SetOption::IgnoreCase => flag(settings.ignore_case),
@@ -259,6 +269,13 @@ impl Editor {
     /// `name=value`.
     fn assign_option(&mut self, option: SetOption, value: &str, word: &str) -> Result<(), String> {
         match option {
+            SetOption::WrapWidth => {
+                if value.parse() == Ok(0_usize) {
+                    return Err(format!("Argument must be positive: {word}"));
+                }
+                self.settings.editor.wrap_width = WrapWidth::parse(value)
+                    .ok_or_else(|| "wrapwidth: expected window or a positive number".to_string())?;
+            }
             SetOption::TabStop => {
                 let width = parse_number(value, word)?;
                 if width == 0 {
@@ -534,6 +551,83 @@ mod tests {
             "nothing changed"
         );
         assert!(editor.settings.editor.line_numbers, "nothing changed");
+    }
+
+    #[test]
+    fn wrapwidth_takes_window_or_a_column_and_leaves_wrap_alone() {
+        for wrap in [false, true] {
+            let mut editor = editor();
+            editor.settings.editor.wrap = wrap;
+            assert_eq!(
+                set(&mut editor, "wrapwidth?").as_deref(),
+                Some("  wrapwidth=window")
+            );
+
+            assert_eq!(set(&mut editor, "wrapwidth=80"), None);
+            assert_eq!(editor.settings.editor.wrap_width, WrapWidth::Columns(80));
+            assert_eq!(
+                set(&mut editor, "wrapwidth?").as_deref(),
+                Some("  wrapwidth=80")
+            );
+            assert_eq!(
+                set(&mut editor, "wrapwidth").as_deref(),
+                Some("  wrapwidth=80")
+            );
+            assert_eq!(SetOption::WrapWidth.value(&editor), "80");
+
+            assert_eq!(set(&mut editor, "wrapwidth=window"), None);
+            assert_eq!(editor.settings.editor.wrap_width, WrapWidth::Window);
+            assert_eq!(
+                set(&mut editor, "wrapwidth").as_deref(),
+                Some("  wrapwidth=window")
+            );
+            assert_eq!(SetOption::WrapWidth.value(&editor), "window");
+
+            assert_eq!(editor.settings.editor.wrap, wrap);
+        }
+    }
+
+    #[test]
+    fn wrapwidth_rejects_zero_garbage_and_the_flag_forms() {
+        let mut editor = editor();
+        set(&mut editor, "wrapwidth=40");
+        let expected_value = "wrapwidth: expected window or a positive number";
+        for (args, expected) in [
+            ("wrapwidth=0", "Argument must be positive: wrapwidth=0"),
+            ("wrapwidth=abc", expected_value),
+            ("wrapwidth=", expected_value),
+            ("wrapwidth=-1", expected_value),
+            ("nowrapwidth", "Invalid argument: nowrapwidth"),
+            ("wrapwidth!", "Invalid argument: wrapwidth!"),
+            ("invwrapwidth", "Invalid argument: invwrapwidth"),
+            // Vim's `ww` is 'whichwrap', so there is no short name.
+            ("ww=80", "Unknown option: ww"),
+        ] {
+            assert_eq!(error(&mut editor, args), expected, ":set {args}");
+        }
+        assert_eq!(
+            editor.settings.editor.wrap_width,
+            WrapWidth::Columns(40),
+            "nothing changed"
+        );
+        assert!(!editor.settings.editor.wrap, "nothing changed");
+    }
+
+    #[test]
+    fn narrowing_wrapwidth_rescrolls_the_wrapped_view() {
+        let mut editor = editor();
+        editor.set_size(80, 6);
+        set(&mut editor, "wrap so=0");
+        editor.replace_buffer_content(&format!("{}\nsecond\n", "x".repeat(60)));
+        editor.cursor.line = 1;
+        editor.scroll_to_cursor();
+        assert_eq!(editor.viewport_offset, 0);
+        editor.render_damage.clear_after_full_render();
+
+        set(&mut editor, "wrapwidth=10");
+
+        assert!(editor.render_damage.requires_full_render());
+        assert_eq!(editor.viewport_offset, 1);
     }
 
     #[test]

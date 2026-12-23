@@ -2076,7 +2076,6 @@ impl Terminal {
         let show_relative = editor.settings.editor.relative_numbers;
         let highlight_cursor_line = is_active && editor.settings.editor.cursor_line;
         let wrap_enabled = editor.settings.editor.wrap;
-        let wrap_width = editor.settings.editor.wrap_width;
 
         let pane_height = rect.height as usize;
         let pane_width = rect.width as usize;
@@ -2084,9 +2083,8 @@ impl Terminal {
         // Text width after the gutter (sign column + line numbers)
         let text_area_width = pane_width.saturating_sub(editor.gutter_width(pane.buffer_idx));
 
-        // Calculate wrap width: use configured wrap_width or text_area_width, whichever is smaller
         let effective_wrap_width = if wrap_enabled {
-            wrap_width.min(text_area_width)
+            editor.settings.editor.wrap_width.resolve(text_area_width)
         } else {
             text_area_width
         };
@@ -3288,7 +3286,7 @@ impl Terminal {
             // Calculate visual position with wrapping
             let buffer = editor.buffer();
             let text_area_width = (active_pane.rect.width as usize).saturating_sub(gutter_width);
-            let effective_wrap_width = wrap_width.min(text_area_width);
+            let effective_wrap_width = wrap_width.resolve(text_area_width);
 
             // Count visual rows from viewport_offset to cursor line
             let mut visual_row = 0;
@@ -12748,7 +12746,7 @@ mod tests {
         editor.settings.editor.scroll_off = 0;
         editor.settings.editor.sign_column = crate::config::SignColumn::No;
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 9999;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Window;
         editor.replace_buffer_content("placeholder\n");
         editor.vsplit(None).expect("split");
         editor.update_pane_rects();
@@ -12851,7 +12849,7 @@ mod tests {
         editor.settings.editor.line_numbers = false;
         editor.settings.editor.scroll_off = 0;
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 9999;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Window;
         editor.settings.editor.sign_column = SignColumn::No;
         // Line 0 takes 3 rows at width 20 and 4 rows at width 18.
         editor.replace_buffer_content(&format!("{}\nsecond\n", "a".repeat(56)));
@@ -12928,7 +12926,7 @@ mod tests {
         editor.set_size(30, 6);
         editor.settings.editor.line_numbers = false;
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 5;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(5);
         editor.settings.editor.sign_column = SignColumn::Auto;
         editor.replace_buffer_content("abcdefgh\n");
 
@@ -19702,7 +19700,7 @@ mod tests {
         editor.settings.editor.sign_column = crate::config::SignColumn::No;
         editor.settings.editor.scroll_off = 0;
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 9999;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Window;
         editor.replace_buffer_content(&format!("{}\nsecond line\n", "a".repeat(70)));
         editor.cursor.line = 1;
         editor.cursor.col = 3;
@@ -21027,7 +21025,7 @@ mod tests {
         let mut editor = Editor::default();
         editor.set_size(40, 12);
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 5;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(5);
         editor.settings.editor.line_numbers = false;
         editor.replace_buffer_content("abcdefghij\nklmno\n");
         editor.cursor.line = 0;
@@ -21055,7 +21053,7 @@ mod tests {
         let mut editor = Editor::default();
         editor.set_size(40, 12);
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 5;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(5);
         editor.settings.editor.line_numbers = false;
         editor.replace_buffer_content("  abcdefghij\n");
         editor.cursor.line = 0;

@@ -16,7 +16,7 @@ the test suite enforces, so it cannot drift from what is actually verified.
   - 1 covered as default-keymap plumbing with dedicated tests
 - **929 oracle cases**: motions (174), editing (307), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (20), visual (110)
 - **0 tracked coverage gaps**
-- **288 of 529 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **288 of 530 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -342,7 +342,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>241 untracked rows</summary>
+<summary>242 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -552,6 +552,7 @@ rows may already be covered compositionally.)
 | `:set number` / `:set nu` | Show line numbers. `:set nonumber` hides them, `:set number!` or `:set invnumber` flips the setting |
 | `:set relativenumber` / `:set rnu` | Relative line numbers, with the same `no`, `!`, and `inv` forms |
 | `:set wrap` | Soft wrap, with the same `no`, `!`, and `inv` forms |
+| `:set wrapwidth={window,n}` | Where soft wrap breaks lines: at the window edge, or at column `n` when the window is wider. Does not turn `wrap` on or off |
 | `:set cursorline` / `:set cul` | Highlight the cursor row, with the same `no`, `!`, and `inv` forms |
 | `:set bufferline` / `:set nobufferline` | Show or hide the bufferline for the session, with the same `!` and `inv` forms |
 | `:set ignorecase` / `:set ic` | Ignore case in `/`, `?`, `n`, `N`, `*`, `#` and `:s` patterns, with the same `no`, `!`, and `inv` forms |

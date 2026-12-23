@@ -4122,7 +4122,7 @@ impl Editor {
             self.panes = vec![current_pane];
             self.active_pane = 0;
             self.reset_window_size_weights();
-            self.update_pane_rects();
+            self.resize_panes();
             self.set_status("Only pane remaining");
         }
     }
@@ -4130,7 +4130,7 @@ impl Editor {
     /// Make all pane rectangles equal according to the current split layout.
     pub fn equalize_windows(&mut self) {
         self.reset_window_size_weights();
-        self.update_pane_rects();
+        self.resize_panes();
         self.set_status("Windows equalized");
     }
 
@@ -4207,7 +4207,7 @@ impl Editor {
         }
 
         self.apply_window_size_weights(&weights);
-        self.update_pane_rects();
+        self.resize_panes();
         self.set_status("Window resized");
     }
 
@@ -4235,7 +4235,7 @@ impl Editor {
         let mut weights = vec![min_size; self.panes.len()];
         weights[self.active_pane] = total - min_total_for_others;
         self.apply_window_size_weights(&weights);
-        self.update_pane_rects();
+        self.resize_panes();
         self.set_status("Window maximized");
     }
 
@@ -4672,7 +4672,7 @@ impl Editor {
                 hover.relayout(width);
             }
         }
-        self.update_pane_rects();
+        self.resize_panes();
         self.sync_floating_terminal_size();
     }
 
@@ -4763,6 +4763,14 @@ impl Editor {
         }
     }
 
+    /// Lay the panes out for a new size and keep the cursor in view. Only for
+    /// changes that leave the active pane active: the others restore its
+    /// offsets with `load_pane_state`, which clamps the view itself.
+    fn resize_panes(&mut self) {
+        self.update_pane_rects();
+        self.clamp_view_to_cursor();
+    }
+
     fn split_lengths_by_weights(total: u16, weights: &[u16]) -> Vec<u16> {
         if weights.is_empty() {
             return Vec::new();
@@ -4837,8 +4845,9 @@ impl Editor {
         self.scroll_to_cursor_with_margin(scroll_off);
     }
 
-    /// Bring the cursor back inside the view with no margin. Runs when a pane
-    /// becomes active: its stored offsets were computed against the text area
+    /// Bring the cursor back inside the view with no margin. Runs when the
+    /// active pane changes size (see `resize_panes`) and when a pane becomes
+    /// active: its stored offsets were computed against the text area
     /// it had when it was last active, and the gutter width or terminal size
     /// may have changed since (`:set signcolumn`, a diagnostic under
     /// `sign_column = auto`, a resize). Vim does not re-apply 'scrolloff' on
@@ -5170,7 +5179,10 @@ impl Editor {
     }
 
     fn effective_wrap_width(&self) -> usize {
-        self.settings.editor.wrap_width.min(self.text_area_width())
+        self.settings
+            .editor
+            .wrap_width
+            .resolve(self.text_area_width())
     }
 
     fn display_char_width(ch: char, tab_width: usize) -> usize {
@@ -13107,7 +13119,7 @@ impl Editor {
     /// Toggle the file explorer sidebar
     pub fn toggle_explorer(&mut self) {
         self.explorer.toggle();
-        self.update_pane_rects();
+        self.resize_panes();
         if self.explorer.visible {
             self.refresh_explorer_git_statuses();
             self.mode = Mode::Explorer;
@@ -13120,35 +13132,35 @@ impl Editor {
     pub fn open_explorer(&mut self) {
         self.explorer.show();
         self.refresh_explorer_git_statuses();
-        self.update_pane_rects();
+        self.resize_panes();
         self.mode = Mode::Explorer;
     }
 
     /// Increase the file explorer sidebar width.
     pub fn widen_explorer(&mut self) {
         self.explorer.widen();
-        self.update_pane_rects();
+        self.resize_panes();
         self.set_status(format!("Explorer width: {}", self.explorer.width));
     }
 
     /// Decrease the file explorer sidebar width.
     pub fn narrow_explorer(&mut self) {
         self.explorer.narrow();
-        self.update_pane_rects();
+        self.resize_panes();
         self.set_status(format!("Explorer width: {}", self.explorer.width));
     }
 
     /// Reset the file explorer sidebar width to the configured default.
     pub fn reset_explorer_width(&mut self) {
         self.explorer.set_width(self.settings.explorer.width);
-        self.update_pane_rects();
+        self.resize_panes();
         self.set_status(format!("Explorer width: {}", self.explorer.width));
     }
 
     /// Close the file explorer sidebar
     pub fn close_explorer(&mut self) {
         self.explorer.hide();
-        self.update_pane_rects();
+        self.resize_panes();
         if self.mode == Mode::Explorer {
             self.mode = Mode::Normal;
         }
@@ -14316,7 +14328,7 @@ six
         let mut editor = Editor::default();
         editor.set_size(40, 12);
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 5;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(5);
         editor.settings.editor.line_numbers = false;
         editor.replace_buffer_content("abcdefghij\nklmno\n");
         editor.cursor.line = 0;
@@ -14340,7 +14352,7 @@ six
         let mut editor = Editor::default();
         editor.set_size(80, 12);
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 80;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(80);
         editor.replace_buffer_content(
             "class Greeter\n  def hello(name)\n    puts \"hello\n#{name}\"\n  end\nend\n",
         );
@@ -14360,7 +14372,7 @@ six
         let mut editor = Editor::default();
         editor.set_size(40, 12);
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 5;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(5);
         editor.settings.editor.line_numbers = false;
         editor.replace_buffer_content("  abcdefghij\n");
         editor.cursor.line = 0;
@@ -14387,7 +14399,7 @@ six
         let mut editor = Editor::default();
         editor.set_size(40, 12);
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 10;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(10);
         editor.settings.editor.line_numbers = false;
         let content = (1..=250)
             .map(|idx| format!("old_render_target_{idx},"))
@@ -15153,7 +15165,7 @@ six
         let mut editor = Editor::default();
         editor.set_size(80, 24);
         editor.settings.editor.wrap = true;
-        editor.settings.editor.wrap_width = 9_999;
+        editor.settings.editor.wrap_width = crate::config::WrapWidth::Window;
         editor.replace_buffer_content(&"x".repeat(200));
         editor.cursor.set(0, 100);
 

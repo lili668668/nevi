@@ -124,7 +124,7 @@ fn wrapped_file_end_packs_viewport_against_eof() {
     editor.set_size(80, 24);
     editor.settings.editor.scroll_off = 8;
     editor.settings.editor.wrap = true;
-    editor.settings.editor.wrap_width = 80;
+    editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(80);
     let content = (1..=100)
         .map(|line| format!("line {line:03}\n"))
         .collect::<String>();
@@ -150,7 +150,7 @@ fn wrapped_file_end_on_tall_final_line_keeps_cursor_segment_visible() {
     editor.set_size(80, 24);
     editor.settings.editor.scroll_off = 8;
     editor.settings.editor.wrap = true;
-    editor.settings.editor.wrap_width = 10;
+    editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(10);
     editor.replace_buffer_content(&format!("context\nCURSOR_PREFIX{}\n", "x".repeat(5_000)));
 
     editor.apply_motion(Motion::FileEnd, 1);
@@ -189,7 +189,7 @@ fn wrapped_file_end_packs_horizontal_split_and_syncs_active_pane() {
     editor.set_size(80, 24);
     editor.settings.editor.scroll_off = 8;
     editor.settings.editor.wrap = true;
-    editor.settings.editor.wrap_width = 80;
+    editor.settings.editor.wrap_width = crate::config::WrapWidth::Columns(80);
     let content = (1..=100)
         .map(|line| format!("line {line:03}\n"))
         .collect::<String>();
@@ -583,7 +583,7 @@ fn explicit_one_half_page_scroll_moves_one_line() {
 fn wrapped_page_motion_keeps_existing_motion_path() {
     let mut expected = centered_editor(24);
     expected.settings.editor.wrap = true;
-    expected.settings.editor.wrap_width = 20;
+    expected.settings.editor.wrap_width = crate::config::WrapWidth::Columns(20);
     let content = (1..=100)
         .map(|line| format!("line {line:03} {}\n", "x".repeat(60)))
         .collect::<String>();
@@ -593,7 +593,7 @@ fn wrapped_page_motion_keeps_existing_motion_path() {
 
     let mut actual = centered_editor(24);
     actual.settings.editor.wrap = true;
-    actual.settings.editor.wrap_width = 20;
+    actual.settings.editor.wrap_width = crate::config::WrapWidth::Columns(20);
     actual.replace_buffer_content(&content);
     actual.apply_motion(Motion::GotoLine(50), 1);
     actual.scroll_cursor_center();
@@ -609,7 +609,7 @@ fn wrapped_page_motion_keeps_existing_motion_path() {
 fn wrap_enabled_file_with_unbroken_lines_uses_page_parity_at_eof() {
     let mut editor = centered_editor(24);
     editor.settings.editor.wrap = true;
-    editor.settings.editor.wrap_width = 9_999;
+    editor.settings.editor.wrap_width = crate::config::WrapWidth::Window;
 
     editor.apply_motion(Motion::FileEnd, 1);
     editor.apply_page_motion(Motion::PageDown, None);

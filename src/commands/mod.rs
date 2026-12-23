@@ -785,7 +785,8 @@ enum CompletionKind {
 }
 
 /// Build fuzzy suggestions for the current command-line input: command names,
-/// or option names once the command is `:set`.
+/// or option names once the command is `:set`. `limit` caps the command names;
+/// every matching option is listed.
 pub fn command_suggestions(input: &str, limit: usize) -> Vec<CommandSuggestion> {
     let (kind, _, token, _) = completion_segments(input);
     suggestions_for(kind, token, limit)
@@ -794,13 +795,13 @@ pub fn command_suggestions(input: &str, limit: usize) -> Vec<CommandSuggestion> 
 fn suggestions_for(kind: CompletionKind, token: &str, limit: usize) -> Vec<CommandSuggestion> {
     match kind {
         CompletionKind::Command => command_suggestions_for_token(token, limit),
-        CompletionKind::SetOption => option_suggestions(token, limit),
+        CompletionKind::SetOption => option_suggestions(token),
     }
 }
 
 /// `:set` options matching `name`, best match first. An empty name lists
 /// them all in their usual order.
-fn option_suggestions(name: &str, limit: usize) -> Vec<CommandSuggestion> {
+fn option_suggestions(name: &str) -> Vec<CommandSuggestion> {
     let query = name.to_lowercase();
     let mut scored: Vec<(i32, CommandSuggestion)> = Vec::new();
 
@@ -831,7 +832,6 @@ fn option_suggestions(name: &str, limit: usize) -> Vec<CommandSuggestion> {
     scored.sort_by(|a, b| b.0.cmp(&a.0));
     scored
         .into_iter()
-        .take(limit.max(1))
         .map(|(_, suggestion)| suggestion)
         .collect()
 }

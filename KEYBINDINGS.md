@@ -1029,6 +1029,7 @@ for example `:ProjectReplace#/api/v1#/api/v2#g`.
 | `:set number` / `:set nu` | Show line numbers. `:set nonumber` hides them, `:set number!` or `:set invnumber` flips the setting |
 | `:set relativenumber` / `:set rnu` | Relative line numbers, with the same `no`, `!`, and `inv` forms |
 | `:set wrap` | Soft wrap, with the same `no`, `!`, and `inv` forms |
+| `:set wrapwidth={window,n}` | Where soft wrap breaks lines: at the window edge, or at column `n` when the window is wider. Does not turn `wrap` on or off |
 | `:set cursorline` / `:set cul` | Highlight the cursor row, with the same `no`, `!`, and `inv` forms |
 | `:set bufferline` / `:set nobufferline` | Show or hide the bufferline for the session, with the same `!` and `inv` forms |
 | `:set ignorecase` / `:set ic` | Ignore case in `/`, `?`, `n`, `N`, `*`, `#` and `:s` patterns, with the same `no`, `!`, and `inv` forms |

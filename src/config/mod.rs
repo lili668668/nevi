@@ -7,7 +7,9 @@ pub mod keymap;
 pub mod languages;
 
 use serde::Deserialize;
+use serde::de::{self, Deserializer, Unexpected, Visitor};
 use std::collections::HashMap;
+use std::fmt;
 use std::path::PathBuf;
 
 use crate::explorer::DEFAULT_EXPLORER_WIDTH;
@@ -211,6 +213,79 @@ impl TryFrom<String> for FillChars {
     }
 }
 
+/// Where soft wrap breaks lines: `[editor] wrap_width`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WrapWidth {
+    /// At the edge of each window's text area, like nvim.
+    #[default]
+    Window,
+    /// At a column, or at the window edge when that is narrower.
+    Columns(usize),
+}
+
+impl WrapWidth {
+    /// Parse a `:set wrapwidth=<value>` argument: `window` or a column.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "window" => Some(Self::Window),
+            _ => value
+                .parse()
+                .ok()
+                .filter(|&columns| columns > 0)
+                .map(Self::Columns),
+        }
+    }
+
+    /// The width to wrap at in a text area `text_area_width` cells wide.
+    pub fn resolve(self, text_area_width: usize) -> usize {
+        match self {
+            Self::Window => text_area_width,
+            Self::Columns(columns) => columns.min(text_area_width),
+        }
+    }
+}
+
+/// The value as `:set wrapwidth=<value>` takes it.
+impl fmt::Display for WrapWidth {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Window => formatter.write_str("window"),
+            Self::Columns(columns) => write!(formatter, "{columns}"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for WrapWidth {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct WrapWidthVisitor;
+
+        impl Visitor<'_> for WrapWidthVisitor {
+            type Value = WrapWidth;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(r#""window" or a column number (0 also means "window")"#)
+            }
+
+            fn visit_i64<E: de::Error>(self, value: i64) -> Result<WrapWidth, E> {
+                match usize::try_from(value) {
+                    Ok(0) => Ok(WrapWidth::Window),
+                    Ok(columns) => Ok(WrapWidth::Columns(columns)),
+                    Err(_) => Err(E::invalid_value(Unexpected::Signed(value), &self)),
+                }
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<WrapWidth, E> {
+                match value {
+                    "window" => Ok(WrapWidth::Window),
+                    _ => Err(E::invalid_value(Unexpected::Str(value), &self)),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(WrapWidthVisitor)
+    }
+}
+
 /// Autosave mode configuration
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -258,8 +333,8 @@ pub struct EditorSettings {
     pub auto_indent: bool,
     /// Enable soft word wrap (default: false)
     pub wrap: bool,
-    /// Column to wrap at (default: 80)
-    pub wrap_width: usize,
+    /// Where to wrap: "window" or a column (default: window)
+    pub wrap_width: WrapWidth,
     /// Enable auto-pairs (auto-close brackets/quotes) (default: true)
     pub auto_pairs: bool,
     /// Format explicit writes using the external formatter, otherwise LSP (default: false).
@@ -294,7 +369,7 @@ impl Default for EditorSettings {
             scroll_off: 8, // Neovim-like default
             auto_indent: true,
             wrap: false,
-            wrap_width: 80,
+            wrap_width: WrapWidth::Window,
             auto_pairs: true,
             format_on_save: false,
             autosave: AutosaveMode::Off,
@@ -1223,7 +1298,7 @@ fn default_config_template() -> &'static str {
 # smart_case = false         # With ignore_case, an uppercase letter in the pattern matches case
 # auto_indent = true         # Smart indentation on new lines
 # wrap = false               # Soft word wrap
-# wrap_width = 80            # Column to wrap at
+# wrap_width = "window"      # Where to wrap: "window" (edge of the current window) or a column such as 80
 # auto_pairs = true          # Auto-close brackets and quotes
 # format_on_save = false     # External formatter, otherwise LSP; quit writes: external only
 #                            # Save-as and autosave skip formatting
@@ -2065,6 +2140,48 @@ mod tests {
         }
         assert!(toml::from_str::<Settings>("[editor]\nsign_column = \"maybe\"\n").is_err());
         assert_eq!(SignColumn::parse("maybe"), None);
+    }
+
+    fn parsed_wrap_width(value: &str) -> Result<WrapWidth, toml::de::Error> {
+        toml::from_str::<Settings>(&format!("[editor]\nwrap_width = {value}\n"))
+            .map(|settings| settings.editor.wrap_width)
+    }
+
+    #[test]
+    fn wrap_width_defaults_to_window_and_parses_window_or_a_column() {
+        assert_eq!(EditorSettings::default().wrap_width, WrapWidth::Window);
+        let s: Settings = toml::from_str("").expect("parse empty");
+        assert_eq!(s.editor.wrap_width, WrapWidth::Window);
+        for (value, expected) in [
+            (r#""window""#, WrapWidth::Window),
+            ("120", WrapWidth::Columns(120)),
+            ("0", WrapWidth::Window),
+        ] {
+            assert_eq!(parsed_wrap_width(value).expect(value), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn wrap_width_errors_name_the_accepted_values() {
+        for value in ["-1", r#""abc""#, r#""80""#, "80.5", "true"] {
+            let error = parsed_wrap_width(value).expect_err(value).to_string();
+            assert!(
+                error.contains(r#""window" or a column number (0 also means "window")"#),
+                "{value}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn template_documents_wrap_width_with_its_default() {
+        let line = default_config_template()
+            .lines()
+            .find(|line| line.starts_with("# wrap_width = "))
+            .expect("wrap_width in the template");
+        let setting = line.strip_prefix("# ").expect("commented out");
+        let s: Settings =
+            toml::from_str(&format!("[editor]\n{setting}\n")).expect("parse template line");
+        assert_eq!(s.editor.wrap_width, WrapWidth::default());
     }
 
     #[test]

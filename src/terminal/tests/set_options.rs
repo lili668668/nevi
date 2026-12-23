@@ -104,6 +104,7 @@ fn typing_set_lists_the_options_with_their_current_values() {
         listed_value(&rows, "relativenumber").as_deref(),
         Some("off")
     );
+    assert_eq!(listed_value(&rows, "wrapwidth").as_deref(), Some("window"));
     assert_eq!(listed_value(&rows, "tabstop").as_deref(), Some("4"));
     assert_eq!(listed_value(&rows, "scrolloff").as_deref(), Some("5"));
     assert_eq!(listed_value(&rows, "signcolumn").as_deref(), Some("yes"));

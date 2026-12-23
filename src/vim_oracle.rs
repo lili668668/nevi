@@ -62,7 +62,6 @@ const ORACLE_TERM_HEIGHT: u16 = 24;
 const ORACLE_SHORT_TERM_HEIGHT: u16 = 12;
 const ORACLE_SMALL_TERM_HEIGHTS: &[u16] = &[4, 5, 6];
 const ORACLE_SCROLL_OFF: usize = 8;
-const ORACLE_WRAP_WIDTH: usize = 9_999;
 
 const SCREEN_POSITION_TEXT: &str = concat!(
     "line 001\n",
@@ -1280,7 +1279,7 @@ fn run_nevi_case_with_options(
     editor.set_size(ORACLE_TERM_WIDTH, term_height);
     editor.settings.editor.scroll_off = ORACLE_SCROLL_OFF;
     editor.settings.editor.wrap = wrap;
-    editor.settings.editor.wrap_width = ORACLE_WRAP_WIDTH;
+    editor.settings.editor.wrap_width = crate::config::WrapWidth::Window;
     editor.replace_buffer_content(case.initial_text);
 
     for key in parse_key_sequence(case.keys)? {
