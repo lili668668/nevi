@@ -4,6 +4,7 @@
 
 ### Vim Compatibility
 
+- A page key after an operator now cancels the operator, like Neovim: `PageDown`, `PageUp`, `Ctrl+f`, `Ctrl+b`, `Ctrl+d` and `Ctrl+u` after `d`, `c`, `y`, `>`, `<` or `=` leave the text, the registers, the cursor and the view as they were. Before, `d` then `PageDown` deleted a screenful of lines. Verified against real Neovim.
 - Added `:set ignorecase` (`:set ic`) and `:set smartcase` (`:set scs`), both off by default like Neovim. With `ignorecase` on, `/foo` also finds `Foo` and `FOO`, and `?`, `n`, `N`, `*`, `#`, the search highlights, the match counter and the pattern of `:s` follow it. With `smartcase` on as well, a typed pattern that has an uppercase letter matches case again, so `/Foo` finds only `Foo`; `*` and `#` keep ignoring case. `smartcase` does nothing while `ignorecase` is off. The `no`, `!`, `inv` and `?` forms work as for the other flags, and `ignore_case` and `smart_case` under `[editor]` set them in the config. (#515) Verified against real Neovim.
 - A count before `Ctrl+o` or `Ctrl+i` now moves that many positions in the jump list. If the count is larger than the list, the cursor stays where it is. (#506) Verified against real Neovim.
 - Visual block `A` now pads short lines with spaces so appended text lines up with the block edge, and after Esc the cursor returns to the block's top-left corner; block `$A` still appends at each line's real end without padding. (#505) Verified against real Neovim.

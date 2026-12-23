@@ -1,4 +1,4 @@
-use super::OracleCase;
+use super::{OracleCase, SCREEN_POSITION_TEXT};
 
 /// Editing cases verify both the resulting text and Vim's final cursor/mode.
 /// Yank behavior is made observable by pasting the captured register contents.
@@ -1478,5 +1478,105 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
         name: "counted insert keeps its count after a blocked arrow",
         initial_text: "abc\n",
         keys: "3i<Left>X<Esc>",
+    },
+    OracleCase {
+        name: "delete then PageDown cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "d<PageDown>x",
+    },
+    OracleCase {
+        name: "delete then PageUp cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gd<PageUp>x",
+    },
+    OracleCase {
+        name: "delete then ctrl-f cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "d<C-f>x",
+    },
+    OracleCase {
+        name: "delete then ctrl-b cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gd<C-b>x",
+    },
+    OracleCase {
+        name: "delete then ctrl-d cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "d<C-d>x",
+    },
+    OracleCase {
+        name: "delete then ctrl-u cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50Gd<C-u>x",
+    },
+    OracleCase {
+        name: "counted delete then PageDown cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "2d<PageDown>x",
+    },
+    OracleCase {
+        name: "delete with a motion count then ctrl-f cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "d2<C-f>x",
+    },
+    OracleCase {
+        name: "change then PageDown cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "c<PageDown>x",
+    },
+    OracleCase {
+        name: "yank then PageDown cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "yyjy<PageDown>p",
+    },
+    OracleCase {
+        name: "indent then PageDown cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "><PageDown>x",
+    },
+    OracleCase {
+        name: "dedent then PageDown cancels the operator",
+        initial_text: "    a\n    b\n    c\n",
+        keys: "0<lt><PageDown>x",
+    },
+    OracleCase {
+        name: "auto indent then PageDown cancels the operator",
+        initial_text: "{\n        a\n}\n",
+        keys: "=<PageDown>x",
+    },
+    OracleCase {
+        name: "uppercase then PageDown cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "gU<PageDown>x",
+    },
+    OracleCase {
+        name: "lowercase then ctrl-d cancels the operator",
+        initial_text: "ABC\nDEF\n",
+        keys: "gu<C-d>x",
+    },
+    OracleCase {
+        name: "toggle case then ctrl-f cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "g~<C-f>x",
+    },
+    OracleCase {
+        name: "comment toggle then PageDown cancels the operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "gc<PageDown>x",
+    },
+    OracleCase {
+        name: "register delete then PageDown cancels without writing the register",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "\"ayyj\"ad<PageDown>\"ap",
+    },
+    OracleCase {
+        name: "dot repeats the earlier change after a cancelled page operator",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "xjd<PageDown>.",
+    },
+    OracleCase {
+        name: "insert ctrl-o delete then PageDown returns to insert",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "i<C-o>d<PageDown>X<Esc>",
     },
 ];

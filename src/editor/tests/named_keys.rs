@@ -1,4 +1,4 @@
-use crate::editor::Editor;
+use crate::editor::{Editor, Mode};
 use crate::terminal::handle_key;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -126,6 +126,39 @@ fn counted_page_down_matches_counted_ctrl_f() {
     type_chars(&mut b, "2");
     press(&mut b, KeyCode::Char('f'), KeyModifiers::CONTROL);
     assert_eq!(state(&a), state(&b));
+}
+
+#[test]
+fn operator_then_page_key_changes_no_text_register_cursor_or_view() {
+    let page_keys = [
+        (KeyCode::PageDown, NONE),
+        (KeyCode::PageUp, NONE),
+        (KeyCode::Char('f'), KeyModifiers::CONTROL),
+        (KeyCode::Char('b'), KeyModifiers::CONTROL),
+        (KeyCode::Char('d'), KeyModifiers::CONTROL),
+        (KeyCode::Char('u'), KeyModifiers::CONTROL),
+    ];
+
+    for operator in ["d", "c", "y"] {
+        for (code, modifiers) in page_keys {
+            let mut editor = editor_with(&long_text());
+            type_chars(&mut editor, "yy100Gwl");
+            let before = state(&editor);
+
+            type_chars(&mut editor, operator);
+            press(&mut editor, code, modifiers);
+
+            assert_eq!(state(&editor), before, "{operator} then {code:?}");
+            assert_eq!(editor.mode, Mode::Normal, "{operator} then {code:?}");
+            assert!(!editor.input_state.has_pending_sequence());
+            type_chars(&mut editor, "p");
+            assert_eq!(
+                editor.buffer().line(100).map(|line| line.to_string()),
+                Some("line 0\n".to_string()),
+                "{operator} then {code:?} replaced the register"
+            );
+        }
+    }
 }
 
 #[test]

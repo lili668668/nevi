@@ -1155,17 +1155,17 @@ impl InputState {
 
             // Page motions
             (KeyModifiers::CONTROL, KeyCode::Char('d')) => {
-                self.page_motion_or_operator(Motion::HalfPageDown)
+                self.page_motion_unless_operator(Motion::HalfPageDown)
             }
             (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
-                self.page_motion_or_operator(Motion::HalfPageUp)
+                self.page_motion_unless_operator(Motion::HalfPageUp)
             }
             (KeyModifiers::CONTROL, KeyCode::Char('f'))
             | (KeyModifiers::NONE, KeyCode::PageDown) => {
-                self.page_motion_or_operator(Motion::PageDown)
+                self.page_motion_unless_operator(Motion::PageDown)
             }
             (KeyModifiers::CONTROL, KeyCode::Char('b')) | (KeyModifiers::NONE, KeyCode::PageUp) => {
-                self.page_motion_or_operator(Motion::PageUp)
+                self.page_motion_unless_operator(Motion::PageUp)
             }
 
             // <C-e>/<C-y> - scroll the view without moving the cursor
@@ -1895,14 +1895,15 @@ impl InputState {
         action
     }
 
-    fn page_motion_or_operator(&mut self, motion: Motion) -> KeyAction {
-        if self.pending_operator.is_some() {
-            return self.motion_or_operator(motion, self.effective_count());
-        }
-
-        let explicit_count = self.count;
+    /// Return a page motion, or cancel a pending operator as Neovim does
+    fn page_motion_unless_operator(&mut self, motion: Motion) -> KeyAction {
+        let action = if self.pending_operator.is_some() {
+            KeyAction::Unknown
+        } else {
+            KeyAction::PageMotion(motion, self.count)
+        };
         self.reset();
-        KeyAction::PageMotion(motion, explicit_count)
+        action
     }
 
     /// Handle text object type key after i/a modifier
@@ -2704,6 +2705,63 @@ mod tests {
                 KeyAction::AlternateBuffer => {}
                 other => panic!("expected AlternateBuffer for {key:?}, got {other:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn page_keys_cancel_a_pending_operator() {
+        let operators_taking_a_motion_count: [&[KeyEvent]; 7] = [
+            &[key('d')],
+            &[key('c')],
+            &[key('y')],
+            &[shift('>')],
+            &[shift('<')],
+            &[key('=')],
+            &[shift('"'), key('a'), key('d')],
+        ];
+        let other_operators: [&[KeyEvent]; 4] = [
+            &[key('g'), key('u')],
+            &[key('g'), shift('U')],
+            &[key('g'), shift('~')],
+            &[key('g'), key('c')],
+        ];
+
+        for operator in operators_taking_a_motion_count {
+            assert_page_keys_cancel(operator);
+            assert_page_keys_cancel(&[&[key('2')], operator].concat());
+            assert_page_keys_cancel(&[operator, &[key('2')]].concat());
+        }
+        for operator in other_operators {
+            assert_page_keys_cancel(operator);
+            assert_page_keys_cancel(&[&[key('2')], operator].concat());
+        }
+    }
+
+    fn assert_page_keys_cancel(pending: &[KeyEvent]) {
+        let page_keys = [
+            KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE),
+            ctrl('f'),
+            ctrl('b'),
+            ctrl('d'),
+            ctrl('u'),
+        ];
+
+        for page_key in page_keys {
+            let mut input = InputState::new();
+            for pressed in pending {
+                input.process_normal_key(*pressed);
+            }
+            let action = input.process_normal_key(page_key);
+
+            assert!(
+                matches!(action, KeyAction::Unknown),
+                "{pending:?} then {page_key:?} gave {action:?}"
+            );
+            assert!(
+                !input.has_pending_sequence(),
+                "{pending:?} then {page_key:?} left state behind"
+            );
         }
     }
 
