@@ -3516,6 +3516,20 @@ status = "implemented"
 vim_default = false
 
 [[terminal]]
+key = "<S-PageUp>"
+action = "terminal_scroll_page_up"
+desc = "Scroll the terminal scrollback up a page"
+status = "implemented"
+vim_default = false
+
+[[terminal]]
+key = "<S-PageDown>"
+action = "terminal_scroll_page_down"
+desc = "Scroll the terminal scrollback down a page"
+status = "implemented"
+vim_default = false
+
+[[terminal]]
 key = "<C-S-C>"
 action = "terminal_copy_selection"
 desc = "Copy the current terminal selection"

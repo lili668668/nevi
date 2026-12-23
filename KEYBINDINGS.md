@@ -739,6 +739,8 @@ the popup, or press `Esc` or `Ctrl+c` to cancel.
 | `Ctrl+Tab` | Next terminal session |
 | `Ctrl+Shift+Tab` | Previous terminal session |
 | `Ctrl+Shift+W` | Close current terminal session |
+| `Shift+PageUp` | Scroll the terminal scrollback up a page; a program on the alternate screen, such as `less` or `vim`, gets the key instead |
+| `Shift+PageDown` | Scroll the terminal scrollback down a page; a program on the alternate screen gets the key instead |
 | Mouse wheel | Scroll terminal scrollback when the shell app is not using mouse reporting |
 | Drag with mouse | Select visible terminal text |
 | `y` | Copy the current terminal selection |
@@ -747,7 +749,7 @@ the popup, or press `Esc` or `Ctrl+c` to cancel.
 | `Esc` / `Ctrl+[` | Clear the current terminal selection |
 | Terminal paste (`Cmd+V`, `Ctrl+Shift+V`, or terminal menu) | Paste into the shell; bracketed paste is used when the shell requests it |
 
-> **Note:** Some terminal apps reserve `Cmd+C` for their own native Copy command, so Nevi may never receive that key. Use `y` or `Ctrl+Shift+C` when copying from a floating terminal selection. Terminal-focused session shortcuts can be remapped under `[terminal.shortcuts]`; set a shortcut to `"none"` to disable it.
+> **Note:** Some terminal apps reserve `Cmd+C` for their own native Copy command, so Nevi may never receive that key. Use `y` or `Ctrl+Shift+C` when copying from a floating terminal selection. Terminal-focused session and scrollback shortcuts can be remapped under `[terminal.shortcuts]`; set a shortcut to `"none"` to disable it. Some outer terminals keep `Shift+PageUp` / `Shift+PageDown` for their own scrollback, so Nevi may never see them, and `scroll_page_up` and `scroll_page_down` can then be remapped.
 
 > **Tip:** In the file finder or grep, press `Ctrl+t` to toggle a preview panel showing file contents.
 

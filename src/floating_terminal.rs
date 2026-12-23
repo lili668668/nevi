@@ -1677,6 +1677,7 @@ pub struct FloatingTerminal {
     cols: u16,
     working_dir: PathBuf,
     next_id: usize,
+    scroll_repaint_pending: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1685,6 +1686,8 @@ enum TerminalSessionControlAction {
     Next,
     Previous,
     Close,
+    ScrollPageUp,
+    ScrollPageDown,
 }
 
 fn configured_terminal_session_control_action(
@@ -1701,6 +1704,10 @@ fn configured_terminal_session_control_action(
         Some(TerminalSessionControlAction::Previous)
     } else if terminal_shortcut_matches(key, &shortcuts.close_session) {
         Some(TerminalSessionControlAction::Close)
+    } else if terminal_shortcut_matches(key, &shortcuts.scroll_page_up) {
+        Some(TerminalSessionControlAction::ScrollPageUp)
+    } else if terminal_shortcut_matches(key, &shortcuts.scroll_page_down) {
+        Some(TerminalSessionControlAction::ScrollPageDown)
     } else {
         None
     }
@@ -1745,6 +1752,7 @@ impl FloatingTerminal {
             cols: 80,
             working_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
             next_id: 1,
+            scroll_repaint_pending: false,
         }
     }
 
@@ -1962,7 +1970,28 @@ impl FloatingTerminal {
             TerminalSessionControlAction::Next => self.next_session().is_ok(),
             TerminalSessionControlAction::Previous => self.previous_session().is_ok(),
             TerminalSessionControlAction::Close => self.close_active_session_and_show_next(),
+            TerminalSessionControlAction::ScrollPageUp => {
+                self.scroll_scrollback_page(Scroll::PageUp)
+            }
+            TerminalSessionControlAction::ScrollPageDown => {
+                self.scroll_scrollback_page(Scroll::PageDown)
+            }
         }
+    }
+
+    /// Page the active session's scrollback. Returns false on the alternate
+    /// screen, where the key belongs to the program.
+    fn scroll_scrollback_page(&mut self, page: Scroll) -> bool {
+        let Some(session) = self.active_session() else {
+            return false;
+        };
+        if session.term.mode().contains(TermMode::ALT_SCREEN) {
+            return false;
+        }
+
+        let moved = session.scroll_display(page);
+        self.scroll_repaint_pending |= moved;
+        true
     }
 
     pub fn is_searching(&self) -> bool {
@@ -2042,7 +2071,7 @@ impl FloatingTerminal {
     /// Returns true when the active visible terminal needs a redraw or has just hidden.
     pub fn process_output(&mut self) -> bool {
         let active = self.active;
-        let mut active_changed = false;
+        let mut active_changed = std::mem::take(&mut self.scroll_repaint_pending);
 
         for (idx, session) in self.sessions.iter_mut().enumerate() {
             let was_visible = session.is_visible();
@@ -3224,6 +3253,188 @@ mod tests {
 
         assert!(rendered.starts_with("left    middle"));
         assert!(!rendered.contains('\t'));
+    }
+
+    fn editor_with_terminal_output(lines: usize) -> (crate::editor::Editor, Arc<Mutex<Vec<u8>>>) {
+        let mut editor = crate::editor::Editor::default();
+        editor.floating_terminal.resize(4, 20);
+        for line in 1..=lines {
+            editor
+                .floating_terminal
+                .process_bytes(format!("line-{line}\r\n").as_bytes());
+        }
+        editor.floating_terminal.show_without_shell_for_test();
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        editor.floating_terminal.sessions[0].pty_writer = Some(Box::new(TestWriter {
+            data: captured.clone(),
+        }));
+        (editor, captured)
+    }
+
+    fn press(editor: &mut crate::editor::Editor, code: KeyCode, modifiers: CrosstermKeyModifiers) {
+        crate::terminal::handle_key(editor, KeyEvent::new(code, modifiers));
+    }
+
+    fn page_up(editor: &mut crate::editor::Editor) -> usize {
+        press(editor, KeyCode::PageUp, CrosstermKeyModifiers::SHIFT);
+        editor.floating_terminal.sessions[0].display_offset()
+    }
+
+    fn page_down(editor: &mut crate::editor::Editor) -> usize {
+        press(editor, KeyCode::PageDown, CrosstermKeyModifiers::SHIFT);
+        editor.floating_terminal.sessions[0].display_offset()
+    }
+
+    fn sent_to_program(captured: &Arc<Mutex<Vec<u8>>>) -> Vec<u8> {
+        captured
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    #[test]
+    fn shift_page_keys_scroll_the_scrollback_by_a_page_and_stop_at_its_ends() {
+        let (mut editor, captured) = editor_with_terminal_output(12);
+
+        assert_eq!(page_up(&mut editor), 4);
+        assert_eq!(
+            editor.floating_terminal.get_visible_lines(4, 20),
+            ["line-6", "line-7", "line-8", "line-9"]
+        );
+        assert_eq!(page_up(&mut editor), 8);
+        assert_eq!(page_up(&mut editor), 9);
+        assert_eq!(page_up(&mut editor), 9);
+        assert_eq!(
+            editor.floating_terminal.get_visible_lines(4, 20)[0],
+            "line-1"
+        );
+        assert_eq!(page_down(&mut editor), 5);
+        assert_eq!(page_down(&mut editor), 1);
+        assert_eq!(page_down(&mut editor), 0);
+        assert_eq!(page_down(&mut editor), 0);
+        assert_eq!(sent_to_program(&captured), b"");
+    }
+
+    #[test]
+    fn shift_page_keys_are_consumed_on_the_primary_screen_without_scrollback() {
+        let (mut editor, captured) = editor_with_terminal_output(1);
+
+        assert_eq!(page_up(&mut editor), 0);
+        assert_eq!(page_down(&mut editor), 0);
+
+        assert_eq!(sent_to_program(&captured), b"");
+    }
+
+    #[test]
+    fn shift_page_keys_reach_a_program_on_the_alternate_screen() {
+        let (mut editor, captured) = editor_with_terminal_output(12);
+        editor.floating_terminal.process_bytes(b"\x1b[?1049h");
+
+        assert_eq!(page_up(&mut editor), 0);
+        assert_eq!(page_down(&mut editor), 0);
+
+        assert_eq!(sent_to_program(&captured), b"\x1b[5;2~\x1b[6;2~");
+    }
+
+    #[test]
+    fn plain_page_keys_reach_the_program_and_leave_the_scrollback_alone() {
+        let (mut editor, captured) = editor_with_terminal_output(12);
+
+        press(&mut editor, KeyCode::PageUp, CrosstermKeyModifiers::NONE);
+        press(&mut editor, KeyCode::PageDown, CrosstermKeyModifiers::NONE);
+
+        assert_eq!(editor.floating_terminal.sessions[0].display_offset(), 0);
+        assert_eq!(sent_to_program(&captured), b"\x1b[5~\x1b[6~");
+    }
+
+    #[test]
+    fn disabled_page_scroll_shortcuts_pass_their_keys_to_the_program() {
+        for disabled in ["none", ""] {
+            let (mut editor, captured) = editor_with_terminal_output(12);
+            editor.settings.terminal.shortcuts.scroll_page_up = disabled.to_string();
+            editor.settings.terminal.shortcuts.scroll_page_down = disabled.to_string();
+
+            assert_eq!(page_up(&mut editor), 0);
+            assert_eq!(page_down(&mut editor), 0);
+
+            assert_eq!(sent_to_program(&captured), b"\x1b[5;2~\x1b[6;2~");
+        }
+    }
+
+    #[test]
+    fn page_scroll_shortcuts_follow_configured_keys() {
+        let (mut editor, captured) = editor_with_terminal_output(12);
+        editor.settings.terminal.shortcuts.scroll_page_up = "<PageUp>".to_string();
+        editor.settings.terminal.shortcuts.scroll_page_down = "<F7>".to_string();
+
+        press(&mut editor, KeyCode::PageUp, CrosstermKeyModifiers::NONE);
+        assert_eq!(editor.floating_terminal.sessions[0].display_offset(), 4);
+        press(&mut editor, KeyCode::F(7), CrosstermKeyModifiers::NONE);
+        assert_eq!(editor.floating_terminal.sessions[0].display_offset(), 0);
+
+        assert_eq!(sent_to_program(&captured), b"");
+    }
+
+    #[test]
+    fn session_shortcuts_win_over_page_scrolling_on_the_same_key() {
+        let mut settings = crate::config::TerminalSettings::default();
+        settings.shortcuts.next_session = "<S-PageUp>".to_string();
+
+        assert_eq!(
+            configured_terminal_session_control_action(
+                KeyEvent::new(KeyCode::PageUp, CrosstermKeyModifiers::SHIFT),
+                &settings,
+            ),
+            Some(TerminalSessionControlAction::Next)
+        );
+    }
+
+    #[test]
+    fn a_page_scroll_that_moves_requests_one_redraw_without_any_output() {
+        let (mut editor, _captured) = editor_with_terminal_output(12);
+        assert!(!editor.floating_terminal.process_output());
+
+        page_up(&mut editor);
+        assert!(editor.floating_terminal.process_output());
+        assert!(!editor.floating_terminal.process_output());
+
+        page_down(&mut editor);
+        assert!(editor.floating_terminal.process_output());
+        page_down(&mut editor);
+        assert!(!editor.floating_terminal.process_output());
+    }
+
+    #[test]
+    fn page_scrolling_keeps_a_selection_as_the_wheel_does() {
+        let (mut editor, _captured) = editor_with_terminal_output(12);
+        let content_area = TerminalContentArea {
+            x: 2,
+            y: 3,
+            width: 20,
+            height: 4,
+        };
+        for (kind, column) in [
+            (MouseEventKind::Down(MouseButton::Left), 2),
+            (MouseEventKind::Drag(MouseButton::Left), 7),
+        ] {
+            editor.floating_terminal.send_mouse_event(
+                MouseEvent {
+                    kind,
+                    column,
+                    row: 3,
+                    modifiers: CrosstermKeyModifiers::NONE,
+                },
+                content_area,
+            );
+        }
+
+        page_up(&mut editor);
+
+        assert!(editor.floating_terminal.has_selection());
+        assert_eq!(
+            editor.floating_terminal.copy_selection(),
+            Some("line-6".to_string())
+        );
     }
 
     #[test]

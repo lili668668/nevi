@@ -37,6 +37,7 @@
 
 ### Interface
 
+- `Shift+PageUp` and `Shift+PageDown` now scroll the floating terminal's scrollback a page at a time; before, the shell received them. A program on the alternate screen, such as `less`, `vim` or `htop`, still gets them, and plain `PageUp` and `PageDown` go to the program as before. The shortcuts are `scroll_page_up` and `scroll_page_down` under `[terminal.shortcuts]`, and `"none"` turns one off. Some outer terminals keep these keys for their own scrollback, so Nevi may never see them, and the shortcuts can then be remapped.
 - `PageUp` and `PageDown` now work in lists and floating views. They move a page through every finder picker, the file explorer and the references, code actions and theme pickers, stopping at the first and last entry, and they scroll a page in the Markdown preview and in a long `K` hover. Before, they did nothing in the lists and the preview, and closed the hover.
 - If your config maps the explorer's `page_down` or `page_up` action to its own key, that key still replaces all the action's defaults, so map `<PageDown>` or `<PageUp>` there too if you want them.
 - `:set bufferline` and `:set nobufferline` show or hide the bufferline for the session, so trying it no longer needs `bufferline = true` in the config and a restart. `:set bufferline!`, `:set invbufferline` and `:set bufferline?` work as for the other flags, and the option shows up in the `:set` completion list. (#357)

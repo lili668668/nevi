@@ -373,6 +373,10 @@ pub struct TerminalShortcutSettings {
     pub previous_session: String,
     /// Close the current terminal session while the floating terminal is focused.
     pub close_session: String,
+    /// Scroll the scrollback up a page while the floating terminal is focused.
+    pub scroll_page_up: String,
+    /// Scroll the scrollback down a page while the floating terminal is focused.
+    pub scroll_page_down: String,
 }
 
 impl Default for TerminalShortcutSettings {
@@ -382,6 +386,8 @@ impl Default for TerminalShortcutSettings {
             next_session: "<C-Tab>".to_string(),
             previous_session: "<C-S-Tab>".to_string(),
             close_session: "<C-S-w>".to_string(),
+            scroll_page_up: "<S-PageUp>".to_string(),
+            scroll_page_down: "<S-PageDown>".to_string(),
         }
     }
 }
@@ -1250,6 +1256,9 @@ fn default_config_template() -> &'static str {
 # next_session = "<C-Tab>"
 # previous_session = "<C-S-Tab>"
 # close_session = "<C-S-w>"
+# scroll_page_up = "<S-PageUp>"     # Page through the scrollback. Some outer
+# scroll_page_down = "<S-PageDown>" # terminals keep these keys, so Nevi never
+#                                   # sees them: remap them in that case.
 
 # ============================================================================
 # FINDER (Fuzzy file picker, grep)
@@ -2313,12 +2322,16 @@ mod tests {
         assert_eq!(settings.terminal.shortcuts.next_session, "<C-Tab>");
         assert_eq!(settings.terminal.shortcuts.previous_session, "<C-S-Tab>");
         assert_eq!(settings.terminal.shortcuts.close_session, "<C-S-w>");
+        assert_eq!(settings.terminal.shortcuts.scroll_page_up, "<S-PageUp>");
+        assert_eq!(settings.terminal.shortcuts.scroll_page_down, "<S-PageDown>");
 
         let settings: Settings = toml::from_str(
             r#"
             [terminal.shortcuts]
             next_session = "<F6>"
             close_session = "none"
+            scroll_page_up = "<F7>"
+            scroll_page_down = "none"
             "#,
         )
         .expect("parse settings");
@@ -2327,6 +2340,8 @@ mod tests {
         assert_eq!(settings.terminal.shortcuts.next_session, "<F6>");
         assert_eq!(settings.terminal.shortcuts.previous_session, "<C-S-Tab>");
         assert_eq!(settings.terminal.shortcuts.close_session, "none");
+        assert_eq!(settings.terminal.shortcuts.scroll_page_up, "<F7>");
+        assert_eq!(settings.terminal.shortcuts.scroll_page_down, "none");
     }
 }
 

@@ -88,6 +88,9 @@ new_session = "<C-S-t>"      # "none" disables a shortcut
 next_session = "<C-Tab>"
 previous_session = "<C-S-Tab>"
 close_session = "<C-S-w>"
+# Some outer terminals keep Shift+PageUp/PageDown for their own scrollback, so Nevi may never see them: remap these two then.
+scroll_page_up = "<S-PageUp>"      # a page up in the terminal scrollback
+scroll_page_down = "<S-PageDown>"
 
 [finder]
 max_files = 10000            # cap on files scanned by the file picker

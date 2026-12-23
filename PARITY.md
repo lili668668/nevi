@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **429 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **431 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
 - **279 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
   - 238 verified against real Neovim (v0.11.3) by the Vim oracle
   - 40 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
 - **929 oracle cases**: motions (174), editing (307), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (20), visual (110)
 - **0 tracked coverage gaps**
-- **288 of 527 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **288 of 529 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -342,7 +342,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>239 untracked rows</summary>
+<summary>241 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -454,6 +454,8 @@ rows may already be covered compositionally.)
 | `Ctrl+Tab` | Next terminal session |
 | `Ctrl+Shift+Tab` | Previous terminal session |
 | `Ctrl+Shift+W` | Close current terminal session |
+| `Shift+PageUp` | Scroll the terminal scrollback up a page; a program on the alternate screen, such as `less` or `vim`, gets the key instead |
+| `Shift+PageDown` | Scroll the terminal scrollback down a page; a program on the alternate screen gets the key instead |
 | `Ctrl+Shift+C` | Copy the current terminal selection |
 | `Cmd+C` | Copy the current terminal selection when the outer terminal forwards the key to Nevi |
 | `<leader>ca` | Code actions (`1`-`9` apply that one, `PageUp` / `PageDown` move a page) |

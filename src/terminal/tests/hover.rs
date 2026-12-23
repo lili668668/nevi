@@ -135,3 +135,12 @@ fn a_modified_page_key_does_not_page_a_hover() {
     }
     assert_eq!(editor.hover.as_ref().unwrap().scroll, 0);
 }
+
+#[test]
+fn a_hover_under_the_floating_terminal_leaves_the_page_keys_to_it() {
+    let mut editor = long_hover_editor();
+    editor.floating_terminal.show_without_shell_for_test();
+
+    assert!(!scroll_hover(&mut editor, plain(KeyCode::PageDown)));
+    assert!(!scroll_hover(&mut editor, plain(KeyCode::PageUp)));
+}

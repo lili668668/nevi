@@ -60,7 +60,7 @@ pub(super) fn hover_box(editor: &Editor) -> Option<HoverBox> {
 
 /// Ctrl-d / Ctrl-u and PageDown / PageUp turn the page of a hover that
 /// doesn't fit. Returns false for every other key (and for a hover that
-/// fits), which closes it.
+/// fits or sits under the floating terminal), which closes it.
 pub fn scroll_hover(editor: &mut Editor, key: KeyEvent) -> bool {
     let forward = match (key.modifiers, key.code) {
         (KeyModifiers::CONTROL, KeyCode::Char('d')) | (KeyModifiers::NONE, KeyCode::PageDown) => {
@@ -71,6 +71,9 @@ pub fn scroll_hover(editor: &mut Editor, key: KeyEvent) -> bool {
         }
         _ => return false,
     };
+    if editor.floating_terminal.is_visible() {
+        return false;
+    }
     let Some(body) = hover_box(editor).map(|b| b.body_rows) else {
         return false;
     };
