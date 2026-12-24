@@ -3496,8 +3496,11 @@ impl Terminal {
                     // bottom border at win.y + win.height - 1
                     // input line at win.y + win.height - 2
                     let input_y = win.y + win.height - 2;
-                    // Cursor x: border(1) + mode indicator "[I] "(4) + "> "(2) + cursor position
-                    let cursor_x = win.x + 1 + 6 + editor.finder.cursor as u16;
+                    // Cursor x: border(1) + input prefix + cursor position
+                    let cursor_x = win.x
+                        + 1
+                        + editor.finder.input_prefix_width()
+                        + editor.finder.cursor as u16;
                     execute!(
                         self.stdout,
                         cursor::MoveTo(cursor_x, input_y),
@@ -4974,7 +4977,7 @@ impl Terminal {
             SetBackgroundColor(bg_color)
         )?;
         terminal_print!(self, "│");
-        // Mode indicator, as in the finder: "[N] > " or "[I] > "
+        // Mode indicator: "[N] > " or "[I] > "
         let (mode_str, mode_color) = if picker.is_normal_mode() {
             ("[N]", theme.ui.statusline_mode_normal)
         } else {
@@ -5837,28 +5840,30 @@ impl Terminal {
         queue!(self.stdout, SetBackgroundColor(input_bg))?;
 
         // Mode indicator
-        let mode_str = if editor.finder.is_normal_mode() {
-            "N"
-        } else {
-            "I"
-        };
-        queue!(self.stdout, SetForegroundColor(mode_color))?;
-        write!(self.stdout, "[{}]", mode_str)?;
+        if editor.finder.mode_has_normal_mode() {
+            let mode_str = if editor.finder.is_normal_mode() {
+                "N"
+            } else {
+                "I"
+            };
+            queue!(self.stdout, SetForegroundColor(mode_color))?;
+            write!(self.stdout, "[{}]", mode_str)?;
+        }
         queue!(self.stdout, SetForegroundColor(finder_fg))?;
         write!(self.stdout, "{}", glyphs.finder_prompt)?;
 
-        // Query text; both prompt variants occupy 3 columns after "[N]"/"[I]"
-        let prefix_len = 6; // "[N] > " or "[N] <icon> "
+        // Query text; both prompt variants occupy 3 columns
+        let prefix_len = editor.finder.input_prefix_width();
         let query_display: String = editor
             .finder
             .query
             .chars()
-            .take((win.width - prefix_len as u16 - 3) as usize)
+            .take((win.width - prefix_len - 3) as usize)
             .collect();
         write!(self.stdout, "{}", query_display)?;
 
         // Pad to fill line (terminal cursor will be positioned separately)
-        let used = prefix_len + query_display.len();
+        let used = prefix_len as usize + query_display.len();
         for _ in used..(win.width - 2) as usize {
             write!(self.stdout, " ")?;
         }
@@ -5870,7 +5875,11 @@ impl Terminal {
         write!(self.stdout, "\u{2502}")?; // │
 
         // Draw bottom border with count indicator
-        let status = format!(" {} ", editor.finder.status_text());
+        let status = if editor.finder.mode_supports_preview() {
+            format!(" {}  Ctrl+t ", editor.finder.status_text())
+        } else {
+            format!(" {} ", editor.finder.status_text())
+        };
         queue!(
             self.stdout,
             cursor::MoveTo(win.x, win.y + win.height - 1),
@@ -5879,7 +5888,7 @@ impl Terminal {
         write!(self.stdout, "{}", glyphs.corner_bl)?;
 
         if preview_enabled {
-            // Status centered over results panel, preview indicator shown
+            // Status centered over results panel
             let status_start = (results_width.saturating_sub(status.len())) / 2;
             for i in 0..results_width {
                 if i == status_start {
@@ -5892,22 +5901,8 @@ impl Terminal {
                     write!(self.stdout, "\u{2500}")?; // ─
                 }
             }
-            // The column under the results/preview separator.
-            write!(self.stdout, "\u{2500}")?; // ─
-            // Preview toggle hint
-            let hint = " Ctrl+t: toggle ";
-            let hint_start = (preview_width.saturating_sub(hint.len())) / 2;
-            for i in 0..preview_width {
-                if i == hint_start {
-                    queue!(self.stdout, SetForegroundColor(Color::DarkGrey))?;
-                    write!(self.stdout, "{}", hint)?;
-                    queue!(self.stdout, SetForegroundColor(border_color))?;
-                } else if i > hint_start && i < hint_start + hint.len() {
-                    // Skip - already printed hint
-                } else {
-                    write!(self.stdout, "\u{2500}")?; // ─
-                }
-            }
+            // The column under the results/preview separator, then the preview.
+            write!(self.stdout, "{}", "\u{2500}".repeat(preview_width + 1))?; // ─
         } else {
             let status_start = (win.width as usize - status.len()) / 2;
             for i in 1..(win.width - 1) {
@@ -9546,7 +9541,7 @@ fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
     };
 
     match (key.modifiers, key.code) {
-        // Toggle preview panel - Ctrl+t (works in both modes)
+        // Toggle preview panel - Ctrl+t
         (KeyModifiers::CONTROL, KeyCode::Char('t')) => {
             editor.finder.toggle_preview();
             if editor.finder.preview_enabled && editor.finder.mode_supports_preview() {
@@ -9555,32 +9550,21 @@ fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
             }
         }
 
-        // Scroll preview panel down - Ctrl+d (works in both modes)
+        // Scroll preview panel down - Ctrl+d
         (KeyModifiers::CONTROL, KeyCode::Char('d')) => {
             let amount = finder_preview_scroll_amount(editor);
             editor.finder.scroll_preview_down(amount);
         }
 
-        // Scroll preview panel up - Ctrl+u (works in both modes)
+        // Scroll preview panel up - Ctrl+u
         (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
             let amount = finder_preview_scroll_amount(editor);
             editor.finder.scroll_preview_up(amount);
         }
 
-        // Cancel finder - Ctrl+c always closes
-        (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
+        // Cancel finder
+        (KeyModifiers::CONTROL, KeyCode::Char('c' | '[')) | (KeyModifiers::NONE, KeyCode::Esc) => {
             editor.close_finder();
-        }
-
-        // Esc behavior depends on mode
-        (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {
-            if is_normal_mode {
-                // In normal mode, Esc closes the finder
-                editor.close_finder();
-            } else {
-                // In insert mode, Esc switches to normal mode
-                editor.finder.enter_normal_mode();
-            }
         }
 
         // Select item
@@ -20596,23 +20580,19 @@ mod tests {
         );
 
         handle_key(&mut editor, esc_key());
-        assert!(editor.finder.is_normal_mode());
-        assert_eq!(editor.mode, Mode::Finder);
-
-        handle_key(&mut editor, ctrl_key('c'));
         assert_eq!(editor.mode, Mode::Normal);
     }
 
     #[test]
     fn finder_normal_mode_navigation_preview_and_insert_keys_follow_documented_behavior() {
         let mut editor = Editor::default();
-        editor.finder.open_buffers(vec![
-            (0, "alpha.rs".to_string(), PathBuf::from("alpha.rs")),
-            (1, "beta.rs".to_string(), PathBuf::from("beta.rs")),
-            (2, "gamma.rs".to_string(), PathBuf::from("gamma.rs")),
+        editor.finder.open_harpoon(vec![
+            PathBuf::from("alpha.rs"),
+            PathBuf::from("beta.rs"),
+            PathBuf::from("gamma.rs"),
         ]);
         editor.mode = Mode::Finder;
-        editor.finder.enter_normal_mode();
+        assert!(editor.finder.is_normal_mode());
 
         handle_key(&mut editor, shift_key('G'));
         assert_eq!(editor.finder.selected, 2);
@@ -20631,9 +20611,80 @@ mod tests {
         assert!(!editor.finder.is_normal_mode());
 
         handle_key(&mut editor, esc_key());
-        assert!(editor.finder.is_normal_mode());
-        handle_key(&mut editor, esc_key());
         assert_eq!(editor.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn finder_escape_and_ctrl_left_bracket_close_every_picker() {
+        type OpenPicker = fn(&mut Editor);
+        let openers: [(&str, OpenPicker); 10] = [
+            ("files", |editor| {
+                editor.finder.open_files(Path::new("missing"))
+            }),
+            ("grep", |editor| {
+                editor.finder.open_grep(Path::new("missing"))
+            }),
+            ("buffers", |editor| editor.finder.open_buffers(Vec::new())),
+            ("buffer lines", |editor| {
+                editor
+                    .finder
+                    .open_buffer_lines(0, PathBuf::from("alpha.rs"), Vec::new())
+            }),
+            ("diagnostics", |editor| {
+                editor.finder.open_diagnostics(Vec::new())
+            }),
+            ("git changes", |editor| {
+                editor.finder.open_git_changes(Vec::new())
+            }),
+            ("keymaps", |editor| editor.finder.open_keymaps(Vec::new())),
+            ("harpoon", |editor| editor.finder.open_harpoon(Vec::new())),
+            ("marks", |editor| editor.finder.open_marks(Vec::new())),
+            ("terminals", |editor| {
+                editor.finder.open_terminals(Vec::new())
+            }),
+        ];
+
+        for (name, open) in openers {
+            for close_key in [esc_key(), ctrl_key('[')] {
+                let mut editor = Editor::default();
+                open(&mut editor);
+                let typed_sequences: &[&[char]] = if editor.finder.is_normal_mode() {
+                    &[&[], &['i'], &['x'], &['i', 'x']]
+                } else {
+                    &[&[], &['x']]
+                };
+
+                for typed in typed_sequences {
+                    open(&mut editor);
+                    editor.mode = Mode::Finder;
+                    for &ch in *typed {
+                        handle_key(&mut editor, key(ch));
+                    }
+
+                    handle_key(&mut editor, close_key);
+
+                    assert_eq!(
+                        editor.mode,
+                        Mode::Normal,
+                        "{name}, {close_key:?} after {typed:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn finder_harpoon_insert_mode_types_d_instead_of_deleting() {
+        let mut editor = Editor::default();
+        editor.harpoon.add_file(Path::new("alpha.rs"));
+        editor.harpoon.add_file(Path::new("beta.rs"));
+        editor.open_finder_harpoon();
+
+        handle_key(&mut editor, key('i'));
+        handle_key(&mut editor, key('d'));
+
+        assert_eq!(editor.finder.query, "d");
+        assert_eq!(editor.harpoon.len(), 2);
     }
 
     #[test]

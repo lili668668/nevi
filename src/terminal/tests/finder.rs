@@ -16,7 +16,7 @@
 
 use super::{
     ReplayDimensions, SharedOutput, assert_render_frame_budget, background_sequence,
-    check_render_frame_budget, minified_js_document, render_editor_to_string,
+    check_render_frame_budget, handle_key, minified_js_document, render_editor_to_string,
 };
 use crate::editor::{Editor, Mode};
 use crate::finder::{FinderItem, FloatingWindow};
@@ -26,6 +26,7 @@ use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::{Config as AlacrittyConfig, Term as AlacrittyTerm};
 use alacritty_terminal::vte::ansi::Processor as VteProcessor;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -194,19 +195,122 @@ fn finder_preview_keeps_the_border_in_place_for_long_line_numbers() {
 }
 
 #[test]
-fn finder_bottom_border_ends_at_the_corner_with_the_preview_on() {
-    let editor = grep_preview_editor(Path::new("notes.txt"), 1, "");
-    let win = FloatingWindow::centered_with_preview(120, 40, true);
+fn finder_bottom_border_ends_at_the_corner_with_the_preview_on_and_off() {
+    for preview_enabled in [true, false] {
+        let mut editor = grep_preview_editor(Path::new("notes.txt"), 1, "");
+        editor.finder.preview_enabled = preview_enabled;
+        let win = FloatingWindow::centered_with_preview(120, 40, preview_enabled);
 
-    let screen = screen_after_frame(&editor);
-    let bottom = win.y + win.height - 1;
-    let corner = screen.grid()[Line(bottom as i32)][Column((win.x + win.width - 1) as usize)].c;
-    assert_eq!(
-        corner.to_string(),
-        editor.ui_glyphs().corner_br,
-        "bottom={:?}",
-        screen_row(&screen, bottom)
+        let screen = screen_after_frame(&editor);
+        let bottom = win.y + win.height - 1;
+        let corner = screen.grid()[Line(bottom as i32)][Column((win.x + win.width - 1) as usize)].c;
+        assert_eq!(
+            corner.to_string(),
+            editor.ui_glyphs().corner_br,
+            "bottom={:?}",
+            screen_row(&screen, bottom)
+        );
+    }
+}
+
+fn finder_bottom_row(editor: &Editor) -> String {
+    let win = FloatingWindow::centered_with_preview(120, 40, editor.finder.preview_enabled);
+    screen_row(&screen_after_frame(editor), win.y + win.height - 1)
+}
+
+#[test]
+fn finder_bottom_border_shows_the_preview_hint_next_to_the_count() {
+    for preview_enabled in [true, false] {
+        let mut editor = grep_preview_editor(Path::new("notes.txt"), 1, "");
+        editor.finder.preview_enabled = preview_enabled;
+
+        let row = finder_bottom_row(&editor);
+
+        assert!(row.contains("\u{2500} 1/1  Ctrl+t \u{2500}"), "row={row:?}");
+        assert_eq!(row.matches("Ctrl+t").count(), 1, "row={row:?}");
+        assert!(!row.contains("toggle"), "row={row:?}");
+    }
+}
+
+#[test]
+fn finder_bottom_border_has_no_preview_hint_without_preview_support() {
+    let mut editor = Editor::default();
+    editor.set_size(120, 40);
+    editor
+        .finder
+        .open_buffers(vec![(0, "alpha.rs".to_string(), "alpha.rs".into())]);
+    editor.mode = Mode::Finder;
+
+    let row = finder_bottom_row(&editor);
+
+    assert!(row.contains("\u{2500} 1/1 \u{2500}"), "row={row:?}");
+    assert!(!row.contains("Ctrl+t"), "row={row:?}");
+}
+
+fn press(editor: &mut Editor, ch: char) {
+    handle_key(editor, KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+}
+
+fn input_line_editor(harpoon: bool) -> Editor {
+    let mut editor = Editor::default();
+    editor.set_size(120, 40);
+    if harpoon {
+        editor.finder.open_harpoon(vec![PathBuf::from("alpha.rs")]);
+    } else {
+        editor.finder.open_files(Path::new("missing"));
+    }
+    editor.mode = Mode::Finder;
+    editor
+}
+
+fn finder_input_line(editor: &Editor) -> String {
+    let win = FloatingWindow::centered_with_preview(120, 40, false);
+    screen_row(&screen_after_frame(editor), win.y + win.height - 2)
+        .chars()
+        .skip(win.x as usize + 1)
+        .take(win.width as usize - 2)
+        .collect()
+}
+
+#[test]
+fn finder_input_line_shows_the_mode_indicator_only_with_a_normal_mode() {
+    let files = input_line_editor(false);
+    let prompt = files.ui_glyphs().finder_prompt;
+    let line = finder_input_line(&files);
+    assert!(line.starts_with(prompt), "line={line:?}");
+    assert!(
+        !line.contains("[I]") && !line.contains("[N]"),
+        "line={line:?}"
     );
+
+    let mut harpoon = input_line_editor(true);
+    let line = finder_input_line(&harpoon);
+    assert!(line.starts_with(&format!("[N]{prompt}")), "line={line:?}");
+    press(&mut harpoon, 'i');
+    let line = finder_input_line(&harpoon);
+    assert!(line.starts_with(&format!("[I]{prompt}")), "line={line:?}");
+}
+
+#[test]
+fn finder_cursor_sits_right_after_the_typed_query() {
+    for harpoon in [false, true] {
+        let mut editor = input_line_editor(harpoon);
+        if harpoon {
+            press(&mut editor, 'i');
+        }
+        press(&mut editor, 'q');
+        press(&mut editor, 'z');
+        let win = FloatingWindow::centered_with_preview(120, 40, false);
+
+        let screen = screen_after_frame(&editor);
+        let cursor = screen.grid().cursor.point;
+
+        assert_eq!(cursor.line, Line((win.y + win.height - 2) as i32));
+        let before_cursor: String = (cursor.column.0 - 2..cursor.column.0)
+            .map(|col| screen.grid()[cursor.line][Column(col)].c)
+            .collect();
+        assert_eq!(before_cursor, "qz", "harpoon={harpoon}");
+    }
 }
 
 #[test]

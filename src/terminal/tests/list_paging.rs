@@ -1,7 +1,7 @@
 use super::{handle_key, render_editor_to_string};
 use crate::config::Settings;
 use crate::editor::{Editor, Mode};
-use crate::finder::{FinderItem, FinderMode};
+use crate::finder::{FinderInputMode, FinderItem, FinderMode};
 use crate::input::key_notation::parse_key_sequence;
 use std::path::PathBuf;
 
@@ -55,10 +55,11 @@ fn finder_rows_on_screen(editor: &Editor, count: usize) -> usize {
 #[test]
 fn page_keys_move_through_every_finder_list_by_a_page() {
     for mode in FINDER_MODES {
-        for leave_insert_mode in [false, true] {
+        for input_mode in [FinderInputMode::Insert, FinderInputMode::Normal] {
             let mut editor = finder_editor(mode, 40, 60);
-            if leave_insert_mode {
-                feed(&mut editor, "<Esc>");
+            editor.finder.input_mode = input_mode;
+            if editor.finder.is_normal_mode() && !editor.finder.mode_has_normal_mode() {
+                continue;
             }
 
             let up = finder_selections_after(&mut editor, "<PageUp>", 4);

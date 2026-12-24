@@ -34,8 +34,9 @@ pub struct UiGlyphs {
     pub corner_tr: &'static str,
     pub corner_bl: &'static str,
     pub corner_br: &'static str,
-    /// Finder input prompt, rendered after the "[I]"/"[N]" mode indicator.
-    /// Both variants occupy 3 columns so the prompt width math is shared.
+    /// Finder input prompt, rendered after the "[I]"/"[N]" mode indicator in
+    /// pickers that draw one. Both variants occupy 3 columns so the prompt
+    /// width math is shared.
     pub finder_prompt: &'static str,
     /// Selected-row accent bar; empty = no reserved bar column (legacy look).
     pub finder_selection_bar: &'static str,

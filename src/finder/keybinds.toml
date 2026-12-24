@@ -2469,14 +2469,14 @@ vim_default = false
 [[finder.navigation]]
 key = "<C-j>"
 action = "select_next"
-desc = "Move to next result (insert mode)"
+desc = "Move to next result"
 status = "implemented"
 vim_default = false
 
 [[finder.navigation]]
 key = "<C-k>"
 action = "select_prev"
-desc = "Move to previous result (insert mode)"
+desc = "Move to previous result"
 status = "implemented"
 vim_default = false
 
@@ -2497,34 +2497,34 @@ vim_default = false
 [[finder.navigation]]
 key = "j"
 action = "select_next"
-desc = "Move to next result (normal mode)"
+desc = "Move to next result (Harpoon, marks, terminals)"
 status = "implemented"
 vim_default = true
-note = "Only in finder normal mode"
+note = "Only in the Normal mode of the Harpoon, marks and terminal pickers"
 
 [[finder.navigation]]
 key = "k"
 action = "select_prev"
-desc = "Move to previous result (normal mode)"
+desc = "Move to previous result (Harpoon, marks, terminals)"
 status = "implemented"
 vim_default = true
-note = "Only in finder normal mode"
+note = "Only in the Normal mode of the Harpoon, marks and terminal pickers"
 
 [[finder.navigation]]
 key = "g"
 action = "goto_top"
-desc = "Go to first result (normal mode)"
+desc = "Go to first result (Harpoon, marks, terminals)"
 status = "implemented"
 vim_default = true
-note = "Only in finder normal mode"
+note = "Only in the Normal mode of the Harpoon, marks and terminal pickers"
 
 [[finder.navigation]]
 key = "G"
 action = "goto_bottom"
-desc = "Go to last result (normal mode)"
+desc = "Go to last result (Harpoon, marks, terminals)"
 status = "implemented"
 vim_default = true
-note = "Only in finder normal mode"
+note = "Only in the Normal mode of the Harpoon, marks and terminal pickers"
 
 [[finder.navigation]]
 key = "<PageUp>"
@@ -2550,7 +2550,7 @@ vim_default = true
 [[finder.actions]]
 key = "<Esc>"
 action = "close_finder"
-desc = "Close finder (or switch to normal mode)"
+desc = "Close finder"
 status = "implemented"
 vim_default = true
 
@@ -2565,18 +2565,18 @@ note = "Works in File Finder and Live Grep"
 [[finder.actions]]
 key = "p"
 action = "toggle_preview"
-desc = "Toggle preview panel (normal mode)"
+desc = "Toggle preview panel (Harpoon, marks)"
 status = "implemented"
 vim_default = false
-note = "Only in finder normal mode"
+note = "Only in the Normal mode of the Harpoon, marks and terminal pickers"
 
 [[finder.mode]]
 key = "i"
 action = "enter_insert_mode"
-desc = "Enter insert mode (from normal mode)"
+desc = "Start filtering (Harpoon, marks, terminals)"
 status = "implemented"
 vim_default = true
-note = "Only in finder normal mode"
+note = "Only in the Normal mode of the Harpoon, marks and terminal pickers"
 
 [[finder.preview]]
 key = "<C-d>"

@@ -58,7 +58,8 @@ pub enum FinderMode {
     Keymaps,
 }
 
-/// Input mode for the fuzzy finder (like vim modes)
+/// Input mode (like vim modes) of the theme picker and the finder. In the
+/// finder only the Harpoon, marks and terminal pickers use Normal mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FinderInputMode {
     /// Insert mode - typing adds to query
@@ -233,7 +234,7 @@ impl FloatingWindow {
 pub struct FuzzyFinder {
     /// Current mode (Files/Grep/Buffers)
     pub mode: FinderMode,
-    /// Input mode (Insert/Normal for vim-like navigation)
+    /// Input mode. Normal only in pickers where `mode_has_normal_mode` is true.
     pub input_mode: FinderInputMode,
     /// Query string
     pub query: String,
@@ -725,11 +726,6 @@ impl FuzzyFinder {
         self.populated = true;
     }
 
-    /// Enter normal mode (for j/k navigation)
-    pub fn enter_normal_mode(&mut self) {
-        self.input_mode = FinderInputMode::Normal;
-    }
-
     /// Enter insert mode (for typing)
     pub fn enter_insert_mode(&mut self) {
         self.input_mode = FinderInputMode::Insert;
@@ -1218,6 +1214,21 @@ impl FuzzyFinder {
                 | FinderMode::Marks
                 | FinderMode::GitChanges
         )
+    }
+
+    /// Whether the picker has a Normal mode, and so draws the `[N]`/`[I]`
+    /// indicator on its input line.
+    pub fn mode_has_normal_mode(&self) -> bool {
+        matches!(
+            self.mode,
+            FinderMode::Harpoon | FinderMode::Marks | FinderMode::Terminals
+        )
+    }
+
+    /// Columns the input line draws before the query: the prompt, preceded by
+    /// the mode indicator where there is one.
+    pub fn input_prefix_width(&self) -> u16 {
+        if self.mode_has_normal_mode() { 6 } else { 3 }
     }
 
     pub fn set_preview_content(&mut self, path: PathBuf, content: Vec<String>) {

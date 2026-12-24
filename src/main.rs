@@ -463,11 +463,6 @@ fn pick_mode_action_for_key(editor: &Editor, key: KeyEvent) -> PickModeAction {
         (KeyModifiers::NONE, KeyCode::Esc)
         | (KeyModifiers::CONTROL, KeyCode::Char('c'))
         | (KeyModifiers::CONTROL, KeyCode::Char('[')) => PickModeAction::Cancel,
-        (KeyModifiers::NONE, KeyCode::Char('q'))
-            if editor.finder.is_normal_mode() && editor.finder.query.is_empty() =>
-        {
-            PickModeAction::Cancel
-        }
         _ => PickModeAction::Continue,
     }
 }
@@ -3674,57 +3669,25 @@ while read -r line; do :; done"#,
     }
 
     #[test]
-    fn pick_mode_escape_and_empty_query_q_cancel() {
+    fn pick_mode_escape_cancels_and_q_is_typed() {
         let mut editor = test_editor();
         editor.mode = Mode::Finder;
         editor.finder.mode = nevi::finder::FinderMode::Files;
-        editor.finder.input_mode = nevi::finder::FinderInputMode::Normal;
 
-        assert_eq!(
-            pick_mode_action_for_key(&editor, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
-            PickModeAction::Cancel
-        );
-        assert_eq!(
-            pick_mode_action_for_key(
-                &editor,
-                KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)
-            ),
-            PickModeAction::Cancel
-        );
-
-        editor.finder.query = "sq".to_string();
-        assert_eq!(
-            pick_mode_action_for_key(
-                &editor,
-                KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)
-            ),
-            PickModeAction::Continue
-        );
-    }
-
-    #[test]
-    fn pick_mode_q_only_cancels_in_finder_normal_mode() {
-        let mut editor = test_editor();
-        editor.mode = Mode::Finder;
-        editor.finder.mode = nevi::finder::FinderMode::Files;
-        editor.finder.input_mode = nevi::finder::FinderInputMode::Insert;
-
-        assert_eq!(
-            pick_mode_action_for_key(
-                &editor,
-                KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)
-            ),
-            PickModeAction::Continue
-        );
-
-        editor.finder.input_mode = nevi::finder::FinderInputMode::Normal;
-        assert_eq!(
-            pick_mode_action_for_key(
-                &editor,
-                KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)
-            ),
-            PickModeAction::Cancel
-        );
+        for query in ["", "sq"] {
+            editor.finder.query = query.to_string();
+            assert_eq!(
+                pick_mode_action_for_key(&editor, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+                PickModeAction::Cancel
+            );
+            assert_eq!(
+                pick_mode_action_for_key(
+                    &editor,
+                    KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)
+                ),
+                PickModeAction::Continue
+            );
+        }
     }
 
     #[test]

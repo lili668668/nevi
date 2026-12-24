@@ -798,7 +798,7 @@ the popup, or press `Esc` or `Ctrl+c` to cancel.
 
 When a finder popup is open (file finder, grep, buffers, etc.):
 
-### Insert Mode (typing in search)
+### All Pickers
 
 | Key | Action |
 |-----|--------|
@@ -807,27 +807,25 @@ When a finder popup is open (file finder, grep, buffers, etc.):
 | `PageUp` | Move up a page of results |
 | `PageDown` | Move down a page of results |
 | `Enter` | Open selected file |
-| `Esc` | Switch to normal mode |
-| `Ctrl+c` | Close finder |
+| `Esc` / `Ctrl+[` / `Ctrl+c` | Close finder |
 | `Ctrl+t` | Toggle preview panel |
 | `Ctrl+d` | Scroll preview down |
 | `Ctrl+u` | Scroll preview up |
 
-### Normal Mode (navigating results)
+### Normal Mode (Harpoon, marks and terminal pickers only)
+
+These three pickers open in Normal mode. `i`, or typing any character that has
+no action here, starts filtering; there is no way back to Normal mode, and
+`Esc` closes the picker. The other pickers have no Normal mode: what you type
+goes into the search.
 
 | Key | Action |
 |-----|--------|
 | `j` / `k` | Move down/up |
-| `PageUp` | Move up a page of results |
-| `PageDown` | Move down a page of results |
 | `g` | Go to first result |
 | `G` | Go to last result |
-| `Enter` | Open selected file |
-| `Esc` / `Ctrl+[` / `Ctrl+c` | Close finder |
 | `i` | Enter insert mode |
 | `p` | Toggle preview |
-| `Ctrl+d` | Scroll preview down |
-| `Ctrl+u` | Scroll preview up |
 
 ### Harpoon/Marks Finder Actions
 

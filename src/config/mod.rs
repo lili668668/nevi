@@ -1350,14 +1350,14 @@ fn default_config_template() -> &'static str {
 # max_grep_results = 1000    # Max grep results
 #
 # Finder keybinds (when finder is open):
-#   Ctrl+t         - Toggle preview panel (insert mode)
-#   p              - Toggle preview panel (normal mode)
-#   Ctrl+j/n       - Navigate down results (insert mode)
-#   Ctrl+k/p       - Navigate up results (insert mode)
-#   j/k            - Navigate results (normal mode)
-#   Esc            - Switch to normal mode / close finder
-#   Ctrl+c         - Close finder
+#   Ctrl+t         - Toggle preview panel
+#   Ctrl+j/n       - Navigate down results
+#   Ctrl+k/p       - Navigate up results
+#   Esc/Ctrl+c     - Close finder
 #   Enter          - Open selected file
+# The Harpoon, marks and terminal pickers open in normal mode:
+#   j/k            - Navigate results
+#   p              - Toggle preview panel (Harpoon, marks)
 #
 # Add extra ignore patterns (these are ADDED to defaults, not replacing):
 # ignore_patterns = ["my-folder", "*.generated.ts"]

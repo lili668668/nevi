@@ -1,7 +1,7 @@
 //! Theme picker input modes (issue #554). The picker opens in Normal mode,
-//! where `j`/`k` move and `g`/`G` jump, like the finder; Insert mode types
-//! into the filter. None of these tests press Enter: confirming a theme
-//! writes the config file.
+//! where `j`/`k` move and `g`/`G` jump; Insert mode types into the filter.
+//! None of these tests press Enter: confirming a theme writes the config
+//! file.
 
 use super::{handle_key, render_editor_to_string, screen_row_text};
 use crate::editor::{Editor, ThemePicker};

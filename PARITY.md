@@ -16,7 +16,7 @@ the test suite enforces, so it cannot drift from what is actually verified.
   - 1 covered as default-keymap plumbing with dedicated tests
 - **929 oracle cases**: motions (174), editing (307), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (20), visual (110)
 - **0 tracked coverage gaps**
-- **288 of 531 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **283 of 524 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -342,7 +342,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>243 untracked rows</summary>
+<summary>241 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -475,8 +475,6 @@ rows may already be covered compositionally.)
 | `PageUp` | Move up a page of results |
 | `PageDown` | Move down a page of results |
 | `Ctrl+t` | Toggle preview panel |
-| `PageUp` | Move up a page of results |
-| `PageDown` | Move down a page of results |
 | `g` | Go to first result |
 | `K` | Move selected Harpoon item up |
 | `Tab` | Toggle expand/collapse |
