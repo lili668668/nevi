@@ -125,6 +125,15 @@ fn classify_char(ch: char) -> CharClass {
     }
 }
 
+/// Whether a word (or WORD) begins at `col`.
+pub(crate) fn starts_word(buffer: &Buffer, line: usize, col: usize, big_word: bool) -> bool {
+    let class = |col| match buffer.char_at(line, col).map(classify_char) {
+        Some(CharClass::Keyword) if big_word => Some(CharClass::Word),
+        class => class,
+    };
+    class(col) != Some(CharClass::Whitespace) && (col == 0 || class(col - 1) != class(col))
+}
+
 /// Find the position after applying a motion
 /// Returns (line, col) or None if motion is invalid
 pub fn apply_motion(

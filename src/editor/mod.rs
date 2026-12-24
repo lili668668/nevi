@@ -22,6 +22,7 @@ mod search_pattern;
 pub(crate) mod set_options;
 mod topline;
 mod undo;
+mod visual_eol;
 mod visual_select;
 mod workspace_edit;
 
@@ -296,23 +297,21 @@ pub struct LastVisualSelection {
     pub anchor_col: usize,
     pub cursor_line: usize,
     pub cursor_col: usize,
+    /// The column vertical motions aimed for, `usize::MAX` after `$` (see
+    /// [`Editor::selection_runs_to_line_end`]).
+    pub curswant: usize,
 }
 
 impl LastVisualSelection {
     /// The `'<` and `'>` positions: the selection's ends in buffer order.
     /// A linewise selection spans whole lines (Vim keeps its end column
-    /// past any text), a block spans its corner columns on every line.
+    /// past any text), a block reports its two ends like a characterwise one.
     pub fn bounds(&self) -> ((usize, usize), (usize, usize)) {
         let anchor = (self.anchor_line, self.anchor_col);
         let cursor = (self.cursor_line, self.cursor_col);
         let (start, end) = (anchor.min(cursor), anchor.max(cursor));
         match self.mode {
             Mode::VisualLine => ((start.0, 0), (end.0, usize::MAX)),
-            Mode::VisualBlock => {
-                let left = self.anchor_col.min(self.cursor_col);
-                let right = self.anchor_col.max(self.cursor_col);
-                ((start.0, left), (end.0, right))
-            }
             _ => (start, end),
         }
     }
@@ -1431,6 +1430,8 @@ pub struct Editor {
     pub marks: Marks,
     /// Last visual selection for gv command
     pub last_visual_selection: Option<LastVisualSelection>,
+    /// What the last text object selected: anchor, cursor and buffer version.
+    text_object_selection: Option<(usize, usize, Cursor, u64)>,
     /// Pending block insert/append started from Visual Block mode.
     pub pending_visual_block_edit: Option<VisualBlockEdit>,
     /// Macro recording and playback state
@@ -2045,6 +2046,7 @@ impl Editor {
             labeled_jump: None,
             marks: Marks::new(),
             last_visual_selection: None,
+            text_object_selection: None,
             pending_visual_block_edit: None,
             macros: MacroState::new(),
             dot_repeat: crate::dot_repeat::DotRepeat::default(),
@@ -4688,8 +4690,8 @@ impl Editor {
 
         // Clamp column to line length
         let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
-        let max_col = if self.mode == Mode::Insert {
-            line_len // In insert mode, can be at end of line
+        let max_col = if self.mode == Mode::Insert || self.selection_mode().is_visual() {
+            line_len // In insert and visual mode, can be at end of line
         } else {
             line_len.saturating_sub(1) // In normal mode, on last char
         };
@@ -5273,7 +5275,7 @@ impl Editor {
             // Same line
             if let Some(line) = self.buffers[self.current_buffer_idx].line(start_line) {
                 let start = start_col.min(line.len_chars());
-                let end = (end_col + 1).min(line.len_chars());
+                let end = end_col.saturating_add(1).min(line.len_chars());
                 if start < end {
                     for ch in line.chars().skip(start).take(end - start) {
                         result.push(ch);
@@ -6411,8 +6413,11 @@ impl Editor {
             block_edit.insert_col
         } else if block_edit.append_at_each_line_end {
             line_len
+        } else if line_len < block_edit.insert_col {
+            // Block `I` skips lines that do not reach the block (:h v_b_I).
+            return;
         } else {
-            block_edit.insert_col.min(line_len)
+            block_edit.insert_col
         };
         self.record_change(Change::insert(
             line_idx,
@@ -8042,7 +8047,8 @@ impl Editor {
                 self.set_status("E348: No string under cursor");
                 return;
             }
-            Some(text) => text,
+            // A selected line break is not part of what is searched for.
+            Some(text) => text.trim_end_matches(['\n', '\r']).to_string(),
         };
         let pattern = SearchPattern::literal(&text);
         self.search.record_history(pattern.clone());
@@ -8724,42 +8730,13 @@ impl Editor {
         self.render_damage.mark_full();
     }
 
-    /// Column for visual-block corners when the cursor sits on a line shorter
-    /// than the block width (Vim curswant / virtual block column).
-    fn visual_block_effective_col(&self) -> usize {
-        let line_len = self.buffer().line_len(self.cursor.line);
-        let mut col = self.cursor.col;
-        if let Some(desired) = self.desired_col.as_ref() {
-            if desired.goal == usize::MAX {
-                // `$` on a short line still contributes the anchor column to
-                // the block edge (virtual column past EOL).
-                col = col.max(self.visual.anchor_col.min(line_len));
-            } else {
-                col = col.max(desired.goal.min(line_len));
-            }
-        }
-        col
-    }
-
-    /// Whether block append should use each line's end (`$A`, :h v_b_A): `$`
-    /// leaves curswant at MAXCOL, not merely landing on the last character.
-    fn visual_block_dollar_curswant(&self) -> bool {
-        self.desired_col.is_some_and(|desired| {
-            desired.goal == usize::MAX
-                && desired.buffer_idx == self.current_buffer_idx
-                && desired.buffer_version == self.buffers[self.current_buffer_idx].version()
-        })
-    }
-
     /// Enter insert mode for a Visual Block `I` or `A` edit.
     pub fn enter_visual_block_insert_mode(&mut self, append: bool) {
         if self.mode != Mode::VisualBlock {
             return;
         }
 
-        let (top, left, bottom, right) = self
-            .visual
-            .get_block_range(self.cursor.line, self.visual_block_effective_col());
+        let (top, left, bottom, right) = self.visual_block_range();
         let insert_col = if append {
             right.saturating_add(1)
         } else {
@@ -8770,7 +8747,7 @@ impl Editor {
                 .len_lines()
                 .saturating_sub(1),
         );
-        let append_at_each_line_end = append && self.visual_block_dollar_curswant();
+        let append_at_each_line_end = append && self.selection_runs_to_line_end();
         let pad_short_lines = append && !append_at_each_line_end;
 
         self.save_last_visual_selection();
@@ -8809,13 +8786,7 @@ impl Editor {
 
     fn save_last_visual_selection(&mut self) {
         if self.mode.is_visual() {
-            self.last_visual_selection = Some(LastVisualSelection {
-                mode: self.mode,
-                anchor_line: self.visual.anchor_line,
-                anchor_col: self.visual.anchor_col,
-                cursor_line: self.cursor.line,
-                cursor_col: self.cursor.col,
-            });
+            self.last_visual_selection = Some(self.current_visual_selection());
         }
     }
 
@@ -8828,6 +8799,9 @@ impl Editor {
         self.input_state.pending_find_char = None;
         self.input_state.forget_register();
         self.mode = Mode::Normal;
+        // Vim takes curswant from the column the cursor is left on.
+        self.desired_col = None;
+        self.clamp_cursor();
         self.render_damage.mark_full();
     }
 
@@ -8878,11 +8852,8 @@ impl Editor {
                 let end_col = self.buffers[self.current_buffer_idx].line_len(end_line);
                 (start_line, 0, end_line, end_col)
             }
-            Mode::VisualBlock => {
-                // For block mode, return (top, left, bottom, right)
-                self.visual
-                    .get_block_range(self.cursor.line, self.cursor.col)
-            }
+            // (top, left, bottom, right)
+            Mode::VisualBlock => self.visual_block_range(),
             _ => (
                 self.cursor.line,
                 self.cursor.col,
@@ -8906,9 +8877,11 @@ impl Editor {
 
         match self.mode {
             Mode::VisualLine => self.visual_delete_linewise(register),
+            Mode::Visual if self.selects_only_final_newline() => self.exit_visual_mode(),
             Mode::Visual => {
                 // Character-wise delete
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
+                let charwise = !self.selects_a_text_object();
                 self.exit_visual_mode();
 
                 // Record for undo
@@ -8935,6 +8908,9 @@ impl Editor {
                 let is_small = !text.contains('\n');
                 self.registers
                     .delete(register, RegisterContent::Chars(text), is_small);
+                if charwise {
+                    self.registers.keep_unnamed_charwise(register);
+                }
                 self.scroll_to_cursor();
             }
             Mode::VisualBlock => self.visual_delete_block(false, register),
@@ -8956,9 +8932,14 @@ impl Editor {
         let (start_line, _, end_line, _) = self.get_visual_range();
         let count = end_line - start_line + 1;
         let text = self.get_lines_text(start_line, end_line);
-        let original_col = self.cursor.col;
+        // `$` sends the cursor to the end of the line that takes its place.
+        let cursor_col = if self.selection_runs_to_line_end() {
+            usize::MAX
+        } else {
+            self.cursor.col
+        };
         if is_read_only_register(register) {
-            self.abandon_visual_delete(start_line, original_col);
+            self.abandon_visual_delete(start_line, cursor_col);
             return;
         }
         self.exit_visual_mode();
@@ -8971,7 +8952,7 @@ impl Editor {
         self.record_change(Change::delete(start_line, 0, text));
 
         let deleted = self.delete_lines(start_line, count);
-        self.cursor.col = original_col;
+        self.cursor.col = cursor_col;
         self.clamp_cursor();
         self.undo_stack
             .end_undo_group(self.cursor.line, self.cursor.col);
@@ -9005,13 +8986,13 @@ impl Editor {
             self.exit_visual_mode();
             return;
         }
-        let (top, left, bottom, right) = self
-            .visual
-            .get_block_range(self.cursor.line, self.cursor.col);
+        let (top, left, bottom, right) = self.visual_block_range();
         if is_read_only_register(register) {
             self.abandon_visual_delete(top, left);
             return;
         }
+        // Lines too short for a `$` block still count in the register.
+        let to_line_end = to_line_end || right == usize::MAX;
         self.exit_visual_mode();
 
         self.cursor.line = top;
@@ -9083,16 +9064,21 @@ impl Editor {
             }
             Mode::Visual => {
                 // Character-wise yank
-                let text = self.get_range_text(start_line, start_col, end_line, end_col);
+                let text = if self.selects_only_final_newline() {
+                    String::new()
+                } else {
+                    self.get_range_text(start_line, start_col, end_line, end_col)
+                };
                 self.yank_from_visual(register, RegisterContent::Chars(text));
+                if !self.selects_a_text_object() {
+                    self.registers.keep_unnamed_charwise(register);
+                }
                 self.set_yank_marks(start_line, start_col, end_line, end_col, false);
                 self.set_status("Yanked");
             }
             Mode::VisualBlock => {
                 // Block-wise yank
-                let (top, left, bottom, right) = self
-                    .visual
-                    .get_block_range(self.cursor.line, self.cursor.col);
+                let (top, left, bottom, right) = self.visual_block_range();
 
                 // Collect text from each line in the block
                 let mut yanked_lines: Vec<String> = Vec::new();
@@ -9138,6 +9124,7 @@ impl Editor {
         self.exit_visual_mode();
         self.cursor.line = start_line;
         self.cursor.col = start_col;
+        self.clamp_cursor();
         self.scroll_to_cursor();
     }
 
@@ -9178,9 +9165,17 @@ impl Editor {
 
         match self.mode {
             Mode::VisualLine => self.visual_change_linewise(register),
+            Mode::Visual if self.selects_only_final_newline() => {
+                self.save_last_visual_selection();
+                self.cursor.line = start_line;
+                self.cursor.col = 0;
+                self.begin_change();
+                self.enter_insert_mode_at_change(start_line, 0);
+            }
             Mode::Visual => {
                 // Character-wise change
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
+                let charwise = !self.selects_a_text_object();
                 self.save_last_visual_selection();
 
                 // Begin undo group
@@ -9203,6 +9198,9 @@ impl Editor {
                     let is_small = !text.contains('\n');
                     self.registers
                         .delete(register, RegisterContent::Chars(text), is_small);
+                    if charwise {
+                        self.registers.keep_unnamed_charwise(register);
+                    }
                 }
 
                 self.enter_insert_mode_at_change(start_line, start_col);
@@ -9265,9 +9263,8 @@ impl Editor {
             self.exit_visual_mode();
             return;
         }
-        let (top, left, bottom, right) = self
-            .visual
-            .get_block_range(self.cursor.line, self.cursor.col);
+        let (top, left, bottom, right) = self.visual_block_range();
+        let to_line_end = to_line_end || right == usize::MAX;
         self.save_last_visual_selection();
 
         let primary_line = top.min(
@@ -9351,6 +9348,7 @@ impl Editor {
         self.check_clipboard_error();
 
         let mode = self.mode;
+        let charwise = mode == Mode::Visual && !self.selects_a_text_object();
         let (start_line, start_col, _, _) = self.get_visual_range();
         self.save_last_visual_selection();
         let text = content.as_str().to_string();
@@ -9379,8 +9377,12 @@ impl Editor {
             _ => {}
         }
 
-        if save_replaced_to_unnamed {
+        // Nothing was replaced, so there is nothing to keep.
+        if save_replaced_to_unnamed && !(mode == Mode::Visual && deleted.as_str().is_empty()) {
             self.registers.delete(None, deleted, is_small);
+            if charwise {
+                self.registers.keep_unnamed_charwise(None);
+            }
         }
     }
 
@@ -9429,18 +9431,21 @@ impl Editor {
                 (RegisterContent::Lines(deleted), false)
             }
             Mode::Visual => {
-                let deleted = self.get_range_text(start_line, start_col, end_line, end_col);
+                let (deleted, end) = if self.selects_only_final_newline() {
+                    (String::new(), start_col)
+                } else {
+                    (
+                        self.get_range_text(start_line, start_col, end_line, end_col),
+                        end_col + 1,
+                    )
+                };
 
                 self.cursor.line = start_line;
                 self.cursor.col = start_col;
                 self.begin_change();
                 self.record_change(Change::delete(start_line, start_col, deleted.clone()));
-                self.buffers[self.current_buffer_idx].delete_range(
-                    start_line,
-                    start_col,
-                    end_line,
-                    end_col + 1,
-                );
+                self.buffers[self.current_buffer_idx]
+                    .delete_range(start_line, start_col, end_line, end);
                 self.record_change(Change::insert(start_line, start_col, replacement.clone()));
                 self.buffers[self.current_buffer_idx].insert_str(
                     start_line,
@@ -9456,9 +9461,7 @@ impl Editor {
                 (RegisterContent::Chars(deleted), is_small)
             }
             Mode::VisualBlock => {
-                let (top, left, bottom, right) = self
-                    .visual
-                    .get_block_range(self.cursor.line, self.cursor.col);
+                let (top, left, bottom, right) = self.visual_block_range();
                 let replacement_lines: Vec<&str> = replacement.lines().collect();
                 let mut deleted_lines = Vec::new();
 
@@ -9537,20 +9540,21 @@ impl Editor {
                 self.cursor.col = 0;
             }
             Mode::Visual => {
-                self.record_change(Change::insert(end_line, end_col + 1, close.to_string()));
-                self.buffers[self.current_buffer_idx].insert_char(end_line, end_col + 1, close);
+                // A selected line break stays after the closing character.
+                let close_col =
+                    (end_col + 1).min(self.buffers[self.current_buffer_idx].line_len(end_line));
+                self.record_change(Change::insert(end_line, close_col, close.to_string()));
+                self.buffers[self.current_buffer_idx].insert_char(end_line, close_col, close);
                 self.record_change(Change::insert(start_line, start_col, open.to_string()));
                 self.buffers[self.current_buffer_idx].insert_char(start_line, start_col, open);
                 self.cursor.line = start_line;
                 self.cursor.col = start_col;
             }
             Mode::VisualBlock => {
-                let (top, left, bottom, right) = self
-                    .visual
-                    .get_block_range(self.cursor.line, self.cursor.col);
+                let (top, left, bottom, right) = self.visual_block_range();
                 for line_idx in (top..=bottom).rev() {
                     let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
-                    let close_col = (right + 1).min(line_len);
+                    let close_col = right.saturating_add(1).min(line_len);
                     let open_col = left.min(line_len);
                     self.record_change(Change::insert(line_idx, close_col, close.to_string()));
                     self.buffers[self.current_buffer_idx].insert_char(line_idx, close_col, close);
@@ -10359,6 +10363,8 @@ impl Editor {
             self.visual.anchor_col = start_col;
             self.cursor.line = end_line;
             self.cursor.col = end_col;
+            self.text_object_selection =
+                Some((start_line, start_col, self.cursor, self.buffer().version()));
 
             // Make sure we're in visual mode
             if !self.mode.is_visual() {
@@ -11540,6 +11546,7 @@ impl Editor {
     /// non-blank of the first one.
     pub fn auto_indent_visual(&mut self) {
         let (start_line, _, end_line, _) = self.get_visual_range();
+        let to_line_end = self.selection_runs_to_line_end();
         self.exit_visual_mode();
         self.auto_indent_lines(start_line, end_line);
         let buffer = &self.buffers[self.current_buffer_idx];
@@ -11551,7 +11558,11 @@ impl Editor {
             })
             .unwrap_or(0);
         self.cursor.line = start_line;
-        self.cursor.col = first_non_blank;
+        self.cursor.col = if to_line_end {
+            usize::MAX
+        } else {
+            first_non_blank
+        };
         self.clamp_cursor();
     }
 
@@ -12013,6 +12024,11 @@ impl Editor {
             self.record_jump();
         }
 
+        if self.mode.is_visual() && self.apply_visual_line_motion(motion, count) {
+            return;
+        }
+        let curswant = self.curswant_kept_through(motion);
+
         // Handle screen-relative motions specially
         match motion {
             Motion::ScreenTop | Motion::ScreenMiddle | Motion::ScreenBottom => {
@@ -12027,13 +12043,6 @@ impl Editor {
                     self.cursor.col = self.find_first_non_blank(self.cursor.line);
                     self.clamp_cursor();
                 }
-                self.scroll_to_cursor();
-            }
-            // A column past the text is the line break, a Visual position.
-            Motion::ToColumn if self.mode.is_visual() => {
-                let line_len = self.buffer().line_len(self.cursor.line);
-                self.cursor.col = count.saturating_sub(1).min(line_len);
-                self.desired_col = None;
                 self.scroll_to_cursor();
             }
             Motion::DisplayLineDown => {
@@ -12135,6 +12144,9 @@ impl Editor {
                 }
             }
         }
+        if let Some(curswant) = curswant {
+            self.restore_curswant(curswant);
+        }
     }
 
     /// The column vertical motions aim for.
@@ -12163,6 +12175,7 @@ impl Editor {
     }
 
     pub fn apply_page_motion(&mut self, motion: Motion, explicit_count: Option<usize>) {
+        let curswant = self.curswant_kept_through(motion);
         match motion {
             Motion::PageDown | Motion::PageUp => {
                 let count = explicit_count.unwrap_or(1);
@@ -12196,6 +12209,9 @@ impl Editor {
                 }
             }
             _ => self.apply_motion(motion, explicit_count.unwrap_or(1)),
+        }
+        if let Some(curswant) = curswant {
+            self.restore_curswant(curswant);
         }
     }
 
@@ -12373,8 +12389,16 @@ impl Editor {
         let hi = visible_bottom.saturating_sub(bottom_margin).max(lo);
 
         if pane_idx == self.active_pane {
+            let curswant = self.mode.is_visual().then(|| self.curswant());
             self.viewport_offset = offset;
-            self.cursor.line = self.cursor.line.clamp(lo, hi);
+            let line = self.cursor.line.clamp(lo, hi);
+            if let Some(curswant) = curswant.filter(|_| line != self.cursor.line) {
+                self.cursor.line = line;
+                self.cursor.col = curswant;
+                self.clamp_cursor();
+                self.desired_col = Some(self.desired_col_record(curswant));
+            }
+            self.cursor.line = line;
             self.finish_page_scroll();
         } else {
             let line = self.panes[pane_idx].cursor.line.clamp(lo, hi);
@@ -12585,7 +12609,7 @@ impl Editor {
             // the target depends on the pane's text width.
             if let DisplayLineTarget::Middle = target {
                 self.cursor.col = self.h_offset + self.text_area_width() / 2;
-                self.clamp_screen_column();
+                self.clamp_cursor();
                 self.scroll_to_cursor();
                 return;
             }
@@ -12611,7 +12635,7 @@ impl Editor {
                 } else {
                     new_col
                 };
-                self.clamp_screen_column();
+                self.clamp_cursor();
                 self.scroll_to_cursor();
             }
             return;
@@ -12646,18 +12670,8 @@ impl Editor {
                 Self::display_col_to_buffer_col(&current_text, segment, wrap_width / 2, tab_width)
             }
         };
-        self.clamp_screen_column();
+        self.clamp_cursor();
         self.scroll_to_cursor();
-    }
-
-    /// `clamp_cursor`, keeping the line break as a Visual position.
-    fn clamp_screen_column(&mut self) {
-        if self.mode.is_visual() {
-            let line_len = self.buffer().line_len(self.cursor.line);
-            self.cursor.col = self.cursor.col.min(line_len);
-        } else {
-            self.clamp_cursor();
-        }
     }
 
     fn display_line_first_non_blank_col(

@@ -17,6 +17,7 @@ impl Editor {
             anchor_col: self.visual.anchor_col,
             cursor_line: self.cursor.line,
             cursor_col: self.cursor.col,
+            curswant: self.curswant(),
         }
     }
 
@@ -32,6 +33,7 @@ impl Editor {
         self.cursor.col = selection.cursor_col;
         self.mode = selection.mode;
         self.clamp_cursor();
+        self.desired_col = Some(self.desired_col_record(selection.curswant));
         self.render_damage.mark_full();
     }
 

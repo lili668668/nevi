@@ -525,6 +525,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `G` / `gg`, `{n}G` / `{n}gg` | Extend the selection to the last line / first line, or to line n, keeping the column |
 | `{n}%` | Extend the selection to the line n percent into the file |
 | `_` | Extend the selection to the first nonblank; a count moves to the count-th line starting at the cursor |
+| `$` | Extend the selection to the end of the line, including the line break; a count goes that many lines down, counting the current one. `j` / `k` then stay at the line ends, and a block takes every line to its own end |
 | `Ctrl+f` / `PageDown` / `Shift+Down` | Extend the selection one page down |
 | `Ctrl+b` / `PageUp` / `Shift+Up` | Extend the selection one page up |
 | `Ctrl+d` / `Ctrl+u` | Extend the selection half a page down / up; a count sets the number of lines, as in Normal mode |

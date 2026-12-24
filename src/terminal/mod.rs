@@ -347,6 +347,16 @@ enum RenderLineTextScope {
 }
 
 impl RenderLineTextScope {
+    /// `LogicalLine` when the text reaches the line's end with a free cell
+    /// after it.
+    fn for_line_end(ends_line: bool) -> Self {
+        if ends_line {
+            Self::LogicalLine
+        } else {
+            Self::WrappedSegment
+        }
+    }
+
     fn extend_visual_selection_past_line_end(self) -> bool {
         matches!(self, Self::LogicalLine)
     }
@@ -495,17 +505,22 @@ impl RenderLineContext<'_> {
 
         match self.mode {
             Mode::VisualLine => Some(line_len),
-            Mode::VisualBlock => Some(end_col + 1),
+            // A `$` block stops at each line's end.
+            Mode::VisualBlock => (end_col != usize::MAX).then(|| end_col + 1),
             Mode::Visual => {
-                let end = if self.line_idx == end_line {
-                    end_col + 1
-                } else {
-                    line_len
-                };
                 let start = if self.line_idx == start_line {
                     start_col
                 } else {
                     0
+                };
+                let end = if self.line_idx == end_line {
+                    end_col + 1
+                } else if start >= line_len {
+                    // Like Vim, show the selected line break only where the
+                    // line has nothing else to highlight.
+                    line_len + 1
+                } else {
+                    line_len
                 };
                 (end > start).then_some(end)
             }
@@ -1200,7 +1215,8 @@ fn render_line_text_with_context<W: Write>(
     options: RenderTextOptions,
 ) -> anyhow::Result<usize> {
     let chars: Vec<char> = text.chars().collect();
-    let line_len = chars.len();
+    // In buffer columns: `text` may start part way into the line.
+    let line_len = (context.col_offset + chars.len()).saturating_sub(context.virtual_prefix_chars);
     let base_bg = context.base_bg();
     let selection_end = options
         .extend_visual_selection_past_line_end
@@ -2366,7 +2382,7 @@ impl Terminal {
             };
 
             // Render each segment
-            for segment in segments.iter().skip(first_visible_segment) {
+            for (segment_idx, segment) in segments.iter().enumerate().skip(first_visible_segment) {
                 if current_row >= pane_height {
                     break;
                 }
@@ -2469,10 +2485,13 @@ impl Terminal {
                     &line_diagnostics,
                 );
 
+                let ends_line = segment_idx + 1 == segments.len()
+                    && text_display_width(segment_text, tab_width)
+                        < pane_width.saturating_sub(gutter_width);
                 let rendered_cols = self.render_line_text(
                     segment_text,
                     &context,
-                    RenderLineTextScope::WrappedSegment,
+                    RenderLineTextScope::for_line_end(ends_line),
                 )?;
 
                 let mut chars_printed = gutter_width + rendered_cols;
@@ -2723,10 +2742,13 @@ impl Terminal {
                         &line_diagnostics,
                     );
 
+                    let ends_line = h_offset <= full_line_len
+                        && h_offset + line_str.chars().count() >= full_line_len
+                        && text_display_width(&line_str, tab_width) < effective_width;
                     let rendered_cols = self.render_line_text(
                         &line_str,
                         &context,
-                        RenderLineTextScope::LogicalLine,
+                        RenderLineTextScope::for_line_end(ends_line),
                     )?;
 
                     let mut chars_printed = gutter_width + rendered_cols;
@@ -3432,7 +3454,10 @@ impl Terminal {
                 }
             }
 
-            let col = gutter_width + cursor_visual_col;
+            let mut col = gutter_width + cursor_visual_col;
+            if editor.mode.is_visual() {
+                col = col.min((active_pane.rect.width as usize).saturating_sub(1));
+            }
 
             (cursor_visual_row, col)
         } else {
@@ -9402,7 +9427,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.apply_motion(Motion::LinewiseFirstNonBlank, count);
         }
         (_, KeyCode::Char('$')) => {
-            editor.apply_motion(Motion::LineEnd, 1);
+            editor.apply_motion(Motion::LineEnd, count);
         }
 
         // Paragraph motions
@@ -9467,6 +9492,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.visual.anchor_col = editor.cursor.col;
             editor.cursor.line = old_anchor_line;
             editor.cursor.col = old_anchor_col;
+            editor.reset_curswant_to_cursor();
             editor.scroll_to_cursor();
         }
         (KeyModifiers::SHIFT, KeyCode::Char('O')) if editor.mode == Mode::VisualBlock => {
@@ -9488,6 +9514,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             };
             editor.visual.anchor_col = anchor_col.min(anchor_max);
             editor.cursor.col = cursor_col.min(cursor_max);
+            editor.reset_curswant_to_cursor();
             editor.scroll_to_cursor();
         }
 
@@ -9501,14 +9528,10 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
         // Indent/dedent selection
         (KeyModifiers::SHIFT, KeyCode::Char('>')) | (KeyModifiers::NONE, KeyCode::Char('>')) => {
-            let (start_line, _, end_line, _) = editor.get_visual_range();
-            editor.indent_lines(start_line, end_line);
-            editor.enter_normal_mode();
+            editor.shift_visual_lines(true);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('<')) | (KeyModifiers::NONE, KeyCode::Char('<')) => {
-            let (start_line, _, end_line, _) = editor.get_visual_range();
-            editor.dedent_lines(start_line, end_line);
-            editor.enter_normal_mode();
+            editor.shift_visual_lines(false);
         }
 
         // Case transformation on selection. These operators leave visual
@@ -11371,6 +11394,7 @@ mod tests {
     mod till_motions;
     mod transparent;
     mod viewport_rendering;
+    mod visual_eol;
     mod visual_find;
     mod visual_keys;
     mod visual_register;

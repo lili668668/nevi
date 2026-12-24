@@ -936,4 +936,390 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: "abcdefgh\nab\nabcdefgh\nabcdefgh\n",
         keys: "lllllv2Gjd",
     },
+    // `$` and motions that end one past the last character.
+    OracleCase {
+        name: "visual dollar takes the line break",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "llv$d",
+    },
+    OracleCase {
+        name: "visual counted dollar reaches a later line",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "llv2$d",
+    },
+    OracleCase {
+        name: "visual counted dollar past the last line stops on it",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "llv9$d",
+    },
+    OracleCase {
+        name: "visual counted dollar on the last line does not move",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "Gv2$hd",
+    },
+    OracleCase {
+        name: "visual dollar change takes the line break",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$cX<Esc>",
+    },
+    OracleCase {
+        name: "visual dollar yank pastes the line break",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$y$p",
+    },
+    OracleCase {
+        name: "visual put after a dollar change stays characterwise",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$cX<Esc>p",
+    },
+    OracleCase {
+        name: "visual h after dollar leaves an empty line",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$hd",
+    },
+    OracleCase {
+        name: "visual j after dollar stays past the line end",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$jd",
+    },
+    OracleCase {
+        name: "visual two j after dollar stay past the line end",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$jjd",
+    },
+    OracleCase {
+        name: "visual k after dollar stays past the line end",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "jv$kd",
+    },
+    OracleCase {
+        name: "visual swapping ends after dollar keeps the line break",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$od",
+    },
+    OracleCase {
+        name: "visual uppercase after dollar crosses lines",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$gUj",
+    },
+    OracleCase {
+        name: "visual dollar cannot take the last line break",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "G$v$d",
+    },
+    OracleCase {
+        name: "visual dollar on an empty line joins the next",
+        initial_text: "\nabc\n",
+        keys: "v$d",
+    },
+    OracleCase {
+        name: "visual dollar on the empty last line does nothing",
+        initial_text: "abc\n\n",
+        keys: "Gv$d",
+    },
+    OracleCase {
+        name: "visual delete after the line break alone joins lines",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "$lvd",
+    },
+    OracleCase {
+        name: "visual replace keeps the selected line break",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$rq",
+    },
+    OracleCase {
+        name: "visual toggle case with a selected line break",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$~",
+    },
+    OracleCase {
+        name: "visual join from past the line end",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$jJ",
+    },
+    OracleCase {
+        name: "visual dedent after dollar clamps the cursor",
+        initial_text: "    ab\nabcdefghij\n",
+        keys: "$v$<lt>rZ",
+    },
+    OracleCase {
+        name: "visual escape after dollar clamps the cursor",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$<Esc>rZ",
+    },
+    OracleCase {
+        name: "visual j after leaving a dollar selection uses the clamped column",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "v$<Esc>jrZ",
+    },
+    OracleCase {
+        name: "visual linewise dollar then delete keeps the line end",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "V$djrZ",
+    },
+    OracleCase {
+        name: "visual insert after dollar motion b",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$bd",
+    },
+    OracleCase {
+        name: "visual end motion after dollar",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$ed",
+    },
+    OracleCase {
+        name: "visual word motion past the last word takes the line break",
+        initial_text: "abc def\n",
+        keys: "wvwd",
+    },
+    OracleCase {
+        name: "visual l moves one past the line end",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "lllllllllvd",
+    },
+    OracleCase {
+        name: "visual l past the end takes the line break",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "vllllllllld",
+    },
+    OracleCase {
+        name: "visual j into a shorter line lands past its end",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "lllllvjd",
+    },
+    OracleCase {
+        name: "visual k into a shorter line lands past its end",
+        initial_text: "abc\nabcdefgh\nxyz\n",
+        keys: "jlllllvkd",
+    },
+    OracleCase {
+        name: "visual column survives a shorter line",
+        initial_text: "abcdefgh\nab\nabcdefgh\n",
+        keys: "lllllvjjd",
+    },
+    OracleCase {
+        name: "visual l past the end then j",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "lllvlllllljd",
+    },
+    OracleCase {
+        name: "visual j onto an empty line",
+        initial_text: "abcdef\n\nxyz\n",
+        keys: "lllvjd",
+    },
+    OracleCase {
+        name: "visual multibyte l past the end",
+        initial_text: "héllo wörld\n世界\nz\n",
+        keys: "jvllllld",
+    },
+    OracleCase {
+        name: "visual G keeps the wanted column",
+        initial_text: "abcdefgh\nxx\nabc\n",
+        keys: "lllllvGd",
+    },
+    OracleCase {
+        name: "visual gg keeps the wanted column",
+        initial_text: "abc\nxx\nabcdefgh\n",
+        keys: "GlllllvggrZ",
+    },
+    OracleCase {
+        name: "visual G after dollar stays past the end",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "v$Gd",
+    },
+    OracleCase {
+        name: "visual block dollar deletes every line to its end",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "l<C-v>jj$d",
+    },
+    OracleCase {
+        name: "visual block dollar change",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "l<C-v>j$cX<Esc>",
+    },
+    OracleCase {
+        name: "visual block dollar replace",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "l<C-v>jj$rq",
+    },
+    OracleCase {
+        name: "visual block dollar toggle case",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "l<C-v>jj$~",
+    },
+    OracleCase {
+        name: "visual block dollar uppercase",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "l<C-v>jj$U",
+    },
+    OracleCase {
+        name: "visual block dollar then h ends it",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "<C-v>j$hd",
+    },
+    OracleCase {
+        name: "visual block dollar keeps its end through j",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "<C-v>$jd",
+    },
+    OracleCase {
+        name: "visual block dollar keeps its end through G",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "l<C-v>$Gd",
+    },
+    OracleCase {
+        name: "visual block dollar insert uses the left edge",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "<C-v>j$OIX<Esc>",
+    },
+    OracleCase {
+        name: "visual block insert skips lines left of the block",
+        initial_text: "abcdefgh\nab\nabcdefgh\n",
+        keys: "llll<C-v>jjIX<Esc>",
+    },
+    OracleCase {
+        name: "visual block over a shorter line without dollar",
+        initial_text: "abcdefgh\nab\nabcdefgh\n",
+        keys: "llll<C-v>jjd",
+    },
+    OracleCase {
+        name: "visual normal dollar then block stays open ended",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "$<C-v>jjd",
+    },
+    OracleCase {
+        name: "visual block swap ends after dollar",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "l<C-v>j$ohd",
+    },
+    OracleCase {
+        name: "visual gv restores dollar",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$<Esc>jjgvd",
+    },
+    OracleCase {
+        name: "visual gv after a dollar yank",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "v$ygvd",
+    },
+    OracleCase {
+        name: "visual gv restores a dollar block",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "j<C-v>k$<Esc>gvd",
+    },
+    OracleCase {
+        name: "visual gv restores a column past the line end",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "vllllllllll<Esc>jjgvd",
+    },
+    OracleCase {
+        name: "visual dollar selection marks",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "lv$<Esc>jj`>rZ",
+    },
+    OracleCase {
+        name: "visual dollar block marks",
+        initial_text: "abcdefgh\nabc\nxyz\n",
+        keys: "j<C-v>k$<Esc>`<lt>rZ",
+    },
+    OracleCase {
+        name: "visual star after dollar searches without the line break",
+        initial_text: "foo bar\nx foo bar y\nfoo bar\n",
+        keys: "v$*",
+    },
+    OracleCase {
+        name: "visual linewise switch after dollar",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "llv$Vd",
+    },
+    OracleCase {
+        name: "visual charwise switch after a linewise dollar",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "llV$vd",
+    },
+    OracleCase {
+        name: "visual block switch after dollar runs to every line end",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "llv$<C-v>jjd",
+    },
+    OracleCase {
+        name: "visual charwise switch after a dollar block",
+        initial_text: "abcdef ghi\nsecond line here\nxyz\n",
+        keys: "l<C-v>j$vd",
+    },
+    OracleCase {
+        name: "visual space after dollar crosses to the next line",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "v$<Space>d",
+    },
+    OracleCase {
+        name: "visual space past the line end then yank stays characterwise",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "lllllllv<Space>y$p",
+    },
+    OracleCase {
+        name: "visual backspace onto a line end yank stays characterwise",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "jv<BS><BS>y$p",
+    },
+    OracleCase {
+        name: "visual anchor past the line end yank stays characterwise",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "v$o0y$p",
+    },
+    OracleCase {
+        name: "visual g dollar takes the line break",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "vg$y$p",
+    },
+    OracleCase {
+        name: "visual bar past the line end takes the line break",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "v20|jd",
+    },
+    OracleCase {
+        name: "visual gv swaps back to a dollar selection",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "v$<Esc>jjvgvd",
+    },
+    OracleCase {
+        name: "visual gv swap restores dollar for later motions",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "v$<Esc>jjvgvjd",
+    },
+    OracleCase {
+        name: "visual gv restores the wanted column",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "lllllvj<Esc>gvkd",
+    },
+    OracleCase {
+        name: "visual screen bottom motion keeps dollar",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "v$Ld",
+    },
+    OracleCase {
+        name: "visual screen middle motion keeps the wanted column",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "lllllvjMd",
+    },
+    OracleCase {
+        name: "visual dollar delete into a named register puts characterwise",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "v$\"ad\"ap",
+    },
+    OracleCase {
+        name: "visual dollar yank into the unnamed register by name",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "v$\"\"y$p",
+    },
+    OracleCase {
+        name: "visual search while a dollar block is selected",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "<C-v>j$/q<CR>d",
+    },
+    OracleCase {
+        name: "visual cancelled search keeps the dollar block",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "<C-v>j$/<Esc>d",
+    },
 ];

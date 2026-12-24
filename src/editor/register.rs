@@ -77,6 +77,8 @@ pub struct Registers {
     named: HashMap<char, RegisterContent>,
     /// Unnamed register (default for yank/delete)
     unnamed: Option<RegisterContent>,
+    /// The unnamed register stays characterwise even if it ends in a line break
+    keep_charwise: bool,
     /// Small delete register (for deletes less than one line)
     small_delete: Option<RegisterContent>,
     /// Register 0: the last yank that named no register (:h quote0)
@@ -118,6 +120,20 @@ impl Registers {
             }
             _ => None,
         }
+    }
+
+    /// Keep the text just yanked or deleted characterwise when pasting it
+    /// back from the clipboard, which otherwise reads a final line break as
+    /// linewise.
+    pub fn keep_unnamed_charwise(&mut self, name: Option<char>) {
+        if !is_black_hole_register(name) {
+            self.keep_charwise = true;
+        }
+    }
+
+    fn set_unnamed(&mut self, content: RegisterContent) {
+        self.unnamed = Some(content);
+        self.keep_charwise = false;
     }
 
     /// Get content from the system clipboard
@@ -192,7 +208,7 @@ impl Registers {
     pub fn set(&mut self, name: Option<char>, content: RegisterContent) {
         match name {
             None | Some('"') => {
-                self.unnamed = Some(content);
+                self.set_unnamed(content);
             }
             Some('-') => {
                 self.small_delete = Some(content);
@@ -236,7 +252,7 @@ impl Registers {
             }
             _ => {
                 // For other registers, just set unnamed
-                self.unnamed = Some(content);
+                self.set_unnamed(content);
             }
         }
     }
@@ -252,12 +268,12 @@ impl Registers {
         // Clipboard registers
         if is_clipboard_register(name) {
             self.set_clipboard(&content);
-            self.unnamed = Some(content);
+            self.set_unnamed(content);
             return;
         }
 
         // Always update unnamed register
-        self.unnamed = Some(content.clone());
+        self.set_unnamed(content.clone());
 
         // Always sync with system clipboard (modern behavior like clipboard=unnamedplus)
         self.set_clipboard(&content);
@@ -283,7 +299,7 @@ impl Registers {
         // Clipboard registers
         if is_clipboard_register(name) {
             self.set_clipboard(&content);
-            self.unnamed = Some(content.clone());
+            self.set_unnamed(content.clone());
             if !is_small {
                 self.shift_into_numbered(content);
             }
@@ -291,7 +307,7 @@ impl Registers {
         }
 
         // Always update unnamed register
-        self.unnamed = Some(content.clone());
+        self.set_unnamed(content.clone());
 
         // Always sync with system clipboard (modern behavior like clipboard=unnamedplus)
         self.set_clipboard(&content);
@@ -331,7 +347,7 @@ impl Registers {
             && let Some(all) = self.get(Some(name)).cloned()
         {
             self.set_clipboard(&all);
-            self.unnamed = Some(all);
+            self.set_unnamed(all);
         }
     }
 
@@ -344,7 +360,19 @@ impl Registers {
         } else if name.is_none() || name == Some('"') {
             // For unnamed register, try system clipboard first (modern behavior)
             // This allows pasting content copied from external apps
-            self.get_clipboard().or_else(|| self.get(name).cloned())
+            match self.get_clipboard() {
+                // The clipboard text alone cannot say it was characterwise.
+                Some(content)
+                    if self.keep_charwise
+                        && self
+                            .unnamed
+                            .as_ref()
+                            .is_some_and(|own| own.as_str() == content.as_str()) =>
+                {
+                    self.unnamed.clone()
+                }
+                clipboard => clipboard.or_else(|| self.get(name).cloned()),
+            }
         } else {
             self.get(name).cloned()
         }

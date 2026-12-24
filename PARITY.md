@@ -10,13 +10,13 @@ the test suite enforces, so it cannot drift from what is actually verified.
 ## Summary
 
 - **500 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **351 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 300 verified against real Neovim (v0.11.3) by the Vim oracle
+- **352 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 301 verified against real Neovim (v0.11.3) by the Vim oracle
   - 50 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **1265 oracle cases**: motions (231), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (23), visual (184), visual-prefix (111), visual-register (72)
+- **1342 oracle cases**: motions (231), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (23), visual (261), visual-prefix (111), visual-register (72)
 - **0 tracked coverage gaps**
-- **309 of 554 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **310 of 555 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -200,6 +200,7 @@ claim protection.
 | `P` | Paste over selection without changing the register | `visual uppercase P charwise keeps unnamed register` |
 | `*` | Search forward for the selected text | `visual star searches forward for the selection` |
 | `#` | Search backward for the selected text | `visual hash searches backward for the selection` |
+| `$` | Extend to end of line, including the line break | `visual dollar takes the line break` |
 | `ge` | Extend selection to the previous word end | `visual counted ge walks back over words` |
 | `gE` | Extend selection to the previous WORD end | `visual counted gE walks back over WORDS` |
 | `g_` | Extend selection to the last non-blank | `visual g underscore stops at the last non-blank` |

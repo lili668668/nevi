@@ -749,6 +749,11 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Search backward for the selected text",
         "visual hash searches backward for the selection",
     ),
+    visual_oracle(
+        "$",
+        "Extend to end of line, including the line break",
+        "visual dollar takes the line break",
+    ),
     // `=` follows Nevi's own indenter rather than Vim's C-indenting, so it
     // is pinned natively instead of against the oracle.
     KeybindCoverage {
