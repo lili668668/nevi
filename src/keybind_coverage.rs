@@ -769,6 +769,292 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
             test_id: "ctrl_z_in_visual_mode_returns_to_normal_and_asks_to_suspend",
         },
     },
+    visual_oracle(
+        "ge",
+        "Extend selection to the previous word end",
+        "visual counted ge walks back over words",
+    ),
+    visual_oracle(
+        "gE",
+        "Extend selection to the previous WORD end",
+        "visual counted gE walks back over WORDS",
+    ),
+    visual_oracle(
+        "g_",
+        "Extend selection to the last non-blank",
+        "visual g underscore stops at the last non-blank",
+    ),
+    visual_oracle(
+        "g0",
+        "Extend selection to the start of the screen line",
+        "visual g zero goes to the start of the screen line",
+    ),
+    visual_oracle(
+        "g^",
+        "Extend selection to the first non-blank of the screen line",
+        "visual g caret goes to the first non-blank",
+    ),
+    visual_oracle(
+        "g$",
+        "Extend selection to the end of the screen line",
+        "visual g dollar takes the line break",
+    ),
+    visual_oracle(
+        "gm",
+        "Extend selection to the middle of the screen line",
+        "visual gm past a short line takes the line break",
+    ),
+    visual_oracle(
+        "gM",
+        "Extend selection to the middle of the line's text",
+        "visual gM goes to the middle of the line",
+    ),
+    visual_oracle(
+        "go",
+        "Extend selection to byte [count] of the file",
+        "visual go goes to the first byte",
+    ),
+    visual_oracle(
+        "gj",
+        "Extend selection down a screen line",
+        "visual gj keeps the column across a short line",
+    ),
+    visual_oracle(
+        "gk",
+        "Extend selection up a screen line",
+        "visual gk moves up a screen line",
+    ),
+    visual_oracle(
+        "gv",
+        "Swap the selection with the previous one",
+        "visual gv swaps with the previous selection",
+    ),
+    visual_oracle(
+        "zz",
+        "Center the cursor line, keeping the selection",
+        "visual zz keeps the selection",
+    ),
+    visual_oracle(
+        "zt",
+        "Scroll the cursor line to the top; a count moves the selection end",
+        "visual counted zt moves the selection end to that line",
+    ),
+    visual_oracle(
+        "zb",
+        "Scroll the cursor line to the bottom, keeping the selection",
+        "visual zb keeps the selection",
+    ),
+    visual_oracle(
+        "z<CR>",
+        "Cursor line to top, selection end to its first non-blank",
+        "visual counted z Enter goes to the first non-blank",
+    ),
+    visual_oracle(
+        "z.",
+        "Center the cursor line, selection end to its first non-blank",
+        "visual counted z dot goes to the first non-blank",
+    ),
+    visual_oracle(
+        "z-",
+        "Cursor line to bottom, selection end to its first non-blank",
+        "visual counted z minus goes to the first non-blank",
+    ),
+    visual_oracle(
+        "m{a-z}",
+        "Set a mark at the cursor",
+        "visual m sets a mark and keeps the selection",
+    ),
+    visual_oracle(
+        "'{a-z}",
+        "Extend selection to the line of a mark",
+        "visual jumps to a mark line",
+    ),
+    visual_oracle(
+        "`{a-z}",
+        "Extend selection to the exact mark",
+        "visual jumps to an exact mark",
+    ),
+    visual_oracle(
+        "[[",
+        "Extend selection to the previous section start",
+        "visual previous section start",
+    ),
+    visual_oracle(
+        "]]",
+        "Extend selection to the next section start",
+        "visual next section start",
+    ),
+    visual_oracle(
+        "][",
+        "Extend selection to the next section end",
+        "visual next section end",
+    ),
+    visual_oracle(
+        "[]",
+        "Extend selection to the previous section end",
+        "visual previous section end",
+    ),
+    visual_oracle(
+        "[{",
+        "Extend selection to the previous unmatched {",
+        "visual previous unmatched brace",
+    ),
+    visual_oracle(
+        "]}",
+        "Extend selection to the next unmatched }",
+        "visual next unmatched brace",
+    ),
+    visual_oracle(
+        "[(",
+        "Extend selection to the previous unmatched (",
+        "visual previous unmatched paren",
+    ),
+    visual_oracle(
+        "])",
+        "Extend selection to the next unmatched )",
+        "visual next unmatched paren",
+    ),
+    visual_oracle(
+        "n",
+        "Extend selection to the next search match",
+        "visual n extends to the next match",
+    ),
+    visual_oracle(
+        "N",
+        "Extend selection to the previous search match",
+        "visual N extends backward",
+    ),
+    visual_oracle(
+        "/",
+        "Extend selection with a forward search",
+        "visual search extends to the match",
+    ),
+    visual_oracle(
+        "?",
+        "Extend selection with a backward search",
+        "visual backward search extends to the match",
+    ),
+    visual_oracle(
+        "(",
+        "Extend selection to the previous sentence",
+        "visual sentence backward",
+    ),
+    visual_oracle(
+        ")",
+        "Extend selection to the next sentence",
+        "visual sentence forward",
+    ),
+    visual_oracle(
+        "H",
+        "Extend selection to the top of the screen",
+        "visual H keeps the column",
+    ),
+    visual_oracle(
+        "M",
+        "Extend selection to the middle of the screen",
+        "visual M keeps the column",
+    ),
+    visual_oracle(
+        "L",
+        "Extend selection to the bottom of the screen",
+        "visual L keeps the column",
+    ),
+    visual_oracle(
+        "|",
+        "Extend selection to column [count]",
+        "visual bar goes to the column",
+    ),
+    visual_oracle(
+        "<CR>",
+        "Extend selection to the next line's first non-blank",
+        "visual Enter goes to the next first non-blank",
+    ),
+    visual_oracle(
+        "+",
+        "Extend selection down to the first non-blank",
+        "visual counted plus",
+    ),
+    visual_oracle(
+        "-",
+        "Extend selection up to the first non-blank",
+        "visual minus goes to the previous first non-blank",
+    ),
+    visual_oracle(
+        "Space",
+        "Extend selection right, wrapping to the next line",
+        "visual Space wraps to the next line",
+    ),
+    visual_oracle(
+        "Backspace",
+        "Extend selection left, wrapping to the previous line",
+        "visual Backspace wraps to the line break above",
+    ),
+    visual_oracle(
+        "<Del>",
+        "Delete selection, or drop the last digit of a pending count",
+        "visual Del deletes the selection",
+    ),
+    visual_oracle(
+        "q{a-z}",
+        "Start recording a macro",
+        "visual records a macro",
+    ),
+    visual_oracle("q", "Stop recording", "visual records a macro"),
+    visual_oracle(
+        "@{a-z}",
+        "Replay a macro; on each selected line in linewise Visual mode",
+        "visual replays a macro with a count",
+    ),
+    visual_oracle(
+        "@@",
+        "Repeat the last macro",
+        "visual repeats the last macro",
+    ),
+    visual_oracle(
+        "Q",
+        "Replay the last recorded macro",
+        "visual Q replays the last recorded macro",
+    ),
+    visual_regression(
+        "zh / zl",
+        "Scroll sideways, keeping the selection",
+        "sideways_scroll_commands_keep_visual_mode",
+    ),
+    visual_regression(
+        "zH / zL",
+        "Scroll half a screen sideways, keeping the selection",
+        "sideways_scroll_commands_keep_visual_mode",
+    ),
+    visual_regression(
+        "zs / ze",
+        "Scroll the cursor to the left or right edge, keeping the selection",
+        "sideways_scroll_commands_keep_visual_mode",
+    ),
+    visual_regression(
+        "[m / ]m",
+        "Extend selection to a method start (tree-sitter)",
+        "method_motions_extend_the_selection",
+    ),
+    visual_regression(
+        "[M / ]M",
+        "Extend selection to a method end (tree-sitter)",
+        "method_motions_extend_the_selection",
+    ),
+    visual_regression(
+        "<C-w> h/j/k/l",
+        "Move to another window; the selection follows on the same buffer",
+        "window_navigation_to_the_same_buffer_takes_the_selection_along",
+    ),
+    visual_regression(
+        "<C-w> s/v/n/c",
+        "Leave Visual mode, then split or close",
+        "splitting_closing_and_rotating_windows_leave_visual_mode_first",
+    ),
+    visual_regression(
+        "<C-w> =/+/-",
+        "Resize windows, keeping the selection",
+        "resizing_windows_and_unknown_window_keys_keep_the_selection",
+    ),
     // Text-object batch: one entry per documented object family.
     vim_oracle("iw", "Inner/around word objects", "delete inner word"),
     vim_oracle("iW", "Inner/around WORD objects", "delete inner big word"),
@@ -1223,6 +1509,20 @@ const fn visual_oracle(
         state: CoverageState::Protected {
             test_id: oracle_case,
         },
+    }
+}
+
+const fn visual_regression(
+    key: &'static str,
+    description: &'static str,
+    test_id: &'static str,
+) -> KeybindCoverage {
+    KeybindCoverage {
+        mode: KeybindMode::Visual,
+        key,
+        description,
+        kind: CoverageKind::NeviRegression,
+        state: CoverageState::Protected { test_id },
     }
 }
 

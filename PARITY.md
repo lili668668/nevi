@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **438 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **289 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 247 verified against real Neovim (v0.11.3) by the Vim oracle
-  - 41 protected by focused Nevi regression tests
+- **499 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **347 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 297 verified against real Neovim (v0.11.3) by the Vim oracle
+  - 49 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **1076 oracle cases**: motions (225), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (23), visual (184)
+- **1193 oracle cases**: motions (231), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (23), visual (184), visual-prefix (111)
 - **0 tracked coverage gaps**
-- **289 of 530 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **309 of 553 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -200,6 +200,56 @@ claim protection.
 | `P` | Paste over selection without changing the register | `visual uppercase P charwise keeps unnamed register` |
 | `*` | Search forward for the selected text | `visual star searches forward for the selection` |
 | `#` | Search backward for the selected text | `visual hash searches backward for the selection` |
+| `ge` | Extend selection to the previous word end | `visual counted ge walks back over words` |
+| `gE` | Extend selection to the previous WORD end | `visual counted gE walks back over WORDS` |
+| `g_` | Extend selection to the last non-blank | `visual g underscore stops at the last non-blank` |
+| `g0` | Extend selection to the start of the screen line | `visual g zero goes to the start of the screen line` |
+| `g^` | Extend selection to the first non-blank of the screen line | `visual g caret goes to the first non-blank` |
+| `g$` | Extend selection to the end of the screen line | `visual g dollar takes the line break` |
+| `gm` | Extend selection to the middle of the screen line | `visual gm past a short line takes the line break` |
+| `gM` | Extend selection to the middle of the line's text | `visual gM goes to the middle of the line` |
+| `go` | Extend selection to byte [count] of the file | `visual go goes to the first byte` |
+| `gj` | Extend selection down a screen line | `visual gj keeps the column across a short line` |
+| `gk` | Extend selection up a screen line | `visual gk moves up a screen line` |
+| `gv` | Swap the selection with the previous one | `visual gv swaps with the previous selection` |
+| `zz` | Center the cursor line, keeping the selection | `visual zz keeps the selection` |
+| `zt` | Scroll the cursor line to the top; a count moves the selection end | `visual counted zt moves the selection end to that line` |
+| `zb` | Scroll the cursor line to the bottom, keeping the selection | `visual zb keeps the selection` |
+| `z<CR>` | Cursor line to top, selection end to its first non-blank | `visual counted z Enter goes to the first non-blank` |
+| `z.` | Center the cursor line, selection end to its first non-blank | `visual counted z dot goes to the first non-blank` |
+| `z-` | Cursor line to bottom, selection end to its first non-blank | `visual counted z minus goes to the first non-blank` |
+| `m{a-z}` | Set a mark at the cursor | `visual m sets a mark and keeps the selection` |
+| `'{a-z}` | Extend selection to the line of a mark | `visual jumps to a mark line` |
+| ``{a-z}` | Extend selection to the exact mark | `visual jumps to an exact mark` |
+| `[[` | Extend selection to the previous section start | `visual previous section start` |
+| `]]` | Extend selection to the next section start | `visual next section start` |
+| `][` | Extend selection to the next section end | `visual next section end` |
+| `[]` | Extend selection to the previous section end | `visual previous section end` |
+| `[{` | Extend selection to the previous unmatched { | `visual previous unmatched brace` |
+| `]}` | Extend selection to the next unmatched } | `visual next unmatched brace` |
+| `[(` | Extend selection to the previous unmatched ( | `visual previous unmatched paren` |
+| `])` | Extend selection to the next unmatched ) | `visual next unmatched paren` |
+| `n` | Extend selection to the next search match | `visual n extends to the next match` |
+| `N` | Extend selection to the previous search match | `visual N extends backward` |
+| `/` | Extend selection with a forward search | `visual search extends to the match` |
+| `?` | Extend selection with a backward search | `visual backward search extends to the match` |
+| `(` | Extend selection to the previous sentence | `visual sentence backward` |
+| `)` | Extend selection to the next sentence | `visual sentence forward` |
+| `H` | Extend selection to the top of the screen | `visual H keeps the column` |
+| `M` | Extend selection to the middle of the screen | `visual M keeps the column` |
+| `L` | Extend selection to the bottom of the screen | `visual L keeps the column` |
+| `\|` | Extend selection to column [count] | `visual bar goes to the column` |
+| `<CR>` | Extend selection to the next line's first non-blank | `visual Enter goes to the next first non-blank` |
+| `+` | Extend selection down to the first non-blank | `visual counted plus` |
+| `-` | Extend selection up to the first non-blank | `visual minus goes to the previous first non-blank` |
+| `Space` | Extend selection right, wrapping to the next line | `visual Space wraps to the next line` |
+| `Backspace` | Extend selection left, wrapping to the previous line | `visual Backspace wraps to the line break above` |
+| `<Del>` | Delete selection, or drop the last digit of a pending count | `visual Del deletes the selection` |
+| `q{a-z}` | Start recording a macro | `visual records a macro` |
+| `q` | Stop recording | `visual records a macro` |
+| `@{a-z}` | Replay a macro; on each selected line in linewise Visual mode | `visual replays a macro with a count` |
+| `@@` | Repeat the last macro | `visual repeats the last macro` |
+| `Q` | Replay the last recorded macro | `visual Q replays the last recorded macro` |
 | `iw` | Inner/around word objects | `delete inner word` |
 | `iW` | Inner/around WORD objects | `delete inner big word` |
 | `i"` | Inner/around double-quote objects | `change inner double quotes from before the string` |
@@ -314,6 +364,14 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | `={motion}` | Auto-indent with motion | `reindent_with_h_m_l_covers_the_lines_on_screen` |
 | `=` | Re-indent selected lines | `visual_equals_reindents_selection_like_double_equals` |
 | `<C-z>` | Leave Visual mode and suspend to the shell | `ctrl_z_in_visual_mode_returns_to_normal_and_asks_to_suspend` |
+| `zh / zl` | Scroll sideways, keeping the selection | `sideways_scroll_commands_keep_visual_mode` |
+| `zH / zL` | Scroll half a screen sideways, keeping the selection | `sideways_scroll_commands_keep_visual_mode` |
+| `zs / ze` | Scroll the cursor to the left or right edge, keeping the selection | `sideways_scroll_commands_keep_visual_mode` |
+| `[m / ]m` | Extend selection to a method start (tree-sitter) | `method_motions_extend_the_selection` |
+| `[M / ]M` | Extend selection to a method end (tree-sitter) | `method_motions_extend_the_selection` |
+| `<C-w> h/j/k/l` | Move to another window; the selection follows on the same buffer | `window_navigation_to_the_same_buffer_takes_the_selection_along` |
+| `<C-w> s/v/n/c` | Leave Visual mode, then split or close | `splitting_closing_and_rotating_windows_leave_visual_mode_first` |
+| `<C-w> =/+/-` | Resize windows, keeping the selection | `resizing_windows_and_unknown_window_keys_keep_the_selection` |
 | `s` | Labeled jump to visible text | `s_jumps_to_the_label_typed_after_the_query` |
 | `<leader>j` | Start labeled jump navigation | `leader_j_starts_the_same_labeled_jump` |
 | `zh` | Scroll the view left, count columns | `scroll_columns_left_pulls_a_cursor_past_the_right_edge_back_in` |
@@ -352,7 +410,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>241 untracked rows</summary>
+<summary>244 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -385,10 +443,13 @@ rows may already be covered compositionally.)
 | `Alt+[` | Previous visible Copilot suggestion |
 | `PageDown` / `Shift+Down` | Scroll a page down and continue replacing; a move starts a new undo step |
 | `PageUp` / `Shift+Up` | Scroll a page up and continue replacing; a move starts a new undo step |
+| `'{mark}` / `` `{mark} `` | Extend the selection to a mark; a mark in another file ends Visual mode first |
+| `Del` | Delete selection; after a count it drops the last digit |
 | `>` | Indent selection |
 | `<` | Dedent selection |
 | `gc` | Toggle comment on selection |
 | `S{char}` | Surround selection with character |
+| `Ctrl+w {key}` | Window commands. Moving to a window on the same buffer keeps the selection; splitting, closing, or reaching another buffer ends Visual mode |
 | `` i` `` / `` a` `` | Inner/around backticks |
 | `"+` | System clipboard |
 | `"*` | Selection clipboard (same as `+` on macOS) |

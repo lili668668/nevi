@@ -1,0 +1,199 @@
+//! Visual mode's two-key commands and the motions it shares with Normal mode.
+//! `process_normal_key` parses them, so the second key always belongs to the
+//! prefix, and what means nothing in Visual mode is dropped.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use super::run_normal_action;
+use crate::editor::{Editor, Mode};
+use crate::input::{KeyAction, Motion};
+use crate::replay::play_macro_on_lines;
+
+/// Keys Visual mode hands to Normal mode's parser.
+pub(super) fn is_parsed_key(key: KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Char('w') if key.modifiers == KeyModifiers::CONTROL => true,
+        KeyCode::Char(c) => {
+            key.modifiers != KeyModifiers::CONTROL && "gzZ[]m'`q@Q/?nN()HML|+-".contains(c)
+        }
+        KeyCode::Enter => key.modifiers == KeyModifiers::NONE,
+        _ => false,
+    }
+}
+
+/// The key after `g`, `z`, `m`, Ctrl-W and the other prefixes.
+pub(super) fn handle_pending_prefix(editor: &mut Editor, key: KeyEvent) {
+    match (key.modifiers, key.code) {
+        (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {
+            editor.input_state.reset();
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
+            // Neovim also ends Visual mode after `g`, `[`, `]` and Ctrl-W.
+            let ends_visual = matches!(editor.input_state.partial_key, Some('g' | '[' | ']'))
+                || editor.input_state.pending_window_cmd;
+            editor.input_state.reset();
+            if ends_visual {
+                editor.exit_visual_mode();
+            }
+        }
+        _ => handle_parsed_key(editor, key),
+    }
+}
+
+pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
+    let window_command = editor.input_state.pending_window_cmd;
+    let action = editor.input_state.process_normal_key(key);
+
+    if let KeyAction::Pending = action {
+        // `gc`, `gu`, `gU` and `g~` wait for a motion in Normal mode; here the
+        // selection is their operand.
+        if editor.input_state.pending_comment {
+            editor.input_state.reset();
+            toggle_comment(editor);
+        } else if let Some(case_op) = editor.input_state.pending_case_operator {
+            editor.input_state.reset();
+            editor.case_visual(case_op);
+        }
+        return;
+    }
+    editor.input_state.reset();
+
+    let max_count = editor.buffer().len_chars().saturating_add(1);
+    match action {
+        // `+` on the last line and `-` on the first fail without moving.
+        KeyAction::Motion(Motion::NextLineFirstNonBlank, _)
+            if editor.cursor.line + 1 >= editor.buffer().addressable_line_count() => {}
+        KeyAction::Motion(Motion::PrevLineFirstNonBlank, _) if editor.cursor.line == 0 => {}
+        KeyAction::Motion(motion @ Motion::GoToByte, count) => editor.apply_motion(motion, count),
+        KeyAction::Motion(motion, count) => editor.apply_motion(motion, count.min(max_count)),
+        KeyAction::JoinLinesNoSpace(_) => editor.join_visual(false),
+        KeyAction::ReselectVisual => editor.swap_visual_selection(),
+
+        KeyAction::ScrollCenter(..)
+        | KeyAction::ScrollTop(..)
+        | KeyAction::ScrollBottom(..)
+        | KeyAction::ScrollColumns(_)
+        | KeyAction::ScrollHalfScreenColumns(_)
+        | KeyAction::ScrollCursorToScreenStart
+        | KeyAction::ScrollCursorToScreenEnd
+        | KeyAction::SetMark(_)
+        | KeyAction::SearchNext(_)
+        | KeyAction::SearchPrev(_)
+        | KeyAction::EnterSearchForward
+        | KeyAction::EnterSearchBackward
+        | KeyAction::StartRecordMacro(_) => run_normal_action(editor, action, None),
+
+        // Neovim's default `xmap @` / `xmap Q`: linewise Visual mode runs the
+        // macro on each selected line instead of extending the selection.
+        KeyAction::PlayMacro(register, _) if editor.mode == Mode::VisualLine => {
+            play_on_selected_lines(editor, Some(register));
+        }
+        KeyAction::ReplayLastMacro(_) if editor.mode == Mode::VisualLine => {
+            play_on_selected_lines(editor, editor.macros.last_executed());
+        }
+        KeyAction::ReplayLastRecordedMacro(_) if editor.mode == Mode::VisualLine => {
+            play_on_selected_lines(editor, editor.macros.last_recorded());
+        }
+        KeyAction::PlayMacro(..) | KeyAction::ReplayLastRecordedMacro(_) => {
+            run_normal_action(editor, action, None);
+        }
+        // `@:` needs a range, which Nevi does not have.
+        KeyAction::ReplayLastMacro(_) if editor.macros.last_executed() != Some(':') => {
+            run_normal_action(editor, action, None);
+        }
+
+        KeyAction::GotoMarkLine(_)
+        | KeyAction::GotoMarkExact(_)
+        | KeyAction::JumpToPreviousPosition
+        | KeyAction::JumpToPreviousPositionExact
+        | KeyAction::JumpToLastChange
+        | KeyAction::JumpToLastChangeExact
+        | KeyAction::JumpToLastInsert
+        | KeyAction::JumpToLastInsertExact
+        | KeyAction::JumpToSpecialMark(..) => jump_to_mark(editor, action),
+
+        KeyAction::WindowNext
+        | KeyAction::WindowPrev
+        | KeyAction::WindowLastAccessed
+        | KeyAction::WindowTopLeft
+        | KeyAction::WindowBottomRight
+        | KeyAction::WindowLeft
+        | KeyAction::WindowRight
+        | KeyAction::WindowUp
+        | KeyAction::WindowDown
+        | KeyAction::WindowExchangeNext
+        | KeyAction::WindowMoveFarLeft
+        | KeyAction::WindowMoveFarRight
+        | KeyAction::WindowMoveTop
+        | KeyAction::WindowMoveBottom => change_window(editor, action),
+
+        KeyAction::WindowSplitVertical
+        | KeyAction::WindowSplitHorizontal
+        | KeyAction::WindowNew
+        | KeyAction::WindowClose
+        | KeyAction::WindowCloseKeepLast
+        | KeyAction::WindowCloseOthers
+        | KeyAction::WindowRotateDownRight
+        | KeyAction::WindowRotateUpLeft => {
+            editor.exit_visual_mode();
+            run_normal_action(editor, action, None);
+        }
+
+        KeyAction::WindowEqualize
+        | KeyAction::WindowIncreaseHeight
+        | KeyAction::WindowDecreaseHeight
+        | KeyAction::WindowIncreaseWidth
+        | KeyAction::WindowDecreaseWidth
+        | KeyAction::WindowMaximizeHeight
+        | KeyAction::WindowMaximizeWidth => run_normal_action(editor, action, None),
+        // `<C-w>d` only; `gl` is not a Visual command.
+        KeyAction::ShowDiagnosticFloat if window_command => {
+            run_normal_action(editor, action, None);
+        }
+
+        _ => {}
+    }
+}
+
+fn play_on_selected_lines(editor: &mut Editor, register: Option<char>) {
+    // `@:` again needs a range, which Nevi does not have.
+    if register == Some(':') {
+        return;
+    }
+    let (first, _, last, _) = editor.get_visual_range();
+    editor.exit_visual_mode();
+    match register {
+        Some(register) => play_macro_on_lines(editor, register, first, last),
+        None => editor.set_status("No macro recorded"),
+    }
+}
+
+fn toggle_comment(editor: &mut Editor) {
+    let (start_line, _, end_line, _) = editor.get_visual_range();
+    editor.toggle_comment_lines(start_line.min(end_line), start_line.max(end_line));
+    editor.enter_normal_mode();
+}
+
+/// A mark in another file is reached from Normal mode.
+fn jump_to_mark(editor: &mut Editor, action: KeyAction) {
+    let selection = editor.current_visual_selection();
+    let buffer = editor.current_buffer_index();
+    run_normal_action(editor, action, None);
+    if editor.current_buffer_index() != buffer {
+        editor.leave_visual_behind(selection);
+    }
+}
+
+/// A window on the same buffer takes over the selection, cursor and all.
+fn change_window(editor: &mut Editor, action: KeyAction) {
+    let selection = editor.current_visual_selection();
+    let buffer = editor.current_buffer_index();
+    let cursor = editor.cursor;
+    run_normal_action(editor, action, None);
+    if !editor.mode.is_visual() || editor.current_buffer_index() != buffer {
+        editor.leave_visual_behind(selection);
+    } else {
+        editor.cursor = cursor;
+        editor.scroll_to_cursor();
+    }
+}

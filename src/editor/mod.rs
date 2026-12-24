@@ -20,6 +20,7 @@ mod search_pattern;
 pub(crate) mod set_options;
 mod topline;
 mod undo;
+mod visual_select;
 mod workspace_edit;
 
 pub use buffer::{Buffer, BufferEdit, regular_file_metadata};
@@ -420,6 +421,8 @@ pub struct SearchState {
     /// instead of from `origin`, and a pattern that fails leaves the cursor
     /// here. Cancelling still restores the origin.
     pub step_start: Option<SearchStepStart>,
+    /// The Visual kind the prompt opened from, which closing it goes back to.
+    pub visual_origin: Option<Mode>,
 }
 
 /// The search start a prompt step sets. `inclusive` lets a match starting
@@ -461,6 +464,7 @@ impl SearchState {
         self.match_stats = None;
         self.origin = None;
         self.step_start = None;
+        self.visual_origin = None;
     }
 
     /// Start a new search
@@ -474,6 +478,7 @@ impl SearchState {
         self.match_stats = None;
         self.origin = None;
         self.step_start = None;
+        self.visual_origin = None;
     }
 
     /// Insert a character at cursor (cursor is character index, not byte index)
@@ -7527,18 +7532,24 @@ impl Editor {
 
     /// Enter search mode (forward search)
     pub fn enter_search_forward(&mut self) {
-        self.mode = Mode::Search;
-        self.search.start(SearchDirection::Forward);
-        self.record_search_origin();
-        self.render_damage.mark_full();
+        self.open_search_prompt(SearchDirection::Forward);
     }
 
     /// Enter search mode (backward search)
     pub fn enter_search_backward(&mut self) {
+        self.open_search_prompt(SearchDirection::Backward);
+    }
+
+    fn open_search_prompt(&mut self, direction: SearchDirection) {
+        self.search.start(direction);
+        self.search.visual_origin = self.mode.is_visual().then_some(self.mode);
         self.mode = Mode::Search;
-        self.search.start(SearchDirection::Backward);
         self.record_search_origin();
         self.render_damage.mark_full();
+    }
+
+    fn close_search_prompt(&mut self) {
+        self.mode = self.search.visual_origin.take().unwrap_or(Mode::Normal);
     }
 
     fn record_search_origin(&mut self) {
@@ -7563,7 +7574,7 @@ impl Editor {
     /// Exit search mode without executing (Esc / Ctrl+c), restoring the
     /// position the prompt opened from like Vim's incsearch cancel.
     pub fn exit_search_mode(&mut self) {
-        self.mode = Mode::Normal;
+        self.close_search_prompt();
         self.restore_search_origin();
         self.search.clear();
         self.search_matches.clear();
@@ -7681,7 +7692,7 @@ impl Editor {
         self.render_damage.mark_full();
         let direction = self.search.direction;
         if let Some(pattern) = self.search.execute() {
-            self.mode = Mode::Normal;
+            self.close_search_prompt();
             // The final search runs from the same search start as the
             // incremental preview (the origin, or where a `Ctrl+g` / `Ctrl+t`
             // step set it): the match the user saw is the match they get, and
@@ -7710,7 +7721,7 @@ impl Editor {
                 self.set_status(format!("Pattern not found: {}", pattern));
             }
         } else {
-            self.mode = Mode::Normal;
+            self.close_search_prompt();
             self.set_status("No previous search pattern");
         }
         self.search.origin = None;
@@ -8795,13 +8806,8 @@ impl Editor {
 
     /// Reselect the last visual selection (gv command)
     pub fn reselect_visual(&mut self) {
-        if let Some(ref sel) = self.last_visual_selection.clone() {
-            self.visual = VisualSelection::new(sel.anchor_line, sel.anchor_col);
-            self.cursor.line = sel.cursor_line;
-            self.cursor.col = sel.cursor_col;
-            self.mode = sel.mode;
-            self.clamp_cursor();
-            self.render_damage.mark_full();
+        if let Some(selection) = self.last_visual_selection.clone() {
+            self.apply_visual_selection(&selection);
         }
     }
 
@@ -8828,7 +8834,7 @@ impl Editor {
     /// Get the current visual selection range
     /// Returns (start_line, start_col, end_line, end_col) inclusive
     pub fn get_visual_range(&self) -> (usize, usize, usize, usize) {
-        match self.mode {
+        match *self.selection_mode() {
             Mode::Visual => {
                 let (start_line, start_col, end_line, mut end_col) =
                     self.visual.get_range(self.cursor.line, self.cursor.col);
@@ -11895,6 +11901,7 @@ impl Editor {
                 .clamp(safe_top, safe_bottom),
             Motion::ScreenBottom => top
                 .saturating_add(text_rows.saturating_sub(1))
+                .min(last)
                 .saturating_sub(count.saturating_sub(1))
                 .clamp(safe_top, safe_bottom),
             _ => {
@@ -11931,10 +11938,24 @@ impl Editor {
         // Handle screen-relative motions specially
         match motion {
             Motion::ScreenTop | Motion::ScreenMiddle | Motion::ScreenBottom => {
+                let goal = self.curswant();
                 self.cursor.line = self.screen_motion_target_line(motion, count, true);
-                // Move to first non-blank
-                self.cursor.col = self.find_first_non_blank(self.cursor.line);
-                self.clamp_cursor();
+                if self.mode.is_visual() {
+                    // Like `G` below, Neovim keeps the column here.
+                    self.cursor.col = goal;
+                    self.clamp_cursor();
+                    self.desired_col = Some(self.desired_col_record(goal));
+                } else {
+                    self.cursor.col = self.find_first_non_blank(self.cursor.line);
+                    self.clamp_cursor();
+                }
+                self.scroll_to_cursor();
+            }
+            // A column past the text is the line break, a Visual position.
+            Motion::ToColumn if self.mode.is_visual() => {
+                let line_len = self.buffer().line_len(self.cursor.line);
+                self.cursor.col = count.saturating_sub(1).min(line_len);
+                self.desired_col = None;
                 self.scroll_to_cursor();
             }
             Motion::DisplayLineDown => {
@@ -11947,6 +11968,9 @@ impl Editor {
                 self.move_to_display_line_position(DisplayLineTarget::Start);
             }
             Motion::DisplayLineEnd => {
+                if count > 1 {
+                    self.move_display_lines(true, count - 1);
+                }
                 self.move_to_display_line_position(DisplayLineTarget::End);
             }
             Motion::DisplayLineFirstNonBlank => {
@@ -11992,17 +12016,10 @@ impl Editor {
                             motion,
                             Motion::FileStart | Motion::FileEnd | Motion::GotoLine(_)
                         );
-                let goal = match self.desired_col {
-                    Some(desired)
-                        if vertical
-                            && desired.at == self.cursor
-                            && desired.buffer_idx == self.current_buffer_idx
-                            && desired.buffer_version
-                                == self.buffers[self.current_buffer_idx].version() =>
-                    {
-                        desired.goal
-                    }
-                    _ => self.cursor.col,
+                let goal = if vertical {
+                    self.curswant()
+                } else {
+                    self.cursor.col
                 };
                 // Use standard motion handling
                 if let Some((new_line, new_col)) = apply_motion(
@@ -12039,6 +12056,21 @@ impl Editor {
                     }
                 }
             }
+        }
+    }
+
+    /// The column vertical motions aim for.
+    fn curswant(&self) -> usize {
+        match self.desired_col {
+            Some(desired)
+                if desired.at == self.cursor
+                    && desired.buffer_idx == self.current_buffer_idx
+                    && desired.buffer_version
+                        == self.buffers[self.current_buffer_idx].version() =>
+            {
+                desired.goal
+            }
+            _ => self.cursor.col,
         }
     }
 
@@ -12373,20 +12405,7 @@ impl Editor {
 
     fn move_display_lines(&mut self, down: bool, count: usize) {
         if !self.settings.editor.wrap || self.effective_wrap_width() == 0 {
-            let fallback = if down { Motion::Down } else { Motion::Up };
-            if let Some((new_line, new_col)) = apply_motion(
-                &self.buffers[self.current_buffer_idx],
-                fallback,
-                self.cursor.line,
-                self.cursor.col,
-                count,
-                self.active_pane_text_rows(),
-            ) {
-                self.cursor.line = new_line;
-                self.cursor.col = new_col;
-                self.clamp_cursor();
-                self.scroll_to_cursor();
-            }
+            self.apply_motion(if down { Motion::Down } else { Motion::Up }, count);
             return;
         }
 
@@ -12488,7 +12507,7 @@ impl Editor {
             // the target depends on the pane's text width.
             if let DisplayLineTarget::Middle = target {
                 self.cursor.col = self.h_offset + self.text_area_width() / 2;
-                self.clamp_cursor();
+                self.clamp_screen_column();
                 self.scroll_to_cursor();
                 return;
             }
@@ -12508,8 +12527,13 @@ impl Editor {
                 self.text_rows(),
             ) {
                 self.cursor.line = new_line;
-                self.cursor.col = new_col;
-                self.clamp_cursor();
+                self.cursor.col = if matches!(target, DisplayLineTarget::End) {
+                    // Past the text: `g$` takes the line break in Visual mode.
+                    self.buffer().line_len(new_line)
+                } else {
+                    new_col
+                };
+                self.clamp_screen_column();
                 self.scroll_to_cursor();
             }
             return;
@@ -12529,8 +12553,11 @@ impl Editor {
             Self::display_segment_for_col(&current_text, &segments, self.cursor.col, tab_width);
         let segment = segments[segment_idx];
 
+        let line_len = self.buffer().line_len(current_line);
+        let last_segment = segment_idx + 1 == segments.len();
         self.cursor.col = match target {
             DisplayLineTarget::Start => segment.start_col,
+            DisplayLineTarget::End if last_segment && self.mode.is_visual() => line_len,
             DisplayLineTarget::End => segment.end_col.saturating_sub(1),
             DisplayLineTarget::FirstNonBlank => {
                 Self::display_line_first_non_blank_col(&current_text, segment, tab_width)
@@ -12541,8 +12568,18 @@ impl Editor {
                 Self::display_col_to_buffer_col(&current_text, segment, wrap_width / 2, tab_width)
             }
         };
-        self.clamp_cursor();
+        self.clamp_screen_column();
         self.scroll_to_cursor();
+    }
+
+    /// `clamp_cursor`, keeping the line break as a Visual position.
+    fn clamp_screen_column(&mut self) {
+        if self.mode.is_visual() {
+            let line_len = self.buffer().line_len(self.cursor.line);
+            self.cursor.col = self.cursor.col.min(line_len);
+        } else {
+            self.clamp_cursor();
+        }
     }
 
     fn display_line_first_non_blank_col(

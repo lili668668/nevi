@@ -44,31 +44,60 @@ pub(crate) fn repeat_last_change(editor: &mut Editor, count: Option<usize>) {
     };
 
     editor.dot_repeat.begin_replay();
-    replay_keys(editor, &keys, 1);
+    replay_keys(editor, &keys, 1, None);
     editor.dot_repeat.end_replay();
 }
 
 /// Play a macro from a register.
 pub(crate) fn play_macro(editor: &mut Editor, register: char, count: usize) {
+    if let Some(keys) = take_macro(editor, register) {
+        replay_keys(editor, &keys, count, None);
+    }
+}
+
+/// Play a macro once on each of the lines, from column 0, as Vim's
+/// `:{range}normal! @{register}` does.
+pub(crate) fn play_macro_on_lines(editor: &mut Editor, register: char, first: usize, last: usize) {
+    if let Some(keys) = take_macro(editor, register) {
+        // Where `u` returns to.
+        editor.cursor.line = first;
+        editor.cursor.col = 0;
+        replay_keys(editor, &keys, last - first + 1, Some(first));
+    }
+}
+
+/// The keys of a macro about to be played, which `@@` then repeats.
+fn take_macro(editor: &mut Editor, register: char) -> Option<Vec<KeyEvent>> {
     let Some(keys) = editor.macros.get_macro(register).cloned() else {
         editor.set_status(&format!("Macro @{} not recorded", register));
-        return;
+        return None;
     };
 
     if keys.is_empty() {
         editor.set_status(&format!("Macro @{} is empty", register));
-        return;
+        return None;
     }
 
-    // Set this as the last executed macro for @@
     editor.macros.set_last_executed(register);
+    Some(keys)
+}
 
-    replay_keys(editor, &keys, count);
+/// `:normal` leaves no mode or command unfinished for the next line.
+fn abandon_unfinished_command(editor: &mut Editor) {
+    editor.input_state.reset();
+    editor.pending_insert_normal_once = false;
+    match editor.mode {
+        Mode::Insert | Mode::Replace => editor.enter_normal_mode(),
+        Mode::Visual | Mode::VisualLine | Mode::VisualBlock => editor.exit_visual_mode(),
+        Mode::Search => editor.exit_search_mode(),
+        _ => {}
+    }
 }
 
 /// Run `keys` `count` times as one compound undo group, so a single `u`
-/// reverts the whole playback like Vim.
-fn replay_keys(editor: &mut Editor, keys: &[KeyEvent], count: usize) {
+/// reverts the whole playback like Vim. With `first_line`, each run starts on
+/// the next line down from there.
+fn replay_keys(editor: &mut Editor, keys: &[KeyEvent], count: usize, first_line: Option<usize>) {
     if editor.replay.depth == MAX_REPLAY_DEPTH {
         editor.replay.aborted = true;
         return;
@@ -81,12 +110,22 @@ fn replay_keys(editor: &mut Editor, keys: &[KeyEvent], count: usize) {
         .undo_stack
         .begin_compound_group(editor.cursor.line, editor.cursor.col);
 
-    'playback: for _ in 0..count {
+    'playback: for run in 0..count {
+        if let Some(first) = first_line {
+            if first + run >= editor.buffer().addressable_line_count() {
+                break;
+            }
+            editor.cursor.line = first + run;
+            editor.cursor.col = 0;
+        }
         for &key in keys {
             handle_key(editor, key);
             if editor.replay.aborted {
                 break 'playback;
             }
+        }
+        if first_line.is_some() {
+            abandon_unfinished_command(editor);
         }
     }
 

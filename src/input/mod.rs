@@ -498,6 +498,33 @@ impl InputState {
             || self.pending_play_macro
     }
 
+    /// A prefix (`g`, `z`, `m`, Ctrl-W, ...) is waiting for its second key.
+    pub fn has_pending_prefix(&self) -> bool {
+        self.partial_key.is_some()
+            || self.pending_window_cmd
+            || self.pending_set_mark
+            || self.pending_goto_mark_line
+            || self.pending_goto_mark_exact
+            || self.pending_record_macro
+            || self.pending_play_macro
+    }
+
+    /// The next key is an argument of the command being typed, not a command.
+    pub fn is_awaiting_key(&self) -> bool {
+        self.has_pending_prefix()
+            || self.pending_text_object.is_some()
+            || self.pending_find_char.is_some()
+            || self.pending_register_select
+            || self.pending_replace
+            || self.pending_surround_delete
+            || self.pending_surround_change.is_some()
+            || self.surround_add_object.is_some()
+            || self.surround_add_motion.is_some()
+            || self.surround_add_line
+            || self.pending_visual_surround
+            || self.pending_visual_replace
+    }
+
     /// Reset input state (preserves last_find_char for ; and , repeats)
     pub fn reset(&mut self) {
         self.count = None;

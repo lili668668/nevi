@@ -18,6 +18,7 @@ mod hover;
 mod lsp_pickers;
 mod save_commands;
 mod session;
+mod visual_keys;
 pub use hover::scroll_hover;
 use session::{HangupProbe, ScreenTarget};
 pub use session::{
@@ -295,7 +296,7 @@ impl<'a> RenderLineContextFactory<'a> {
     ) -> Self {
         Self {
             visual_range,
-            mode: &editor.mode,
+            mode: editor.selection_mode(),
             search_matches: &editor.search_matches,
             // Found once per frame; matches are already limited to the view.
             current_search_match: editor.search_matches.iter().copied().find(
@@ -1753,7 +1754,7 @@ impl Terminal {
             || !editor.leader_popup_items().is_empty()
             || editor.command_line.popup_mode != CommandPopupMode::None
             || !editor.search_matches.is_empty()
-            || editor.mode.is_visual()
+            || editor.selection_mode().is_visual()
             || editor.dashboard_active()
     }
 
@@ -2121,7 +2122,7 @@ impl Terminal {
         let line_num_width = line_count.to_string().len().max(3);
 
         // Get visual selection range if in visual mode and this is active pane
-        let visual_range = if is_active && editor.mode.is_visual() {
+        let visual_range = if is_active && editor.selection_mode().is_visual() {
             Some(editor.get_visual_range())
         } else {
             None
@@ -6958,10 +6959,9 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
 
     // Handle macro recording
     if editor.macros.is_recording() {
-        // Check if 'q' is pressed in Normal mode to stop recording
-        if editor.mode == Mode::Normal
-            && key.code == KeyCode::Char('q')
+        if key.code == KeyCode::Char('q')
             && key.modifiers == KeyModifiers::NONE
+            && q_stops_recording(editor, key)
         {
             editor.macros.stop_recording();
             editor.set_status("Recording stopped");
@@ -7039,6 +7039,14 @@ fn settle_insert_normal_once(editor: &mut Editor) {
     } else {
         editor.pending_insert_normal_once = false;
     }
+}
+
+/// `q` ends a recording in Normal and Visual mode, unless a command is waiting
+/// for that very key (`fq`, `rq`) or Visual mode maps it.
+fn q_stops_recording(editor: &Editor, key: KeyEvent) -> bool {
+    let command_mode = editor.mode == Mode::Normal
+        || editor.mode.is_visual() && editor.keymap.get_visual_mapping(key).is_none();
+    command_mode && editor.leader_sequence.is_none() && !editor.input_state.is_awaiting_key()
 }
 
 fn starts_recorded_command(editor: &Editor) -> bool {
@@ -7194,7 +7202,12 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
 
     let register_before_action = editor.input_state.selected_register;
     let action = editor.input_state.process_normal_key(key);
+    run_normal_action(editor, action, register_before_action);
+}
 
+/// Carry out a command `process_normal_key` parsed. Visual mode shares the
+/// ones that mean the same there.
+fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_action: Option<char>) {
     match action {
         KeyAction::Pending => {
             // Key was consumed, waiting for more input
@@ -9148,8 +9161,11 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     // r{char}: any other key cancels, like Vim.
     if editor.input_state.pending_visual_replace {
         editor.input_state.pending_visual_replace = false;
-        if let KeyCode::Char(c) = key.code {
-            editor.replace_visual_selection(c);
+        match (key.modifiers, key.code) {
+            (KeyModifiers::CONTROL, KeyCode::Char('c')) => editor.exit_visual_mode(),
+            (KeyModifiers::CONTROL, KeyCode::Char('[')) => {}
+            (_, KeyCode::Char(c)) => editor.replace_visual_selection(c),
+            _ => {}
         }
         return;
     }
@@ -9169,44 +9185,9 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         return;
     }
 
-    // Handle g-prefixed keys (after g was pressed): gc, gu, gU, g~, gJ, gg
-    let mut after_g = false;
-    if editor.input_state.pending_comment {
-        editor.input_state.pending_comment = false;
-        after_g = true;
-        let g_count = editor.input_state.count.take();
-        let case_op = match key.code {
-            KeyCode::Char('u') => Some(crate::input::CaseOperator::Lowercase),
-            KeyCode::Char('U') => Some(crate::input::CaseOperator::Uppercase),
-            KeyCode::Char('~') => Some(crate::input::CaseOperator::ToggleCase),
-            _ => None,
-        };
-        if let Some(op) = case_op {
-            editor.case_visual(op);
-            return;
-        }
-        if matches!(key.code, KeyCode::Char('J')) {
-            editor.join_visual(false);
-            return;
-        }
-        if matches!(key.code, KeyCode::Char('c')) {
-            // gc in visual mode - toggle comments on selection
-            let (start_line, _, end_line, _) = editor.get_visual_range();
-            let (first, last) = if start_line <= end_line {
-                (start_line, end_line)
-            } else {
-                (end_line, start_line)
-            };
-            editor.toggle_comment_lines(first, last);
-            editor.enter_normal_mode();
-            return;
-        }
-        // If not 'c', fall through to normal handling (e.g., gg)
-        if matches!(key.code, KeyCode::Char('g')) {
-            let motion = g_count.map_or(Motion::FileStart, Motion::GotoLine);
-            editor.apply_motion(motion, 1);
-            return;
-        }
+    if editor.input_state.has_pending_prefix() {
+        visual_keys::handle_pending_prefix(editor, key);
+        return;
     }
 
     // Handle text object selection (after i or a was pressed)
@@ -9260,6 +9241,14 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         editor.input_state.accumulate_count(digit);
         return;
     }
+    // <Del> takes the last digit off a count, as in Normal mode.
+    if key.modifiers == KeyModifiers::NONE
+        && key.code == KeyCode::Delete
+        && let Some(count) = editor.input_state.count
+    {
+        editor.input_state.count = Some(count / 10).filter(|&count| count > 0);
+        return;
+    }
     let key = shift_arrow_as_page_key(key);
     let max_count = editor.buffer().len_chars().saturating_add(1);
     let typed_count = editor.input_state.count.take();
@@ -9304,7 +9293,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         }
 
         // Operators
-        (KeyModifiers::NONE, KeyCode::Char('d')) | (KeyModifiers::NONE, KeyCode::Char('x')) => {
+        (KeyModifiers::NONE, KeyCode::Char('d' | 'x') | KeyCode::Delete) => {
             editor.visual_delete();
         }
         (KeyModifiers::SHIFT, KeyCode::Char('D')) | (KeyModifiers::NONE, KeyCode::Char('D')) => {
@@ -9409,29 +9398,25 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.apply_motion(motion, 1);
         }
 
-        // `gf`, `g;` and `g,` are other Vim commands, not finds.
-        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('f' | 'F' | 't' | 'T'))
-            if !after_g =>
-        {
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('f' | 'F' | 't' | 'T')) => {
             if let KeyCode::Char(c) = key.code {
                 editor.input_state.pending_find_char = FindCharType::from_key(c);
                 editor.input_state.count = explicit_count;
             }
         }
-        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(repeat @ (';' | ',')))
-            if !after_g =>
-        {
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(repeat @ (';' | ','))) => {
             if let Some(motion) = editor.input_state.repeat_find_motion(repeat == ',') {
                 editor.apply_motion(motion, count);
             }
         }
 
-        // File motions and gc for comment toggle
-        (KeyModifiers::NONE, KeyCode::Char('g')) => {
-            // Set pending_comment flag for gc sequence in visual mode
-            editor.input_state.pending_comment = true;
-            editor.input_state.count = explicit_count;
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(' ')) => {
+            editor.move_across_lines(true, count);
         }
+        (KeyModifiers::NONE, KeyCode::Backspace) => {
+            editor.move_across_lines(false, count);
+        }
+
         (KeyModifiers::SHIFT, KeyCode::Char('G')) => {
             let motion = explicit_count.map_or(Motion::FileEnd, Motion::GotoLine);
             editor.apply_motion(motion, 1);
@@ -9534,6 +9519,11 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.search_visual_selection(crate::editor::SearchDirection::Backward, count);
         }
 
+        _ if visual_keys::is_parsed_key(key) => {
+            editor.input_state.count = typed_count;
+            visual_keys::handle_parsed_key(editor, key);
+        }
+
         _ => {}
     }
 }
@@ -9550,10 +9540,18 @@ fn execute_visual_keymap_action(editor: &mut Editor, action: &LeaderAction) {
                 return;
             }
             for key in keys {
-                if !editor.mode.is_visual() || editor.remap.aborted() {
+                if editor.remap.aborted() {
                     break;
                 }
-                handle_visual_mode(editor, *key);
+                match editor.mode {
+                    Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
+                        handle_visual_mode(editor, *key);
+                    }
+                    Mode::Search if editor.selection_mode().is_visual() => {
+                        handle_search_mode(editor, *key);
+                    }
+                    _ => break,
+                }
             }
             crate::remap::finish(editor);
         }
@@ -11352,6 +11350,7 @@ mod tests {
     mod transparent;
     mod viewport_rendering;
     mod visual_find;
+    mod visual_keys;
     mod zero_size;
 
     use super::{

@@ -133,6 +133,11 @@ impl Editor {
     /// insert mode stays insert. The view never scrolls (mouse positioning
     /// ignores 'scrolloff'), so only the cursor and pane mirror change.
     pub fn click_at(&mut self, pane_idx: usize, screen_col: u16, screen_row: u16) {
+        // A click would move the end of the selection the prompt is extending;
+        // Neovim ignores it there.
+        if self.mode == Mode::Search && self.selection_mode().is_visual() {
+            return;
+        }
         if self.mode == Mode::Normal && self.pending_insert_normal_once {
             self.pending_insert_normal_once = false;
             self.enter_insert_mode();

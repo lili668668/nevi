@@ -16,6 +16,7 @@ mod search_cases;
 mod text_object_cases;
 mod viewport_cases;
 mod visual_cases;
+mod visual_prefix_cases;
 
 use editing_cases::EDITING_CASES;
 use increment_cases::INCREMENT_CASES;
@@ -28,6 +29,7 @@ use search_cases::SEARCH_CASES;
 use text_object_cases::TEXT_OBJECT_CASES;
 use viewport_cases::VIEWPORT_CASES;
 use visual_cases::VISUAL_CASES;
+use visual_prefix_cases::VISUAL_PREFIX_CASES;
 
 #[derive(Debug, Clone, Copy)]
 struct OracleCase {
@@ -1299,8 +1301,6 @@ const MOTION_CASES: &[OracleCase] = &[
     // Wrapped-segment landings can't be oracle-compared (Nevi's text area
     // is narrower than headless nvim's window, so wrap points differ); the
     // wrap-enabled short-line cases below pin the wrap-mode code path.
-    // Note: cases use uniform line lengths because Nevi's gj/gk do not yet
-    // keep the preferred column across short lines like j/k do.
     OracleCase {
         name: "display line down without wrap",
         initial_text: "alpha\nbeta\ngamma\n",
@@ -1315,6 +1315,36 @@ const MOTION_CASES: &[OracleCase] = &[
         name: "counted display line down without wrap",
         initial_text: "alpha\nbeta\ngamma\ndelta\n",
         keys: "3gj",
+    },
+    OracleCase {
+        name: "display line down keeps the column across a short line",
+        initial_text: "alpha beta\nab\nalpha beta\n",
+        keys: "6lgjgj",
+    },
+    OracleCase {
+        name: "counted display line end without wrap goes down lines",
+        initial_text: "alpha beta\nsecond line\nthird\n",
+        keys: "2g$",
+    },
+    OracleCase {
+        name: "ge from inside a word goes to the previous word",
+        initial_text: "alpha beta gamma\n",
+        keys: "wwllge",
+    },
+    OracleCase {
+        name: "counted ge crosses punctuation words",
+        initial_text: "foo.bar(baz) qux\n",
+        keys: "$5ge",
+    },
+    OracleCase {
+        name: "counted gE crosses WORDS",
+        initial_text: "foo.bar(baz) qux\n",
+        keys: "$2gE",
+    },
+    OracleCase {
+        name: "counted L counts up from the last line of a short file",
+        initial_text: "alpha\nbeta\ngamma\ndelta\n",
+        keys: "2L",
     },
     OracleCase {
         name: "display line start without wrap",
@@ -1415,6 +1445,16 @@ const WRAP_ENABLED_CASES: &[OracleCase] = &[
         keys: "g$",
     },
     OracleCase {
+        name: "wrap enabled visual display line down",
+        initial_text: "alpha\nbeta\ngamma\n",
+        keys: "llvgjd",
+    },
+    OracleCase {
+        name: "wrap enabled visual display line end",
+        initial_text: "alpha beta\ngamma\n",
+        keys: "vg$d",
+    },
+    OracleCase {
         name: "wrap enabled far jump down centers the cursor line",
         initial_text: SCREEN_POSITION_TEXT,
         keys: "50G",
@@ -1496,6 +1536,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "visual",
         cases: VISUAL_CASES,
+    },
+    OracleCategory {
+        name: "visual-prefix",
+        cases: VISUAL_PREFIX_CASES,
     },
 ];
 

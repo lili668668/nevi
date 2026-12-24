@@ -514,6 +514,25 @@ Moving the cursor cancels that restoration and counted replay history.
 | `f{char}` / `F{char}` | Extend the selection to the next / previous {char} on the current line |
 | `t{char}` / `T{char}` | Extend the selection to just before / after the next / previous {char} on the current line |
 | `;` / `,` | Repeat the last `f`/`F`/`t`/`T` in the same / opposite direction, also one made in Normal mode |
+| `ge` / `gE` | Extend the selection back to the end of the previous word / WORD |
+| `g_` / `gM` / `go` | Extend the selection to the last non-blank, the middle of the line's text, or byte {n} of the file |
+| `gj` / `gk` | Extend the selection down / up a screen line, keeping the column |
+| `g0` / `g^` / `g$` / `gm` | Extend the selection to the start, first non-blank, end or middle of the screen line |
+| `H` / `M` / `L` | Extend the selection to the top, middle or bottom of the screen, keeping the column |
+| `(` / `)` | Extend the selection to the previous / next sentence |
+| `\|` | Extend the selection to column {n} |
+| `Enter` / `+` / `-` | Extend the selection to the first nonblank of the next / next / previous line |
+| `Space` / `Backspace` | Extend the selection right / left, wrapping across lines |
+| `/` / `?` | Search and extend the selection to the match; `Esc` in the prompt brings the old selection back |
+| `n` / `N` | Extend the selection to the next / previous match |
+| `[[` / `]]` / `][` / `[]` | Extend the selection to a section start or end |
+| `[{` / `]}` / `[(` / `])` | Extend the selection to an unmatched brace or parenthesis |
+| `[m` / `]m` / `[M` / `]M` | Extend the selection to a method/function start or end |
+| `m{a-z}` / `m{A-Z}` | Set a mark at the cursor, keeping the selection |
+| `'{mark}` / `` `{mark} `` | Extend the selection to a mark; a mark in another file ends Visual mode first |
+| `zz` / `zt` / `zb` | Scroll the cursor line to the center, top or bottom; a count moves the selection end to that line first |
+| `z.` / `z-` / `z<CR>` | The same as `zz` / `zb` / `zt`, then move to the first nonblank |
+| `zh` / `zl` / `zH` / `zL` / `zs` / `ze` | Scroll the view sideways (wrap off) |
 | `d` | Delete selection |
 | `D` | Delete selected lines (or from block left edge to line end in block mode) |
 | `X` | Delete selected lines (or block in block mode) |
@@ -528,6 +547,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `u` / `U` | Lowercase / uppercase selection |
 | `gu` / `gU` / `g~` | Lowercase / uppercase / toggle case of selection |
 | `r{char}` | Replace every selected character with {char} |
+| `Del` | Delete selection; after a count it drops the last digit |
 | `J` / `gJ` | Join the selected lines with / without spaces, at least two |
 | `=` | Re-indent the selected lines |
 | `*` / `#` | Search forward / backward for the selected text |
@@ -539,7 +559,12 @@ Moving the cursor cancels that restoration and counted replay history.
 | `<` | Dedent selection |
 | `gc` | Toggle comment on selection |
 | `S{char}` | Surround selection with character |
-| `gv` | Reselect last visual selection (from normal mode) |
+| `q{a-z}` / `q` | Start / stop recording a macro |
+| `@{a-z}` / `@@` / `Q` | Replay a macro, extending the selection; in linewise Visual mode the macro runs once on each selected line instead |
+| `Ctrl+w {key}` | Window commands. Moving to a window on the same buffer keeps the selection; splitting, closing, or reaching another buffer ends Visual mode |
+| `gv` | Reselect the last selection; in Visual mode, swap the current selection with it |
+
+Any other key after `g`, `z`, `Z`, `[`, `]` or another two-key prefix does nothing, and Visual mode stays active.
 
 ---
 

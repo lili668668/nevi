@@ -1348,69 +1348,41 @@ fn find_word_end_backward(
     col: usize,
     big_word: bool,
 ) -> Option<(usize, usize)> {
-    let mut l = line;
-    let mut c = col;
-
-    // Move back one character to start
-    if c == 0 {
-        if l == 0 {
-            return Some((0, 0));
-        }
-        l -= 1;
-        c = buffer.line_len(l).saturating_sub(1);
-    } else {
-        c -= 1;
-    }
-
-    // Phase 1: Skip whitespace going backward (and newlines)
-    loop {
-        if let Some(ch) = buffer.char_at(l, c) {
-            if ch.is_whitespace() && ch != '\n' {
-                if c == 0 {
-                    if l == 0 {
-                        return Some((0, 0));
-                    }
-                    l -= 1;
-                    c = buffer.line_len(l).saturating_sub(1);
-                } else {
-                    c -= 1;
-                }
-            } else if ch == '\n' || buffer.line_len(l) == 0 {
-                if l == 0 {
-                    return Some((0, 0));
-                }
-                l -= 1;
-                c = buffer.line_len(l).saturating_sub(1);
-            } else {
-                break;
-            }
+    // Vim's bck_end_word: leave the word under the cursor, then skip blanks.
+    // An empty line counts as a word, a line break as a blank.
+    let class = |(line, col): (usize, usize)| match buffer.char_at(line, col) {
+        Some(ch) if ch != '\n' => match classify_char(ch) {
+            CharClass::Keyword if big_word => CharClass::Word,
+            class => class,
+        },
+        _ => CharClass::Whitespace,
+    };
+    let previous = |(line, col): (usize, usize)| {
+        if col > 0 {
+            Some((line, col - 1))
         } else {
-            if l == 0 {
-                return Some((0, 0));
-            }
-            l -= 1;
-            c = buffer.line_len(l).saturating_sub(1);
+            line.checked_sub(1)
+                .map(|above| (above, buffer.line_len(above)))
         }
+    };
+
+    let start = class((line, col));
+    let Some(mut position) = previous((line, col)) else {
+        return Some((0, 0));
+    };
+    while start != CharClass::Whitespace && class(position) == start {
+        let Some(before) = previous(position) else {
+            return Some((0, 0));
+        };
+        position = before;
     }
-
-    // For gE (big_word), we're done - we landed on the last non-whitespace char
-    if big_word {
-        return Some((l, c));
+    while class(position) == CharClass::Whitespace && buffer.line_len(position.0) > 0 {
+        let Some(before) = previous(position) else {
+            return Some((0, 0));
+        };
+        position = before;
     }
-
-    // For ge, we need to check if we're on a word char or keyword char
-    // and potentially skip to the end of that class
-    let _target_class = buffer.char_at(l, c).map(|ch| classify_char(ch))?;
-
-    // We're at the end of some word/keyword sequence
-    // Now skip backward through same-class characters to find where we should land
-    // Actually, for ge, we want to land at the END of the previous word,
-    // so if we skipped whitespace and landed on a char, we're already there
-    // unless we started inside a word and need to skip to the previous word
-
-    // Check if we need to skip backward through same-class chars
-    // to get to the previous word's end (in case we were at the start of a word)
-    Some((l, c))
+    Some(position)
 }
 
 #[cfg(test)]

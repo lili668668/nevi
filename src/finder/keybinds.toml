@@ -1957,6 +1957,377 @@ desc = "Extend selection half a page up"
 status = "implemented"
 vim_default = true
 
+[[visual.movement]]
+key = "ge"
+action = "word_end_backward"
+desc = "Extend selection to previous word end"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "gE"
+action = "word_end_backward_big"
+desc = "Extend selection to previous WORD end"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "g_"
+action = "last_non_blank"
+desc = "Extend selection to last non-blank character"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "gM"
+action = "middle_of_line"
+desc = "Extend selection to middle of the line's text"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "go"
+action = "goto_byte"
+desc = "Extend selection to byte [count] of the file"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "gj"
+action = "display_line_down"
+desc = "Extend selection down a screen line"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "gk"
+action = "display_line_up"
+desc = "Extend selection up a screen line"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "g0"
+action = "display_line_start"
+desc = "Extend selection to start of screen line"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "g^"
+action = "display_line_first_non_blank"
+desc = "Extend selection to first non-blank of screen line"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "g$"
+action = "display_line_end"
+desc = "Extend selection to end of screen line"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "gm"
+action = "middle_of_screen_line"
+desc = "Extend selection to middle of screen line"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "H"
+action = "screen_top"
+desc = "Extend selection to top of screen"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "M"
+action = "screen_middle"
+desc = "Extend selection to middle of screen"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "L"
+action = "screen_bottom"
+desc = "Extend selection to bottom of screen"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "("
+action = "sentence_backward"
+desc = "Extend selection to previous sentence"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = ")"
+action = "sentence_forward"
+desc = "Extend selection to next sentence"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "|"
+action = "to_column"
+desc = "Extend selection to column [count]"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<CR>"
+action = "next_line_first_non_blank"
+desc = "Extend selection to first non-blank of next line"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "+"
+action = "next_line_first_non_blank"
+desc = "Extend selection down to first non-blank"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "-"
+action = "prev_line_first_non_blank"
+desc = "Extend selection up to first non-blank"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<Space>"
+action = "right_wrap"
+desc = "Extend selection right, wrapping across lines"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<BS>"
+action = "left_wrap"
+desc = "Extend selection left, wrapping across lines"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "/"
+action = "search_forward"
+desc = "Extend selection with a forward search"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "?"
+action = "search_backward"
+desc = "Extend selection with a backward search"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "n"
+action = "search_next"
+desc = "Extend selection to next match"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "N"
+action = "search_prev"
+desc = "Extend selection to previous match"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "[["
+action = "section_backward"
+desc = "Extend selection to previous section start"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "]]"
+action = "section_forward"
+desc = "Extend selection to next section start"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "]["
+action = "section_end_forward"
+desc = "Extend selection to next section end"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "[]"
+action = "section_end_backward"
+desc = "Extend selection to previous section end"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "[{"
+action = "unmatched_open_brace"
+desc = "Extend selection to previous unmatched {"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "]}"
+action = "unmatched_close_brace"
+desc = "Extend selection to next unmatched }"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "[("
+action = "unmatched_open_paren"
+desc = "Extend selection to previous unmatched ("
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "])"
+action = "unmatched_close_paren"
+desc = "Extend selection to next unmatched )"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "[m"
+action = "method_start_backward"
+desc = "Extend selection to previous method start"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "]m"
+action = "method_start_forward"
+desc = "Extend selection to next method start"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "[M"
+action = "method_end_backward"
+desc = "Extend selection to previous method end"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "]M"
+action = "method_end_forward"
+desc = "Extend selection to next method end"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "m{a-z}"
+action = "set_mark"
+desc = "Set a mark, keeping the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "'{mark}"
+action = "jump_mark_line"
+desc = "Extend selection to the line of a mark"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "`{mark}"
+action = "jump_mark_exact"
+desc = "Extend selection to a mark"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "zz"
+action = "center_cursor"
+desc = "Center cursor line, keeping the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "zt"
+action = "cursor_to_top"
+desc = "Cursor line to top, keeping the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "zb"
+action = "cursor_to_bottom"
+desc = "Cursor line to bottom, keeping the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "z."
+action = "cursor_to_center_first_non_blank"
+desc = "Center cursor line, move to first non-blank"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "z<CR>"
+action = "cursor_to_top_first_non_blank"
+desc = "Cursor line to top, move to first non-blank"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "z-"
+action = "cursor_to_bottom_first_non_blank"
+desc = "Cursor line to bottom, move to first non-blank"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "zh"
+action = "scroll_columns_left"
+desc = "Scroll view left, keeping the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "zl"
+action = "scroll_columns_right"
+desc = "Scroll view right, keeping the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "zH"
+action = "scroll_half_screen_left"
+desc = "Scroll view half a screen left"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "zL"
+action = "scroll_half_screen_right"
+desc = "Scroll view half a screen right"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "zs"
+action = "scroll_cursor_to_screen_start"
+desc = "Scroll cursor to left edge"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "ze"
+action = "scroll_cursor_to_screen_end"
+desc = "Scroll cursor to right edge"
+status = "implemented"
+vim_default = true
+
 [[visual.editing]]
 key = "<Esc>"
 action = "exit_visual"
@@ -2158,6 +2529,62 @@ vim_default = true
 key = "A"
 action = "visual_block_append"
 desc = "Append after each selected block line"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "gv"
+action = "swap_visual_selection"
+desc = "Swap with the previous selection"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "<Del>"
+action = "delete_selection"
+desc = "Delete selection, or drop the last digit of a count"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "q{a-z}"
+action = "record_macro"
+desc = "Record macro into register"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "q"
+action = "stop_recording"
+desc = "Stop recording"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "@{a-z}"
+action = "play_macro"
+desc = "Replay macro (on each line in linewise Visual mode)"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "@@"
+action = "replay_last_macro"
+desc = "Repeat last macro"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "Q"
+action = "replay_last_recorded_macro"
+desc = "Replay last recorded macro"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "<C-w>{key}"
+action = "window_command"
+desc = "Window command; the selection follows on the same buffer"
 status = "implemented"
 vim_default = true
 
