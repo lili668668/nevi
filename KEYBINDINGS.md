@@ -203,6 +203,23 @@ The mouse works like nvim's `mouse=nvi` (on by default). Turn it off with
 | Wheel in finder | Scroll the preview pane |
 | Wheel in markdown preview | Scroll the preview |
 
+A left click while a command is half typed works like Neovim:
+
+- After an operator (`d`, `c`, `y`, `>`, `<`, `=`, `gc`, `gu`, `gU`, `g~`), the
+  operator runs from the cursor to the clicked character, which is not included;
+  a click past the end of a line takes the rest of it. `"{register}` applies and
+  a count does not. One `u` undoes it, and `.` still repeats the change before it.
+- A command waiting for a key, such as `r`, `f`, `df`, `di`, `ds`, `"`, `m`,
+  `z`, `Ctrl+w`, or `i` in Visual mode, is cancelled. The cursor, mode and
+  selection stay as they were.
+- A count, a register, a leader sequence, or a `g`, `[` or `]` with no operator
+  is dropped, and the click works as usual.
+
+With an operator pending, a click in another window, on the explorer or on the
+status line cancels it and then does what a click there normally does. Macros do
+not record the click; a command it finished or cancelled is left out, and text
+typed after a clicked `c` is recorded as inserted text.
+
 While the mouse is captured, use your terminal's bypass modifier for native
 text selection and scrollback: Option on iTerm2, Shift on most others.
 

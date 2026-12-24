@@ -984,15 +984,23 @@ fn main() -> anyhow::Result<()> {
                                     last_input_at = Some(Instant::now());
                                 }
                             }
-                            let more_input = finish_input_batch_event(
-                                &terminal,
-                                &mut events_processed,
-                                max_key_events_per_frame,
-                            );
-                            if !or_shut_down!('main_loop, loop_error, more_input) {
-                                break;
+                            // A click can finish an operator; that edit
+                            // takes the same bookkeeping as a typed one.
+                            if editor.buffer().id() == prev_buffer
+                                && editor.buffer().version() != prev_version
+                            {
+                                None
+                            } else {
+                                let more_input = finish_input_batch_event(
+                                    &terminal,
+                                    &mut events_processed,
+                                    max_key_events_per_frame,
+                                );
+                                if !or_shut_down!('main_loop, loop_error, more_input) {
+                                    break;
+                                }
+                                continue;
                             }
-                            continue;
                         }
                         EditorEvent::Paste(text) => {
                             if editor.floating_terminal.is_visible() {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::editor::RegisterContent;
 use serde_json::{Value, json};
 
 fn snapshot(editor: &Editor) -> Value {
@@ -8,6 +9,14 @@ fn snapshot(editor: &Editor) -> Value {
         "cursor": [editor.cursor.line, editor.cursor.col],
         "anchor": if editor.mode.is_visual() { json!([editor.visual.anchor_line, editor.visual.anchor_col]) } else { Value::Null },
     })
+}
+
+fn register(editor: &Editor) -> Value {
+    match editor.registers.get(None) {
+        Some(RegisterContent::Chars(text)) => json!([text, "v"]),
+        Some(RegisterContent::Lines(text)) => json!([text, "V"]),
+        _ => json!(["", "v"]),
+    }
 }
 
 #[test]
@@ -112,6 +121,78 @@ fn vim_oracle_smoke_mouse_selection_matches_neovim() {
     cases.push(json!({"name": "stationary past EOL", "text": "alpha\n",
         "actions": [["mouse", "press", 70, 0], ["mouse", "drag", 70, 0], ["mouse", "release", 70, 0]]}));
 
+    assert_matches_neovim(&cases);
+}
+
+#[test]
+#[ignore = "Requires Neovim; run with NEVI_VIM_ORACLE=1"]
+fn vim_oracle_smoke_click_during_a_command_matches_neovim() {
+    if std::env::var("NEVI_VIM_ORACLE").as_deref() != Ok("1") {
+        return;
+    }
+    let text = "alpha one\n  beta two\ngamma (three) x\n\ndelta four\n  epsilon five\n";
+    let cases: Vec<Value> = [
+        // name, keys before the click, keys half typed, column, row, keys after
+        ("delete forward", "2Gw", "d", 3, 4, ""),
+        ("delete backward", "5Gw", "d", 3, 0, ""),
+        ("delete with a count", "2Gw", "3d", 3, 4, ""),
+        ("delete into a register", "2Gw", "\"ad", 3, 4, "\"aP"),
+        ("delete and undo", "2Gw", "d", 3, 4, "u"),
+        ("change forward", "2Gw", "c", 3, 4, "Z<Esc>"),
+        ("change backward past EOL", "3G3l", "c", 30, 1, "Z<Esc>"),
+        ("change linewise", "2G", "c", 0, 4, "Z<Esc>"),
+        ("change nothing", "2Gw", "c", 2, 1, "Z<Esc>"),
+        ("yank forward", "2Gw", "y", 3, 4, ""),
+        ("yank backward", "5Gw", "y", 3, 0, ""),
+        ("yank linewise", "5G", "y", 0, 1, ""),
+        ("indent", "2Gw", ">", 3, 4, ""),
+        ("indent up to column 1", "2l", ">", 0, 3, ""),
+        ("dedent", "2Gw", "<lt>", 3, 2, ""),
+        ("lowercase", "2Gw", "gu", 3, 4, ""),
+        ("uppercase", "2Gw", "gU", 3, 4, ""),
+        ("toggle case backward", "5Gw", "g~", 3, 0, ""),
+        ("uppercase nothing in column 1", "2G", "gU", 0, 1, ""),
+        ("uppercase nothing on the first line", "", "gU", 0, 0, ""),
+        ("column 1 in the indent", "2Gw", "d", 0, 4, ""),
+        ("column 1 mid line", "3l", "d", 0, 2, ""),
+        ("column 1 after an empty line", "3l", "d", 0, 4, ""),
+        ("linewise through an empty line", "", "d", 0, 4, ""),
+        ("past EOL is inclusive", "4l", "d", 30, 0, ""),
+        ("backward past EOL", "5G2l", "d", 30, 1, ""),
+        ("empty line past EOL", "2l", "d", 30, 3, ""),
+        ("empty line first column", "2l", "d", 0, 3, ""),
+        ("below the last line", "2l", "d", 3, 12, ""),
+        ("only blanks around", "", "d", 30, 2, ""),
+        ("only blanks around an empty line", "", "d", 30, 3, ""),
+        ("yank through an empty line past EOL", "", "y", 30, 3, ""),
+        ("toggle case nothing in column 1", "3G", "g~", 0, 2, ""),
+        ("operator then g", "2Gw", "dg", 3, 4, ""),
+        ("replace swallows", "2Gw", "r", 3, 4, "x"),
+        ("find swallows", "2Gw", "f", 3, 4, "x"),
+        ("operator find swallows", "2Gw", "df", 3, 4, "x"),
+        ("text object swallows", "2Gw", "di", 3, 4, "wx"),
+        ("register name swallows", "2Gw", "\"", 3, 4, "x"),
+        ("mark swallows", "2Gw", "m", 3, 4, "x"),
+        ("window command swallows", "2Gw", "<C-w>", 3, 4, "x"),
+        ("visual replace swallows", "2Gwve", "r", 3, 4, "d"),
+        ("visual text object swallows", "2Gwv", "i", 3, 4, "d"),
+        ("visual find swallows", "2Gwv", "f", 3, 4, "d"),
+        ("count is dropped", "2Gw", "3", 3, 4, "x"),
+        ("register is dropped", "2Gw", "\"a", 3, 4, "x"),
+        ("visual count is dropped", "2Gwv", "3", 3, 4, "x"),
+        ("bracket is dropped", "2Gw", "]", 3, 4, "x"),
+        ("visual bracket is dropped", "2Gwv", "[", 3, 4, "x"),
+    ]
+    .into_iter()
+    .map(|(name, setup, pending, col, row, after)| {
+        json!({"name": name, "text": text, "register": true, "actions": [
+            ["send", setup], ["send", pending], ["click", col, row], ["key", ""], ["key", after]]})
+    })
+    .collect();
+    assert_matches_neovim(&cases);
+}
+
+fn assert_matches_neovim(cases: &[Value]) {
     let script =
         include_str!("oracle.lua").replace("__CASES__", &serde_json::to_string(&cases).unwrap());
     let unique = std::time::SystemTime::now()
@@ -143,15 +224,24 @@ fn vim_oracle_smoke_mouse_selection_matches_neovim() {
         editor.settings.editor.wrap = case["wrap"].as_bool().unwrap_or(false);
         editor.settings.editor.wrap_width = crate::config::WrapWidth::Window;
         let actions = case["actions"].as_array().unwrap();
-        assert_eq!(snapshots.len(), actions.len());
-        for (action, expected) in actions.iter().zip(snapshots) {
-            if action[0] == "key" {
+        let mut snapshots = snapshots.into_iter();
+        for action in actions {
+            if action[0] == "key" || action[0] == "send" {
                 for key in
                     crate::input::key_notation::parse_key_sequence(action[1].as_str().unwrap())
                         .unwrap()
                 {
                     handle_key(&mut editor, key);
                 }
+                if action[0] == "send" {
+                    continue;
+                }
+            } else if action[0] == "click" {
+                let col = action[1].as_u64().unwrap() as u16;
+                let row = action[2].as_u64().unwrap() as u16;
+                press(&mut editor, col, row);
+                release(&mut editor, col, row);
+                continue;
             } else {
                 let kind = match action[1].as_str().unwrap() {
                     "press" => MouseEventKind::Down(MouseButton::Left),
@@ -166,12 +256,13 @@ fn vim_oracle_smoke_mouse_selection_matches_neovim() {
                     action[3].as_u64().unwrap() as u16,
                 );
             }
-            assert_eq!(
-                snapshot(&editor),
-                expected,
-                "{} after {action}",
-                case["name"]
-            );
+            let expected = snapshots.next().expect("a snapshot per checked action");
+            let mut actual = snapshot(&editor);
+            if case["register"] == true {
+                actual["register"] = register(&editor);
+            }
+            assert_eq!(actual, expected, "{} after {action}", case["name"]);
         }
+        assert_eq!(snapshots.next(), None, "{}", case["name"]);
     }
 }

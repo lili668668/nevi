@@ -16,11 +16,13 @@ mod explorer_keys;
 mod explorer_prompt;
 mod hover;
 mod lsp_pickers;
+mod mouse_press;
 mod save_commands;
 mod session;
 mod visual_keys;
 mod visual_register;
 pub use hover::scroll_hover;
+pub(crate) use mouse_press::{PendingPress, interrupt_pending_command};
 use session::{HangupProbe, ScreenTarget};
 pub use session::{
     ShutdownSignal, SuspendOutcome, install_panic_hook, install_shutdown_signals,
@@ -6973,6 +6975,14 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
         }
         if starts_recorded_command(editor) {
             editor.macros.mark_command_start();
+        }
+        if editor.leader_sequence.is_none()
+            && editor.explorer_key_sequence.is_none()
+            && !editor.input_state.has_pending_sequence()
+            && !editor.pending_insert_register
+            && !editor.pending_insert_literal
+        {
+            editor.macros.mark_pending_start();
         }
         // Record the key (we record before processing so all keys including motions are captured)
         editor.macros.record_key(key);

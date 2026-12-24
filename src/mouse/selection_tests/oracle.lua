@@ -16,20 +16,32 @@ for _, case in ipairs(cases) do
   req('nvim_input', '<Esc><Esc>')
   req('nvim_command', 'enew!')
   req('nvim_ui_try_resize', case.width or 80, 24)
-  req('nvim_command', 'set mouse=a mousetime=0 nonumber norelativenumber signcolumn=no foldcolumn=0 scrolloff=0 tabstop=4 ' .. (case.wrap and 'wrap' or 'nowrap'))
+  req('nvim_command', 'set mouse=a mousetime=0 nonumber norelativenumber signcolumn=no foldcolumn=0 scrolloff=0 tabstop=4 shiftwidth=4 expandtab ' .. (case.wrap and 'wrap' or 'nowrap'))
   local lines = vim.split(case.text:sub(1, -2), '\n', { plain = true })
   req('nvim_buf_set_lines', 0, 0, -1, false, lines)
   req('nvim_win_set_cursor', 0, { 1, 0 })
   req('nvim_command', 'redraw')
+  req('nvim_call_function', 'setreg', { '"', '' })
+  req('nvim_call_function', 'setreg', { 'a', '' })
   local snapshots = {}
   for _, action in ipairs(case.actions) do
-    if action[1] == 'key' then
+    if action[1] == 'key' or action[1] == 'send' then
       req('nvim_input', action[2])
+    elseif action[1] == 'click' then
+      req('nvim_input_mouse', 'left', 'press', '', 0, action[3], action[2])
+      req('nvim_get_mode')
+      req('nvim_input_mouse', 'left', 'release', '', 0, action[3], action[2])
     else
       req('nvim_input_mouse', 'left', action[2], '', 0, action[4], action[3])
     end
+    -- Neovim cannot answer while a command waits for its key, and its tag
+    -- jump after `dg` stops at a prompt.
+    if action[1] == 'click' and req('nvim_get_mode').blocking then
+      req('nvim_input', '<CR>')
+    end
     -- A non-fast RPC request runs after queued input; each mouse position
     -- must be processed before sending the next, or Neovim coalesces them.
+    if action[1] == 'key' or action[1] == 'mouse' then
     snapshots[#snapshots + 1] = req('nvim_exec_lua', [[
       local cursor = vim.api.nvim_win_get_cursor(0)
       local function charcol(line, bytecol)
@@ -42,13 +54,19 @@ for _, case in ipairs(cases) do
         local pos = vim.fn.getpos('v')
         anchor = { pos[2] - 1, charcol(pos[2], pos[3] - 1) }
       end
+      local register = nil
+      if ... then
+        register = { vim.fn.getreg('"'), vim.fn.getregtype('"') }
+      end
       return {
+        register = register,
         text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n') .. '\n',
         mode = mode,
         cursor = { cursor[1] - 1, charcol(cursor[1], cursor[2]) },
         anchor = anchor,
       }
-    ]], {})
+    ]], { case.register or false })
+    end
   end
   results[#results + 1] = snapshots
 end

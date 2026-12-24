@@ -10,6 +10,8 @@ mod insert_paging;
 mod macros;
 mod marks;
 mod mouse;
+mod mouse_operator;
+pub(crate) use mouse_operator::ClickOperator;
 mod paste_text;
 mod reference_rows;
 mod register;
@@ -5397,30 +5399,42 @@ impl Editor {
                     .line_len_including_newline(end_line)
                     .saturating_sub(1);
             }
-            let original_col = self.cursor.col;
-            let text = self.get_range_text(start_line, start_col, end_line, end_col);
-
-            // Record for undo
-            self.begin_change();
-            self.record_change(Change::delete(start_line, start_col, text.clone()));
-
-            let deleted = self.delete_range(start_line, start_col, end_line, end_col);
-
-            self.undo_stack
-                .end_undo_group(self.cursor.line, self.cursor.col);
-
+            let start = (start_line, start_col);
+            let end = (end_line, end_col);
             if linewise {
+                let original_col = self.cursor.col;
+                let deleted = self.cut_span(start, end);
                 self.cursor.col = original_col;
                 self.clamp_cursor();
                 self.scroll_to_cursor();
                 self.registers
                     .delete(register, RegisterContent::Lines(deleted), false);
             } else {
-                let is_small = !deleted.contains('\n');
-                self.registers
-                    .delete(register, RegisterContent::Chars(deleted), is_small);
+                self.delete_span(start, end, register);
             }
         }
+    }
+
+    /// Delete an inclusive charwise range into a register.
+    fn delete_span(&mut self, start: (usize, usize), end: (usize, usize), register: Option<char>) {
+        let deleted = self.cut_span(start, end);
+        let is_small = !deleted.contains('\n');
+        self.registers
+            .delete(register, RegisterContent::Chars(deleted), is_small);
+    }
+
+    fn cut_span(&mut self, start: (usize, usize), end: (usize, usize)) -> String {
+        let text = self.get_range_text(start.0, start.1, end.0, end.1);
+
+        // Record for undo
+        self.begin_change();
+        self.record_change(Change::delete(start.0, start.1, text));
+
+        let deleted = self.delete_range(start.0, start.1, end.0, end.1);
+
+        self.undo_stack
+            .end_undo_group(self.cursor.line, self.cursor.col);
+        deleted
     }
 
     /// Delete count lines (dd operation)
@@ -5464,11 +5478,15 @@ impl Editor {
                 self.scroll_to_cursor();
                 return;
             }
-            let text = self.get_range_text(start_line, start_col, end_line, end_col);
-            self.registers.yank(register, RegisterContent::Chars(text));
-            self.set_yank_marks(start_line, start_col, end_line, end_col, false);
-            self.set_status("Yanked");
+            self.yank_span((start_line, start_col), (end_line, end_col), register);
         }
+    }
+
+    fn yank_span(&mut self, start: (usize, usize), end: (usize, usize), register: Option<char>) {
+        let text = self.get_range_text(start.0, start.1, end.0, end.1);
+        self.registers.yank(register, RegisterContent::Chars(text));
+        self.set_yank_marks(start.0, start.1, end.0, end.1, false);
+        self.set_status("Yanked");
     }
 
     /// Yank count lines (yy operation)
@@ -5521,21 +5539,25 @@ impl Editor {
                 self.change_line(end_line - start_line + 1, register);
                 return;
             }
-            let text = self.get_range_text(start_line, start_col, end_line, end_col);
-
-            // Begin undo group (will include the delete and subsequent inserts)
-            self.begin_change();
-            self.record_change(Change::delete(start_line, start_col, text.clone()));
-
-            let deleted = self.delete_range(start_line, start_col, end_line, end_col);
-
-            let is_small = !deleted.contains('\n');
-            self.registers
-                .delete(register, RegisterContent::Chars(deleted), is_small);
-
-            // Enter insert mode (don't start new undo group, reuse the one from change)
-            self.enter_insert_mode_at_change(start_line, start_col);
+            self.change_span((start_line, start_col), (end_line, end_col), register);
         }
+    }
+
+    fn change_span(&mut self, start: (usize, usize), end: (usize, usize), register: Option<char>) {
+        let text = self.get_range_text(start.0, start.1, end.0, end.1);
+
+        // Begin undo group (will include the delete and subsequent inserts)
+        self.begin_change();
+        self.record_change(Change::delete(start.0, start.1, text));
+
+        let deleted = self.delete_range(start.0, start.1, end.0, end.1);
+
+        let is_small = !deleted.contains('\n');
+        self.registers
+            .delete(register, RegisterContent::Chars(deleted), is_small);
+
+        // Enter insert mode (don't start new undo group, reuse the one from change)
+        self.enter_insert_mode_at_change(start.0, start.1);
     }
 
     /// Change count lines (cc operation)

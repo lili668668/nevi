@@ -12,6 +12,9 @@ pub struct MacroState {
     current_recording: Vec<KeyEvent>,
     /// Where the command being typed starts in `current_recording`
     command_start: usize,
+    /// Where the keys not yet acted on start; unlike `command_start` this
+    /// follows the commands typed in Visual and Insert mode
+    pending_start: usize,
     /// Last executed macro register (for @@)
     last_executed: Option<char>,
     /// Last register recorded into (for Q)
@@ -75,6 +78,16 @@ impl MacroState {
     /// Leave the command being typed, its count included, out of the macro
     pub fn discard_current_command(&mut self) {
         self.current_recording.truncate(self.command_start);
+    }
+
+    /// Note that nothing is half typed before the next recorded key
+    pub fn mark_pending_start(&mut self) {
+        self.pending_start = self.current_recording.len();
+    }
+
+    /// Leave the half-typed command out of the macro
+    pub fn discard_pending_command(&mut self) {
+        self.current_recording.truncate(self.pending_start);
     }
 
     /// Get a stored macro by register

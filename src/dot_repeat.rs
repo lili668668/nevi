@@ -202,6 +202,13 @@ impl DotRepeat {
         self.poisoned = false;
     }
 
+    /// The change being made cannot be replayed from its keys, so it must not
+    /// replace the one before it.
+    pub fn poison_candidate(&mut self) {
+        self.abandon_candidate();
+        self.poisoned = true;
+    }
+
     pub fn has_recorded_change(&self) -> bool {
         !self.redo_keys.is_empty()
     }

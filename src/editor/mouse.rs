@@ -171,11 +171,21 @@ impl Editor {
         }
     }
 
+    /// Columns between the gutter of a pane and `screen_col`.
+    pub(super) fn text_cell(&self, pane_idx: usize, screen_col: u16) -> usize {
+        let Some(pane) = self.panes.get(pane_idx) else {
+            return 0;
+        };
+        let text_width = self.pane_text_area_width(pane_idx);
+        let gutter = (pane.rect.width as usize).saturating_sub(text_width);
+        (screen_col.saturating_sub(pane.rect.x) as usize).saturating_sub(gutter)
+    }
+
     /// Map a screen cell inside a pane to a buffer (line, col), mirroring
     /// what rendering shows: gutter, h_offset (nowrap) or wrapped display
     /// segments (wrap). Clicks in the gutter map to the row's first column;
     /// clicks past the end of text clamp like vim's normal-mode cursor.
-    fn position_for_mouse(
+    pub(super) fn position_for_mouse(
         &self,
         pane_idx: usize,
         screen_col: u16,
@@ -188,8 +198,7 @@ impl Editor {
         }
         let buffer = self.buffers.get(pane.buffer_idx)?;
         let text_width = self.pane_text_area_width(pane_idx);
-        let gutter = (pane.rect.width as usize).saturating_sub(text_width);
-        let cell = ((screen_col - pane.rect.x) as usize).saturating_sub(gutter);
+        let cell = self.text_cell(pane_idx, screen_col);
         let row = (screen_row - pane.rect.y) as usize;
         let last_line = last_addressable_line(buffer);
         let tab_width = self.get_effective_tab_width();

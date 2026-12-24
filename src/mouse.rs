@@ -6,6 +6,7 @@
 //! isn't consuming them.
 
 use crate::editor::{Editor, Mode};
+use crate::terminal::{PendingPress, interrupt_pending_command};
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
 /// One wheel tick scrolls 3 lines, matching nvim's `mousescroll=ver:3` and
@@ -69,7 +70,7 @@ fn route_event(editor: &mut Editor, event: MouseEvent) -> bool {
         || editor.code_actions_picker.is_some()
         || editor.theme_picker.is_some()
         || editor.pending_expression_register.is_some()
-        || editor.labeled_jump.is_some()
+        || editor.labeled_jump.is_some() && event.kind != MouseEventKind::Down(MouseButton::Left)
     {
         editor.cancel_mouse_drag();
         // Small selection pickers stay keyboard-driven.
@@ -97,6 +98,20 @@ fn route_event(editor: &mut Editor, event: MouseEvent) -> bool {
             _ => {}
         }
     }
+    if event.kind == MouseEventKind::Down(MouseButton::Left) {
+        match interrupt_pending_command(editor, event.column, event.row) {
+            PendingPress::Idle => {}
+            PendingPress::Cancelled => {
+                route_pointer(editor, event);
+                return true;
+            }
+            PendingPress::Consumed => return true,
+        }
+    }
+    route_pointer(editor, event)
+}
+
+fn route_pointer(editor: &mut Editor, event: MouseEvent) -> bool {
     if editor.explorer.visible && event.column <= editor.explorer.width {
         // A selection list, not a viewport: one row per tick.
         match event.kind {
@@ -374,8 +389,10 @@ mod tests {
             KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
         );
 
+        // As in Neovim the find swallows the click, so Visual mode goes on.
         assert_eq!(editor.mode, Mode::Normal);
-        assert_eq!(editor.buffer().line(8).unwrap().to_string(), "ine9\n");
+        assert_eq!(editor.buffer().line(0).unwrap().to_string(), "ine1\n");
+        assert_eq!(editor.buffer().line(8).unwrap().to_string(), "line9\n");
     }
 
     #[test]
@@ -558,5 +575,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod pending_tests;
 #[cfg(test)]
 mod selection_tests;
