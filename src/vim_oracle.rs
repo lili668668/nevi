@@ -520,6 +520,56 @@ const MOTION_CASES: &[OracleCase] = &[
         keys: "%",
     },
     OracleCase {
+        name: "counted percent goes to that share of the file",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "50%x",
+    },
+    OracleCase {
+        name: "counted percent rounds the line number up",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "34%x",
+    },
+    OracleCase {
+        name: "counted percent of one is a count not a bracket match",
+        initial_text: "f(a b) c\nsecond\nthird\n",
+        keys: "jj1%x",
+    },
+    OracleCase {
+        name: "counted percent keeps the column",
+        initial_text: "abcdefgh\nab\nabcdefgh\nabcdefgh\nabcdefgh\nabcdefgh\n",
+        keys: "lllllll50%x",
+    },
+    OracleCase {
+        name: "counted percent keeps the wanted column across a short line",
+        initial_text: "abcdefgh\nab\nabcdefgh\nabcdefgh\nabcdefgh\nabcdefgh\n",
+        keys: "lllllll33%jx",
+    },
+    OracleCase {
+        name: "counted percent after dollar stays at the line end",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "$50%jjx",
+    },
+    OracleCase {
+        name: "counted percent above one hundred does nothing",
+        initial_text: "(ab) c\nd\n",
+        keys: "200%x",
+    },
+    OracleCase {
+        name: "counted percent is a jump",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "jl50%kk<C-o>x",
+    },
+    OracleCase {
+        name: "counted percent above one hundred records no jump",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "50%jj200%''x",
+    },
+    OracleCase {
+        name: "macro replays a counted percent",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "qa50%xq@a",
+    },
+    OracleCase {
         name: "screen top",
         initial_text: SCREEN_POSITION_TEXT,
         keys: "50GzzH",

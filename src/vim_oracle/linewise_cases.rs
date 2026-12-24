@@ -250,4 +250,99 @@ pub(super) const LINEWISE_CASES: &[OracleCase] = &[
         initial_text: "one two\nthree four\nfive six\nseven eight\nnine ten\n",
         keys: "2d2G",
     },
+    OracleCase {
+        name: "d with a counted percent deletes whole lines",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "d40%",
+    },
+    OracleCase {
+        name: "d with a counted percent deletes upward",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "3Gd20%",
+    },
+    OracleCase {
+        name: "operator and motion counts multiply before percent",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "2d20%",
+    },
+    OracleCase {
+        name: "d with a percent of one is not a bracket match",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "jjd1%",
+    },
+    OracleCase {
+        name: "d with a percent above one hundred cancels",
+        initial_text: "(ab) c\nd\n",
+        keys: "d200%x",
+    },
+    OracleCase {
+        name: "c with a counted percent changes whole lines",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "c40%X<Esc>",
+    },
+    OracleCase {
+        name: "y with a counted percent yanks whole lines",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "y40%Gp",
+    },
+    OracleCase {
+        name: "gU with a counted percent uppercases whole lines",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "gU40%",
+    },
+    OracleCase {
+        name: "gc with a counted percent comments whole lines",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "gc50%",
+    },
+    OracleCase {
+        name: "gc with a counted percent comments upward",
+        initial_text: "one\ntwo\nthree\nfour\nfive\n",
+        keys: "Gllgc50%x",
+    },
+    OracleCase {
+        name: "gc with a percent comments through the matching bracket",
+        initial_text: "fn(\nx\n) y\nz\n",
+        keys: "gc%",
+    },
+    OracleCase {
+        name: "gc with a backward percent moves to the match",
+        initial_text: "a (\nb\n) c\n",
+        keys: "jjgc%x",
+    },
+    OracleCase {
+        name: "gc with a percent without a bracket does nothing",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "gc%x",
+    },
+    OracleCase {
+        name: "gU with a percent changes the bracketed text",
+        initial_text: "x(abc)y\n",
+        keys: "f(gU%",
+    },
+    OracleCase {
+        name: "gU takes a count before its motion",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "gU2w",
+    },
+    OracleCase {
+        name: "counts before and after gU multiply",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "2gU2j",
+    },
+    OracleCase {
+        name: "gc takes a count before its motion",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "gc2j",
+    },
+    OracleCase {
+        name: "dot repeats a counted percent delete",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "d40%.",
+    },
+    OracleCase {
+        name: "macro replays a counted percent delete",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "qad20%q@a",
+    },
 ];

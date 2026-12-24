@@ -133,6 +133,7 @@ nothing.
 | `{n}G` | Move to line n (e.g., `50G` goes to line 50) |
 | `{n}go` | Go to byte n of the file |
 | `%` | Jump to matching bracket `()`, `{}`, `[]` |
+| `{n}%` | Go to the line n percent into the file, keeping the column; after an operator it covers whole lines, and above 100 it does nothing |
 | `Ctrl+g` | Show the file name, modified state, line count and how far down the cursor is |
 | `g Ctrl+g` | Show the cursor position in columns, lines, words and bytes |
 
@@ -504,6 +505,8 @@ Moving the cursor cancels that restoration and counted replay history.
 |-----|--------|
 | `Esc` | Exit visual mode |
 | `Ctrl+z` | Exit visual mode and suspend to the shell |
+| `G` / `gg`, `{n}G` / `{n}gg` | Extend the selection to the last line / first line, or to line n, keeping the column |
+| `{n}%` | Extend the selection to the line n percent into the file |
 | `_` | Extend the selection to the first nonblank; a count moves to the count-th line starting at the cursor |
 | `Ctrl+f` / `PageDown` / `Shift+Down` | Extend the selection one page down |
 | `Ctrl+b` / `PageUp` / `Shift+Up` | Extend the selection one page up |

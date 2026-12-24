@@ -846,4 +846,94 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: "one a longer end\ntwo a end\n",
         keys: "<C-v>j$fzAX<Esc>",
     },
+    OracleCase {
+        name: "visual counted G goes to that line",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "v2Gd",
+    },
+    OracleCase {
+        name: "visual line counted G goes to that line",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "V3Gd",
+    },
+    OracleCase {
+        name: "visual counted gg goes to that line",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "v2ggd",
+    },
+    OracleCase {
+        name: "visual block counted G goes to that line",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "<C-v>3Gd",
+    },
+    OracleCase {
+        name: "visual counted G extends upward",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "jjV1Gd",
+    },
+    OracleCase {
+        name: "visual counted gg past the end stops at the last line",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "v99ggd",
+    },
+    OracleCase {
+        name: "visual counted percent extends to that share of the file",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "v40%d",
+    },
+    OracleCase {
+        name: "visual line counted percent",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "V40%d",
+    },
+    OracleCase {
+        name: "visual block counted percent keeps the column",
+        initial_text: "abcdefgh\nab\nabcdefgh\nabcdefgh\nabcdefgh\nabcdefgh\n",
+        keys: "lll<C-v>60%d",
+    },
+    OracleCase {
+        name: "visual counted percent keeps the column",
+        initial_text: "abcdefgh\nab\nabcdefgh\nabcdefgh\nabcdefgh\nabcdefgh\n",
+        keys: "lllv50%d",
+    },
+    OracleCase {
+        name: "visual percent of one is a count",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "jjv1%d",
+    },
+    OracleCase {
+        name: "visual percent above one hundred keeps the selection",
+        initial_text: "(ab) c\nd\n",
+        keys: "v200%x",
+    },
+    OracleCase {
+        name: "visual counted percent is a jump",
+        initial_text: "abcdef ghi\nsecond line here\nx\ty\tz\nlonger fourth line\nfifth\n",
+        keys: "jlv50%<Esc>kk<C-o>x",
+    },
+    OracleCase {
+        name: "visual gg keeps the column backward",
+        initial_text: "abcdefgh\nijklmnop\nqrstuvwx\nyzabcdef\n",
+        keys: "jlllvggd",
+    },
+    OracleCase {
+        name: "visual G keeps the column forward",
+        initial_text: "abcdefgh\nijklmnop\nqrstuvwx\nyzabcdef\n",
+        keys: "lllvGd",
+    },
+    OracleCase {
+        name: "visual counted gg keeps the column",
+        initial_text: "abcdefgh\nijklmnop\nqrstuvwx\nyzabcdef\n",
+        keys: "jjlllv1ggd",
+    },
+    OracleCase {
+        name: "visual block counted G keeps the column",
+        initial_text: "abcdefgh\nijklmnop\nqrstuvwx\nyzabcdef\n",
+        keys: "lll<C-v>3Gd",
+    },
+    OracleCase {
+        name: "visual counted G keeps the wanted column across a shorter line",
+        initial_text: "abcdefgh\nab\nabcdefgh\nabcdefgh\n",
+        keys: "lllllv2Gjd",
+    },
 ];

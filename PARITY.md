@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **437 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **285 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 243 verified against real Neovim (v0.11.3) by the Vim oracle
+- **438 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **289 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 247 verified against real Neovim (v0.11.3) by the Vim oracle
   - 41 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **1026 oracle cases**: motions (215), editing (307), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (20), visual (166)
+- **1076 oracle cases**: motions (225), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (23), visual (184)
 - **0 tracked coverage gaps**
-- **286 of 527 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **289 of 530 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -245,6 +245,10 @@ claim protection.
 | `ge` | Move to end of previous word | `previous word end` |
 | `gE` | Move to end of previous WORD | `previous big word end` |
 | `%` | Jump to matching bracket | `matching bracket` |
+| `{n}%` | Go to that percentage of the file | `counted percent goes to that share of the file` |
+| `{n}G` | Extend the selection to line n | `visual counted G goes to that line` |
+| `{n}gg` | Extend the selection to line n | `visual counted gg goes to that line` |
+| `{n}%` | Extend the selection to that percentage of the file | `visual counted percent extends to that share of the file` |
 | `H` | Move to top of visible screen | `screen top` |
 | `M` | Move to middle of visible screen | `screen middle` |
 | `L` | Move to bottom of visible screen | `screen bottom` |

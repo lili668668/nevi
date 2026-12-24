@@ -37,9 +37,10 @@ pub enum Motion {
     PrevLineFirstNonBlank, // -
 
     // File motions
-    FileStart,       // gg
-    FileEnd,         // G
-    GotoLine(usize), // {count}G
+    FileStart,          // gg
+    FileEnd,            // G
+    GotoLine(usize),    // {count}G
+    GotoPercent(usize), // {count}%
 
     // Screen motions
     HalfPageDown, // Ctrl-d
@@ -468,6 +469,16 @@ pub fn apply_motion(
         Motion::GotoLine(target) => {
             let target_line = target.saturating_sub(1).min(last_addressable_line(buffer));
             Some((target_line, 0))
+        }
+
+        Motion::GotoPercent(percent) => {
+            // :h N% rounds up, and fails above 100.
+            if percent > 100 {
+                return None;
+            }
+            let lines = buffer.addressable_line_count();
+            let target_line = (percent * lines).div_ceil(100).saturating_sub(1);
+            Some((target_line, col))
         }
 
         Motion::HalfPageDown => {

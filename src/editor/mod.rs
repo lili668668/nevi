@@ -4815,7 +4815,7 @@ impl Editor {
 
         if !self.settings.editor.wrap {
             self.viewport_offset = last_line.saturating_add(1).saturating_sub(text_rows);
-            self.h_offset = 0;
+            self.h_offset = (self.cursor.col + 1).saturating_sub(self.text_area_width().max(1));
             return;
         }
 
@@ -11916,6 +11916,7 @@ impl Editor {
             Motion::FileStart
                 | Motion::FileEnd
                 | Motion::GotoLine(_)
+                | Motion::GotoPercent(..=100)
                 | Motion::ScreenTop
                 | Motion::ScreenMiddle
                 | Motion::ScreenBottom
@@ -11983,7 +11984,14 @@ impl Editor {
                 // comes back out at the original column. Only real cursor
                 // movement gets this — operator ranges (dj, yk) never route
                 // through here.
-                let vertical = matches!(motion, Motion::Up | Motion::Down);
+                // `{count}%` keeps that column too, and so do `G` and `gg` in
+                // Visual mode, where column 0 would change the selection.
+                let vertical = matches!(motion, Motion::Up | Motion::Down | Motion::GotoPercent(_))
+                    || self.mode.is_visual()
+                        && matches!(
+                            motion,
+                            Motion::FileStart | Motion::FileEnd | Motion::GotoLine(_)
+                        );
                 let goal = match self.desired_col {
                     Some(desired)
                         if vertical
@@ -12017,7 +12025,7 @@ impl Editor {
                         None
                     };
                     let reaches_eof = matches!(motion, Motion::FileEnd)
-                        || matches!(motion, Motion::GotoLine(_))
+                        || matches!(motion, Motion::GotoLine(_) | Motion::GotoPercent(_))
                             && self.cursor.line == last_addressable_line(self.buffer());
                     if reaches_eof {
                         self.pack_viewport_at_eof();
@@ -13140,6 +13148,7 @@ impl Editor {
                 | Motion::FileStart
                 | Motion::FileEnd
                 | Motion::GotoLine(_)
+                | Motion::GotoPercent(_)
                 | Motion::ScreenTop
                 | Motion::ScreenMiddle
                 | Motion::ScreenBottom

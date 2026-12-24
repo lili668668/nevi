@@ -279,6 +279,13 @@ status = "implemented"
 vim_default = true
 
 [[normal.movement]]
+key = "{n}%"
+action = "goto_percent"
+desc = "Go to that percentage of the file"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
 key = "H"
 action = "screen_top"
 desc = "Move to top of screen"

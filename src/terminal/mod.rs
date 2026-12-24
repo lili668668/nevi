@@ -7948,23 +7948,35 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
         KeyAction::ToggleCommentMotion(motion, count) => {
             // Calculate the line range based on the motion
             let start_line = editor.cursor.line;
-            let (end_line, _) = crate::input::apply_motion(
+            let target = crate::input::apply_motion(
                 editor.buffer(),
                 motion,
                 editor.cursor.line,
                 editor.cursor.col,
                 count,
                 editor.text_rows(),
-            )
-            .unwrap_or((start_line, 0));
+            );
 
-            let (first, last) = if start_line <= end_line {
-                (start_line, end_line)
-            } else {
-                (end_line, start_line)
-            };
+            // A motion that fails cancels the operator.
+            if let Some((end_line, end_col)) = target {
+                let (first, last) = if start_line <= end_line {
+                    (start_line, end_line)
+                } else {
+                    (end_line, start_line)
+                };
 
-            editor.toggle_comment_lines(first, last);
+                // Like any operator, gc leaves the cursor on the start of
+                // the range; a backward `%` also gives it the column.
+                if motion == crate::input::Motion::MatchingBracket
+                    && (end_line, end_col) < (start_line, editor.cursor.col)
+                {
+                    editor.cursor.col = end_col;
+                }
+                editor.cursor.line = first;
+                editor.clamp_cursor();
+                editor.scroll_to_cursor();
+                editor.toggle_comment_lines(first, last);
+            }
         }
 
         KeyAction::ToggleCommentVisual => {
@@ -9162,6 +9174,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     if editor.input_state.pending_comment {
         editor.input_state.pending_comment = false;
         after_g = true;
+        let g_count = editor.input_state.count.take();
         let case_op = match key.code {
             KeyCode::Char('u') => Some(crate::input::CaseOperator::Lowercase),
             KeyCode::Char('U') => Some(crate::input::CaseOperator::Uppercase),
@@ -9190,7 +9203,8 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         }
         // If not 'c', fall through to normal handling (e.g., gg)
         if matches!(key.code, KeyCode::Char('g')) {
-            editor.apply_motion(Motion::FileStart, 1);
+            let motion = g_count.map_or(Motion::FileStart, Motion::GotoLine);
+            editor.apply_motion(motion, 1);
             return;
         }
     }
@@ -9248,11 +9262,8 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     }
     let key = shift_arrow_as_page_key(key);
     let max_count = editor.buffer().len_chars().saturating_add(1);
-    let explicit_count = editor
-        .input_state
-        .count
-        .take()
-        .map(|count| count.min(max_count));
+    let typed_count = editor.input_state.count.take();
+    let explicit_count = typed_count.map(|count| count.min(max_count));
     let count = explicit_count.unwrap_or(1);
 
     match (key.modifiers, key.code) {
@@ -9391,9 +9402,11 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.apply_motion(Motion::ParagraphBackward, count);
         }
 
-        // Bracket matching
+        // Bracket matching, or with a count that percentage of the file. The
+        // unclamped count lets one above 100 fail in a short buffer.
         (_, KeyCode::Char('%')) => {
-            editor.apply_motion(Motion::MatchingBracket, 1);
+            let motion = typed_count.map_or(Motion::MatchingBracket, Motion::GotoPercent);
+            editor.apply_motion(motion, 1);
         }
 
         // `gf`, `g;` and `g,` are other Vim commands, not finds.
@@ -9417,9 +9430,11 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         (KeyModifiers::NONE, KeyCode::Char('g')) => {
             // Set pending_comment flag for gc sequence in visual mode
             editor.input_state.pending_comment = true;
+            editor.input_state.count = explicit_count;
         }
         (KeyModifiers::SHIFT, KeyCode::Char('G')) => {
-            editor.apply_motion(Motion::FileEnd, 1);
+            let motion = explicit_count.map_or(Motion::FileEnd, Motion::GotoLine);
+            editor.apply_motion(motion, 1);
         }
 
         // Page motions
@@ -11324,6 +11339,7 @@ mod tests {
     mod list_paging;
     mod lsp_pickers;
     mod normal_interrupt;
+    mod percent_counts;
     mod prompt_paging;
     mod remap;
     mod replay;

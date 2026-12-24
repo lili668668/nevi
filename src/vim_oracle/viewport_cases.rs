@@ -111,4 +111,19 @@ pub(super) const VIEWPORT_CASES: &[OracleCase] = &[
         initial_text: SCREEN_POSITION_TEXT,
         keys: "G2<S-Up>",
     },
+    OracleCase {
+        name: "counted percent far down centers the cursor line",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "50%",
+    },
+    OracleCase {
+        name: "counted percent near the end shows the last line at the bottom",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "90%",
+    },
+    OracleCase {
+        name: "visual counted G far down centers the cursor line",
+        initial_text: SCREEN_POSITION_TEXT,
+        keys: "v50G",
+    },
 ];

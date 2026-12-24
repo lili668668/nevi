@@ -944,6 +944,26 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "previous big word end",
     ),
     vim_oracle("%", "Jump to matching bracket", "matching bracket"),
+    vim_oracle(
+        "{n}%",
+        "Go to that percentage of the file",
+        "counted percent goes to that share of the file",
+    ),
+    visual_oracle(
+        "{n}G",
+        "Extend the selection to line n",
+        "visual counted G goes to that line",
+    ),
+    visual_oracle(
+        "{n}gg",
+        "Extend the selection to line n",
+        "visual counted gg goes to that line",
+    ),
+    visual_oracle(
+        "{n}%",
+        "Extend the selection to that percentage of the file",
+        "visual counted percent extends to that share of the file",
+    ),
     vim_oracle("H", "Move to top of visible screen", "screen top"),
     vim_oracle("M", "Move to middle of visible screen", "screen middle"),
     vim_oracle("L", "Move to bottom of visible screen", "screen bottom"),

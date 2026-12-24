@@ -546,8 +546,9 @@ impl InputState {
         op_count * motion_count
     }
 
-    /// The target line for `G`/`gg` when a count was typed on either side of
-    /// an operator. `2dG` names line 2 like `d2G`, and `2d3G` goes to line 6.
+    /// The count of `G`, `gg` and `%`, which names a place in the file, when
+    /// one was typed on either side of an operator. `2dG` names line 2 like
+    /// `d2G`, and `2d3G` goes to line 6.
     fn line_count(&self) -> Option<usize> {
         (self.count.is_some() || self.operator_count.is_some()).then(|| self.combined_count())
     }
@@ -557,6 +558,19 @@ impl InputState {
         self.operator_count = self.count;
         self.count = None;
         self.pending_operator = Some(op);
+    }
+
+    /// A count typed between `gc`, `gu`, `gU` or `g~` and the motion.
+    fn accumulate_motion_count(&mut self, key: KeyEvent) -> bool {
+        match (key.modifiers, key.code) {
+            (KeyModifiers::NONE, KeyCode::Char(digit @ '0'..='9'))
+                if digit != '0' || self.count.is_some() =>
+            {
+                self.accumulate_count(digit);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Process a digit for count accumulation
@@ -784,12 +798,12 @@ impl InputState {
 
         // Handle pending comment toggle (gc waiting for motion or 'c')
         if self.pending_comment {
-            return self.handle_comment_motion(key, count);
+            return self.handle_comment_motion(key);
         }
 
         // Handle pending case operator (gu, gU, g~ waiting for motion)
         if let Some(case_op) = self.pending_case_operator {
-            return self.handle_case_motion(case_op, key, count);
+            return self.handle_case_motion(case_op, key);
         }
 
         // Handle pending mark operations
@@ -1128,7 +1142,12 @@ impl InputState {
             (_, KeyCode::Char('(')) => self.motion_or_operator(Motion::SentenceBackward, count),
 
             // Bracket matching
-            (_, KeyCode::Char('%')) => self.motion_or_operator(Motion::MatchingBracket, count),
+            (_, KeyCode::Char('%')) => {
+                let motion = self
+                    .line_count()
+                    .map_or(Motion::MatchingBracket, Motion::GotoPercent);
+                self.motion_or_operator(motion, 1)
+            }
 
             // Find char motions (f, F, t, T)
             (KeyModifiers::NONE, KeyCode::Char('f')) => {
@@ -1600,22 +1619,26 @@ impl InputState {
             }
             // gc - comment toggle (waits for motion or 'c' for line)
             ('g', KeyModifiers::NONE, KeyCode::Char('c')) => {
+                self.operator_count = self.count.take();
                 self.pending_comment = true;
                 KeyAction::Pending
             }
             // gu - lowercase (waits for motion)
             ('g', KeyModifiers::NONE, KeyCode::Char('u')) => {
+                self.operator_count = self.count.take();
                 self.pending_case_operator = Some(CaseOperator::Lowercase);
                 KeyAction::Pending
             }
             // gU - uppercase (waits for motion)
             ('g', KeyModifiers::SHIFT, KeyCode::Char('U')) => {
+                self.operator_count = self.count.take();
                 self.pending_case_operator = Some(CaseOperator::Uppercase);
                 KeyAction::Pending
             }
             // g~ - toggle case (waits for motion)
             ('g', KeyModifiers::SHIFT, KeyCode::Char('~'))
             | ('g', KeyModifiers::NONE, KeyCode::Char('~')) => {
+                self.operator_count = self.count.take();
                 self.pending_case_operator = Some(CaseOperator::ToggleCase);
                 KeyAction::Pending
             }
@@ -1910,9 +1933,9 @@ impl InputState {
         } else if let Some(case_op) = self.pending_case_operator {
             // gu/gU/g~ and gc only get here through a g-prefixed motion
             // (gUgg, gUg_, gcgg); their other motions are matched directly.
-            KeyAction::CaseMotion(case_op, motion, count)
+            KeyAction::CaseMotion(case_op, motion, self.combined_count())
         } else if self.pending_comment {
-            KeyAction::ToggleCommentMotion(motion, count)
+            KeyAction::ToggleCommentMotion(motion, self.combined_count())
         } else {
             KeyAction::Motion(motion, count)
         };
@@ -2043,7 +2066,10 @@ impl InputState {
             (_, KeyCode::Char('{')) => Motion::ParagraphBackward,
             (_, KeyCode::Char(')')) => Motion::SentenceForward,
             (_, KeyCode::Char('(')) => Motion::SentenceBackward,
-            (_, KeyCode::Char('%')) => Motion::MatchingBracket,
+            (_, KeyCode::Char('%')) => match self.line_count() {
+                Some(percent) => return Some((Motion::GotoPercent(percent), 1)),
+                None => Motion::MatchingBracket,
+            },
             (KeyModifiers::SHIFT, KeyCode::Char('G')) => {
                 if self.count.is_some() {
                     return Some((Motion::GotoLine(count), 1));
@@ -2145,7 +2171,11 @@ impl InputState {
     }
 
     /// Handle motion after gc (comment toggle)
-    fn handle_comment_motion(&mut self, key: KeyEvent, count: usize) -> KeyAction {
+    fn handle_comment_motion(&mut self, key: KeyEvent) -> KeyAction {
+        if self.accumulate_motion_count(key) {
+            return KeyAction::Pending;
+        }
+        let count = self.combined_count();
         match (key.modifiers, key.code) {
             // gcc - toggle comment on current line
             (KeyModifiers::NONE, KeyCode::Char('c')) => {
@@ -2236,6 +2266,12 @@ impl InputState {
                 self.reset();
                 KeyAction::ToggleCommentMotion(motion, 1)
             }
+            (_, KeyCode::Char('%')) => {
+                let motion = self
+                    .line_count()
+                    .map_or(Motion::MatchingBracket, Motion::GotoPercent);
+                self.motion_or_operator(motion, 1)
+            }
             // g-prefixed motions (gcgg, gcg_): the partial-key handler hands
             // the motion to motion_or_operator, which sees pending_comment.
             (KeyModifiers::NONE, KeyCode::Char('g')) => {
@@ -2259,12 +2295,11 @@ impl InputState {
     }
 
     /// Handle motion after gu/gU/g~ (case transformation)
-    fn handle_case_motion(
-        &mut self,
-        case_op: CaseOperator,
-        key: KeyEvent,
-        count: usize,
-    ) -> KeyAction {
+    fn handle_case_motion(&mut self, case_op: CaseOperator, key: KeyEvent) -> KeyAction {
+        if self.accumulate_motion_count(key) {
+            return KeyAction::Pending;
+        }
+        let count = self.combined_count();
         match (key.modifiers, key.code) {
             // guu, gUU, g~~ - operate on current line
             (KeyModifiers::NONE, KeyCode::Char('u')) if case_op == CaseOperator::Lowercase => {
@@ -2369,6 +2404,12 @@ impl InputState {
                 let motion = self.line_count().map_or(Motion::FileEnd, Motion::GotoLine);
                 self.reset();
                 KeyAction::CaseMotion(case_op, motion, 1)
+            }
+            (_, KeyCode::Char('%')) => {
+                let motion = self
+                    .line_count()
+                    .map_or(Motion::MatchingBracket, Motion::GotoPercent);
+                self.motion_or_operator(motion, 1)
             }
             // Find char motions
             (
