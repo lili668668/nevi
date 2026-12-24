@@ -62,7 +62,7 @@ pub struct InputState {
     pub count: Option<usize>,
     /// Count saved when operator was set (for multiplication with motion count)
     /// e.g., in "2d3w", operator_count = 2, count = 3, final = 6
-    operator_count: Option<usize>,
+    pub operator_count: Option<usize>,
     /// Pending operator (e.g., 'd' waiting for motion in "dw")
     pub pending_operator: Option<Operator>,
     /// Partial key sequence (e.g., 'g' waiting for second key in "gg")
@@ -553,6 +553,12 @@ impl InputState {
         self.pending_record_macro = false;
         self.pending_play_macro = false;
         // Note: last_find_char is NOT reset - it persists for ; and , repeats
+    }
+
+    /// Drop a `"{reg}` that no command has used.
+    pub fn forget_register(&mut self) {
+        self.pending_register_select = false;
+        self.selected_register = None;
     }
 
     /// Take the selected register and clear it

@@ -19,6 +19,7 @@ mod lsp_pickers;
 mod save_commands;
 mod session;
 mod visual_keys;
+mod visual_register;
 pub use hover::scroll_hover;
 use session::{HangupProbe, ScreenTarget};
 pub use session::{
@@ -3583,6 +3584,9 @@ impl Terminal {
 
         // Pending operator/count, preformatted ("3d") — vim-parity state.
         let mut pending = String::new();
+        if editor.mode.is_visual() {
+            visual_register::push_pending(&editor.input_state, &mut pending);
+        }
         if let Some(count) = editor.input_state.count {
             pending.push_str(&count.to_string());
         }
@@ -9185,6 +9189,11 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         return;
     }
 
+    if editor.input_state.pending_register_select {
+        visual_register::handle_name(editor, key);
+        return;
+    }
+
     if editor.input_state.has_pending_prefix() {
         visual_keys::handle_pending_prefix(editor, key);
         return;
@@ -9251,7 +9260,8 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     }
     let key = shift_arrow_as_page_key(key);
     let max_count = editor.buffer().len_chars().saturating_add(1);
-    let typed_count = editor.input_state.count.take();
+    let typed_count = visual_register::take_count(&mut editor.input_state);
+    let register = editor.input_state.take_register();
     let explicit_count = typed_count.map(|count| count.min(max_count));
     let count = explicit_count.unwrap_or(1);
 
@@ -9294,35 +9304,33 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
         // Operators
         (KeyModifiers::NONE, KeyCode::Char('d' | 'x') | KeyCode::Delete) => {
-            editor.visual_delete();
+            editor.visual_delete(register);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('D')) | (KeyModifiers::NONE, KeyCode::Char('D')) => {
-            editor.visual_delete_to_line_end();
+            editor.visual_delete_to_line_end(register);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('X')) | (KeyModifiers::NONE, KeyCode::Char('X')) => {
-            editor.visual_delete_linewise();
+            editor.visual_delete_linewise(register);
         }
         (KeyModifiers::NONE, KeyCode::Char('c')) | (KeyModifiers::NONE, KeyCode::Char('s')) => {
-            editor.visual_change();
+            editor.visual_change(register);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('C')) | (KeyModifiers::NONE, KeyCode::Char('C')) => {
-            editor.visual_change_to_line_end();
+            editor.visual_change_to_line_end(register);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('R')) | (KeyModifiers::NONE, KeyCode::Char('R')) => {
-            editor.visual_change_linewise();
+            editor.visual_change_linewise(register);
         }
         (KeyModifiers::NONE, KeyCode::Char('y')) => {
-            editor.visual_yank();
+            editor.visual_yank(register);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('Y')) | (KeyModifiers::NONE, KeyCode::Char('Y')) => {
-            editor.visual_yank_linewise();
+            editor.visual_yank_linewise(register);
         }
         (KeyModifiers::NONE, KeyCode::Char('p')) => {
-            let register = editor.input_state.take_register();
             editor.visual_paste(register);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('P')) | (KeyModifiers::NONE, KeyCode::Char('P')) => {
-            let register = editor.input_state.take_register();
             editor.visual_paste_keep_register(register);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('I')) if editor.mode == Mode::VisualBlock => {
@@ -9333,6 +9341,10 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         }
         (KeyModifiers::SHIFT, KeyCode::Char('S')) => {
             editor.input_state.pending_visual_surround = true;
+        }
+
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('"')) => {
+            visual_register::start(editor, typed_count);
         }
 
         // Motions - extend selection
@@ -9531,7 +9543,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 fn execute_visual_keymap_action(editor: &mut Editor, action: &LeaderAction) {
     match action {
         LeaderAction::Command(cmd_str) => {
-            editor.input_state.count = None;
+            visual_register::forget(&mut editor.input_state);
             let cmd = parse_command(cmd_str);
             execute_command(editor, cmd);
         }
@@ -11351,6 +11363,7 @@ mod tests {
     mod viewport_rendering;
     mod visual_find;
     mod visual_keys;
+    mod visual_register;
     mod zero_size;
 
     use super::{

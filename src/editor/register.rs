@@ -14,6 +14,11 @@ pub fn is_black_hole_register(name: Option<char>) -> bool {
     matches!(name, Some('_'))
 }
 
+/// Registers Vim refuses to delete or yank into
+pub fn is_read_only_register(name: Option<char>) -> bool {
+    matches!(name, Some('%' | ':' | '.' | '/' | '='))
+}
+
 /// Check if a register is a clipboard register
 pub fn is_clipboard_register(name: Option<char>) -> bool {
     matches!(name, Some('+') | Some('*'))
@@ -203,27 +208,28 @@ impl Registers {
                 self.named.insert(c, content);
             }
             Some(c @ 'A'..='Z') => {
-                // Uppercase appends to the register
+                // Uppercase appends to the register, which turns linewise if
+                // either part is.
                 let lower = c.to_ascii_lowercase();
-                if let Some(existing) = self.named.get_mut(&lower) {
-                    match (existing, &content) {
-                        (RegisterContent::Chars(s), RegisterContent::Chars(new)) => {
-                            s.push_str(new);
-                        }
-                        (RegisterContent::Lines(s), RegisterContent::Lines(new)) => {
-                            s.push_str(new);
-                        }
-                        (RegisterContent::Chars(s), RegisterContent::Lines(new)) => {
-                            s.push('\n');
-                            s.push_str(new);
-                        }
-                        (RegisterContent::Lines(s), RegisterContent::Chars(new)) => {
-                            s.push_str(new);
-                        }
+                let appended = match (self.named.remove(&lower), content) {
+                    (None, new) => new,
+                    (Some(RegisterContent::Chars(old)), RegisterContent::Chars(new)) => {
+                        RegisterContent::Chars(old + &new)
                     }
-                } else {
-                    self.named.insert(lower, content);
-                }
+                    (Some(RegisterContent::Chars(old)), RegisterContent::Lines(new)) => {
+                        RegisterContent::Lines(format!("{old}\n{new}"))
+                    }
+                    (Some(RegisterContent::Lines(old)), RegisterContent::Lines(new)) => {
+                        RegisterContent::Lines(old + &new)
+                    }
+                    (Some(RegisterContent::Lines(old)), RegisterContent::Chars(new)) => {
+                        RegisterContent::Lines(format!("{old}{new}\n"))
+                    }
+                };
+                self.named.insert(lower, appended);
+            }
+            Some(c @ '1'..='9') => {
+                self.numbered[c as usize - '1' as usize] = Some(content);
             }
             Some('0') => {
                 self.last_yank = Some(content);
@@ -259,7 +265,7 @@ impl Registers {
         // Also update named register if specified
         if let Some(c) = name {
             if c != '"' {
-                self.set(Some(c), content);
+                self.set_named(c, content);
                 return;
             }
         }
@@ -277,7 +283,10 @@ impl Registers {
         // Clipboard registers
         if is_clipboard_register(name) {
             self.set_clipboard(&content);
-            self.unnamed = Some(content);
+            self.unnamed = Some(content.clone());
+            if !is_small {
+                self.shift_into_numbered(content);
+            }
             return;
         }
 
@@ -292,21 +301,37 @@ impl Registers {
             // writes "0, and a delete that is not small still shifts into "1.
             self.last_yank = Some(content.clone());
             if !is_small {
-                self.numbered.rotate_right(1);
-                self.numbered[0] = Some(content);
+                self.shift_into_numbered(content);
             }
         } else if let Some(c) = name {
-            // If a register was specified, use it
-            self.set(Some(c), content);
+            // A delete of more than one line also goes to "1, whatever
+            // register was named (:h quote_number).
+            self.set_named(c, content.clone());
+            if !is_small {
+                self.shift_into_numbered(content);
+            }
         } else if is_small {
             // Small deletes go to the small delete register
             self.small_delete = Some(content);
         } else {
-            // Shift numbered registers
-            for i in (1..9).rev() {
-                self.numbered[i] = self.numbered[i - 1].take();
-            }
-            self.numbered[0] = Some(content);
+            self.shift_into_numbered(content);
+        }
+    }
+
+    fn shift_into_numbered(&mut self, content: RegisterContent) {
+        self.numbered.rotate_right(1);
+        self.numbered[0] = Some(content);
+    }
+
+    /// Write a register a command named. After an append the unnamed register
+    /// holds everything the register does.
+    fn set_named(&mut self, name: char, content: RegisterContent) {
+        self.set(Some(name), content);
+        if name.is_ascii_uppercase()
+            && let Some(all) = self.get(Some(name)).cloned()
+        {
+            self.set_clipboard(&all);
+            self.unnamed = Some(all);
         }
     }
 

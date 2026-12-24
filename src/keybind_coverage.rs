@@ -1055,6 +1055,26 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Resize windows, keeping the selection",
         "resizing_windows_and_unknown_window_keys_keep_the_selection",
     ),
+    visual_oracle(
+        "\"{reg}",
+        "Use a register for the next Visual operator",
+        "visual delete into a register",
+    ),
+    visual_oracle(
+        "\"{A-Z}",
+        "Append the selection to a register",
+        "visual yank appends to a register",
+    ),
+    visual_oracle(
+        "\"_",
+        "Delete the selection without changing any register",
+        "visual black hole delete keeps the unnamed register",
+    ),
+    visual_regression(
+        "\"+ / \"*",
+        "Yank or delete the selection to the clipboard",
+        "clipboard_registers_take_yanks_and_deletes",
+    ),
     // Text-object batch: one entry per documented object family.
     vim_oracle("iw", "Inner/around word objects", "delete inner word"),
     vim_oracle("iW", "Inner/around WORD objects", "delete inner big word"),

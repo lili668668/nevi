@@ -17,6 +17,7 @@ mod text_object_cases;
 mod viewport_cases;
 mod visual_cases;
 mod visual_prefix_cases;
+mod visual_register_cases;
 
 use editing_cases::EDITING_CASES;
 use increment_cases::INCREMENT_CASES;
@@ -30,6 +31,7 @@ use text_object_cases::TEXT_OBJECT_CASES;
 use viewport_cases::VIEWPORT_CASES;
 use visual_cases::VISUAL_CASES;
 use visual_prefix_cases::VISUAL_PREFIX_CASES;
+use visual_register_cases::VISUAL_REGISTER_CASES;
 
 #[derive(Debug, Clone, Copy)]
 struct OracleCase {
@@ -1540,6 +1542,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "visual-prefix",
         cases: VISUAL_PREFIX_CASES,
+    },
+    OracleCategory {
+        name: "visual-register",
+        cases: VISUAL_REGISTER_CASES,
     },
 ];
 

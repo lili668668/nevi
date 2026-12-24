@@ -2329,6 +2329,13 @@ status = "implemented"
 vim_default = true
 
 [[visual.editing]]
+key = "\"{reg}"
+action = "use_register"
+desc = "Use a register for the next Visual operator"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
 key = "<Esc>"
 action = "exit_visual"
 desc = "Exit visual mode"

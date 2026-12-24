@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **499 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **347 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 297 verified against real Neovim (v0.11.3) by the Vim oracle
-  - 49 protected by focused Nevi regression tests
+- **500 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **351 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 300 verified against real Neovim (v0.11.3) by the Vim oracle
+  - 50 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **1193 oracle cases**: motions (231), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (23), visual (184), visual-prefix (111)
+- **1265 oracle cases**: motions (231), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (23), visual (184), visual-prefix (111), visual-register (72)
 - **0 tracked coverage gaps**
-- **309 of 553 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **309 of 554 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -250,6 +250,9 @@ claim protection.
 | `@{a-z}` | Replay a macro; on each selected line in linewise Visual mode | `visual replays a macro with a count` |
 | `@@` | Repeat the last macro | `visual repeats the last macro` |
 | `Q` | Replay the last recorded macro | `visual Q replays the last recorded macro` |
+| `"{reg}` | Use a register for the next Visual operator | `visual delete into a register` |
+| `"{A-Z}` | Append the selection to a register | `visual yank appends to a register` |
+| `"_` | Delete the selection without changing any register | `visual black hole delete keeps the unnamed register` |
 | `iw` | Inner/around word objects | `delete inner word` |
 | `iW` | Inner/around WORD objects | `delete inner big word` |
 | `i"` | Inner/around double-quote objects | `change inner double quotes from before the string` |
@@ -372,6 +375,7 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | `<C-w> h/j/k/l` | Move to another window; the selection follows on the same buffer | `window_navigation_to_the_same_buffer_takes_the_selection_along` |
 | `<C-w> s/v/n/c` | Leave Visual mode, then split or close | `splitting_closing_and_rotating_windows_leave_visual_mode_first` |
 | `<C-w> =/+/-` | Resize windows, keeping the selection | `resizing_windows_and_unknown_window_keys_keep_the_selection` |
+| `"+ / "*` | Yank or delete the selection to the clipboard | `clipboard_registers_take_yanks_and_deletes` |
 | `s` | Labeled jump to visible text | `s_jumps_to_the_label_typed_after_the_query` |
 | `<leader>j` | Start labeled jump navigation | `leader_j_starts_the_same_labeled_jump` |
 | `zh` | Scroll the view left, count columns | `scroll_columns_left_pulls_a_cursor_past_the_right_edge_back_in` |
@@ -410,7 +414,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>244 untracked rows</summary>
+<summary>245 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -444,6 +448,7 @@ rows may already be covered compositionally.)
 | `PageDown` / `Shift+Down` | Scroll a page down and continue replacing; a move starts a new undo step |
 | `PageUp` / `Shift+Up` | Scroll a page up and continue replacing; a move starts a new undo step |
 | `'{mark}` / `` `{mark} `` | Extend the selection to a mark; a mark in another file ends Visual mode first |
+| `"{register}` | Use that register for the next `d`, `x`, `c`, `s`, `y` or `p`, or their uppercase forms; any other command drops it |
 | `Del` | Delete selection; after a count it drops the last digit |
 | `>` | Indent selection |
 | `<` | Dedent selection |

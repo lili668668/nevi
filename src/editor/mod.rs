@@ -29,6 +29,7 @@ pub use macros::MacroState;
 pub use marks::{Mark, Marks};
 pub use reference_rows::ReferenceRow;
 pub use register::{RegisterContent, Registers};
+use register::{is_black_hole_register, is_read_only_register};
 pub use undo::{Change, UndoEntry, UndoStack};
 pub use workspace_edit::WorkspaceEditOutcome;
 
@@ -8679,6 +8680,7 @@ impl Editor {
 
     /// Enter visual mode (character-wise)
     pub fn enter_visual_mode(&mut self) {
+        self.input_state.forget_register();
         self.mode = Mode::Visual;
         self.visual = VisualSelection::new(self.cursor.line, self.cursor.col);
         self.render_damage.mark_full();
@@ -8686,6 +8688,7 @@ impl Editor {
 
     /// Enter visual line mode
     pub fn enter_visual_line_mode(&mut self) {
+        self.input_state.forget_register();
         self.mode = Mode::VisualLine;
         self.visual = VisualSelection::new(self.cursor.line, self.cursor.col);
         self.render_damage.mark_full();
@@ -8693,6 +8696,7 @@ impl Editor {
 
     /// Enter visual block mode
     pub fn enter_visual_block_mode(&mut self) {
+        self.input_state.forget_register();
         self.mode = Mode::VisualBlock;
         self.visual = VisualSelection::new(self.cursor.line, self.cursor.col);
         self.render_damage.mark_full();
@@ -8800,6 +8804,7 @@ impl Editor {
         self.input_state.count = None;
         // Or Normal mode would take the next key as the f/t target.
         self.input_state.pending_find_char = None;
+        self.input_state.forget_register();
         self.mode = Mode::Normal;
         self.render_damage.mark_full();
     }
@@ -8866,15 +8871,19 @@ impl Editor {
     }
 
     /// Delete visual selection
-    pub fn visual_delete(&mut self) {
+    pub fn visual_delete(&mut self, register: Option<char>) {
         if self.reject_read_only_edit() {
             self.exit_visual_mode();
             return;
         }
         let (start_line, start_col, end_line, end_col) = self.get_visual_range();
+        if is_read_only_register(register) && self.mode != Mode::VisualLine {
+            self.abandon_visual_delete(start_line, start_col);
+            return;
+        }
 
         match self.mode {
-            Mode::VisualLine => self.visual_delete_linewise(),
+            Mode::VisualLine => self.visual_delete_linewise(register),
             Mode::Visual => {
                 // Character-wise delete
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
@@ -8903,19 +8912,19 @@ impl Editor {
 
                 let is_small = !text.contains('\n');
                 self.registers
-                    .delete(None, RegisterContent::Chars(text), is_small);
+                    .delete(register, RegisterContent::Chars(text), is_small);
                 self.scroll_to_cursor();
             }
-            Mode::VisualBlock => self.visual_delete_block(false),
+            Mode::VisualBlock => self.visual_delete_block(false, register),
             _ => {}
         }
     }
 
     /// Delete selected lines linewise in `v`/`V`, or delete the block in `Ctrl-v`
     /// (`{Visual}X`, :h v_X).
-    pub fn visual_delete_linewise(&mut self) {
+    pub fn visual_delete_linewise(&mut self, register: Option<char>) {
         if self.mode == Mode::VisualBlock {
-            self.visual_delete();
+            self.visual_delete(register);
             return;
         }
         if self.reject_read_only_edit() {
@@ -8926,6 +8935,10 @@ impl Editor {
         let count = end_line - start_line + 1;
         let text = self.get_lines_text(start_line, end_line);
         let original_col = self.cursor.col;
+        if is_read_only_register(register) {
+            self.abandon_visual_delete(start_line, original_col);
+            return;
+        }
         self.exit_visual_mode();
 
         // Undo returns to start_line col 0 like Neovim, while post-delete
@@ -8942,21 +8955,30 @@ impl Editor {
             .end_undo_group(self.cursor.line, self.cursor.col);
 
         self.registers
-            .delete(None, RegisterContent::Lines(deleted), false);
+            .delete(register, RegisterContent::Lines(deleted), false);
+        self.scroll_to_cursor();
+    }
+
+    /// A register that cannot be written stops a delete; only Visual mode ends.
+    fn abandon_visual_delete(&mut self, line: usize, col: usize) {
+        self.exit_visual_mode();
+        self.cursor.line = line;
+        self.cursor.col = col;
+        self.clamp_cursor();
         self.scroll_to_cursor();
     }
 
     /// Delete visual selection to the end of each line (`{Visual}D`).
     /// Linewise in `v`/`V`; deletes from the block's left edge to EOL in `Ctrl-v` (:h v_b_D).
-    pub fn visual_delete_to_line_end(&mut self) {
+    pub fn visual_delete_to_line_end(&mut self, register: Option<char>) {
         if self.mode == Mode::VisualBlock {
-            self.visual_delete_block(true);
+            self.visual_delete_block(true, register);
         } else {
-            self.visual_delete_linewise();
+            self.visual_delete_linewise(register);
         }
     }
 
-    fn visual_delete_block(&mut self, to_line_end: bool) {
+    fn visual_delete_block(&mut self, to_line_end: bool, register: Option<char>) {
         if self.reject_read_only_edit() {
             self.exit_visual_mode();
             return;
@@ -8964,6 +8986,10 @@ impl Editor {
         let (top, left, bottom, right) = self
             .visual
             .get_block_range(self.cursor.line, self.cursor.col);
+        if is_read_only_register(register) {
+            self.abandon_visual_delete(top, left);
+            return;
+        }
         self.exit_visual_mode();
 
         self.cursor.line = top;
@@ -8980,7 +9006,7 @@ impl Editor {
             .end_undo_group(self.cursor.line, self.cursor.col);
 
         self.registers
-            .delete(None, RegisterContent::Chars(block_text), false);
+            .delete(register, RegisterContent::Chars(block_text), top == bottom);
         self.scroll_to_cursor();
     }
 
@@ -9025,18 +9051,18 @@ impl Editor {
     }
 
     /// Yank visual selection
-    pub fn visual_yank(&mut self) {
+    pub fn visual_yank(&mut self, register: Option<char>) {
         let (start_line, start_col, end_line, end_col) = self.get_visual_range();
 
         match self.mode {
             Mode::VisualLine => {
-                self.visual_yank_linewise();
+                self.visual_yank_linewise(register);
                 return;
             }
             Mode::Visual => {
                 // Character-wise yank
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
-                self.registers.yank(None, RegisterContent::Chars(text));
+                self.yank_from_visual(register, RegisterContent::Chars(text));
                 self.set_yank_marks(start_line, start_col, end_line, end_col, false);
                 self.set_status("Yanked");
             }
@@ -9068,8 +9094,7 @@ impl Editor {
                 }
 
                 let block_text = yanked_lines.join("\n");
-                self.registers
-                    .yank(None, RegisterContent::Chars(block_text));
+                self.yank_from_visual(register, RegisterContent::Chars(block_text));
                 let count = bottom - top + 1;
                 self.set_status(format!("block of {} line(s) yanked", count));
                 self.set_yank_marks(top, left, bottom, right, false);
@@ -9096,14 +9121,14 @@ impl Editor {
 
     /// Yank the selected lines linewise in `v`/`V`, or yank the block in `Ctrl-v`
     /// (`{Visual}Y`, :h v_Y).
-    pub fn visual_yank_linewise(&mut self) {
+    pub fn visual_yank_linewise(&mut self, register: Option<char>) {
         if self.mode == Mode::VisualBlock {
-            self.visual_yank();
+            self.visual_yank(register);
             return;
         }
         let (start_line, _, end_line, _) = self.get_visual_range();
         let text = self.get_lines_text(start_line, end_line);
-        self.registers.yank(None, RegisterContent::Lines(text));
+        self.yank_from_visual(register, RegisterContent::Lines(text));
         self.set_yank_marks(start_line, 0, end_line, 0, true);
         let count = end_line - start_line + 1;
         self.set_status(format!("{} line(s) yanked", count));
@@ -9115,8 +9140,14 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
+    fn yank_from_visual(&mut self, register: Option<char>, content: RegisterContent) {
+        if !is_read_only_register(register) {
+            self.registers.yank(register, content);
+        }
+    }
+
     /// Change visual selection (delete + insert mode)
-    pub fn visual_change(&mut self) {
+    pub fn visual_change(&mut self, register: Option<char>) {
         if self.reject_read_only_edit() {
             self.exit_visual_mode();
             return;
@@ -9124,7 +9155,7 @@ impl Editor {
         let (start_line, start_col, end_line, end_col) = self.get_visual_range();
 
         match self.mode {
-            Mode::VisualLine => self.visual_change_linewise(),
+            Mode::VisualLine => self.visual_change_linewise(register),
             Mode::Visual => {
                 // Character-wise change
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
@@ -9136,29 +9167,32 @@ impl Editor {
                     col: start_col,
                 };
                 self.begin_change();
-                self.record_change(Change::delete(start_line, start_col, text.clone()));
+                // Vim still starts inserting when the register cannot be written.
+                if !is_read_only_register(register) {
+                    self.record_change(Change::delete(start_line, start_col, text.clone()));
 
-                self.buffers[self.current_buffer_idx].delete_range(
-                    start_line,
-                    start_col,
-                    end_line,
-                    end_col + 1,
-                );
+                    self.buffers[self.current_buffer_idx].delete_range(
+                        start_line,
+                        start_col,
+                        end_line,
+                        end_col + 1,
+                    );
 
-                let is_small = !text.contains('\n');
-                self.registers
-                    .delete(None, RegisterContent::Chars(text), is_small);
+                    let is_small = !text.contains('\n');
+                    self.registers
+                        .delete(register, RegisterContent::Chars(text), is_small);
+                }
 
                 self.enter_insert_mode_at_change(start_line, start_col);
             }
-            Mode::VisualBlock => self.visual_change_block(false),
+            Mode::VisualBlock => self.visual_change_block(false, register),
             _ => {}
         }
     }
 
     /// Change the selected lines linewise and enter Insert mode (`{Visual}R`, and `C` in `v`/`V`).
     /// :h v_R
-    pub fn visual_change_linewise(&mut self) {
+    pub fn visual_change_linewise(&mut self, register: Option<char>) {
         if self.reject_read_only_edit() {
             self.exit_visual_mode();
             return;
@@ -9177,32 +9211,34 @@ impl Editor {
         self.begin_change();
         self.cursor.line = start_line;
         self.cursor.col = 0;
-        // Replace all selected lines with one empty line so undo restores the
-        // exact original newlines without leaving an extra blank line.
-        self.record_change(Change::new(
-            start_line,
-            0,
-            text.clone(),
-            replacement.clone(),
-        ));
-        self.buffers[self.current_buffer_idx].apply_change(start_line, 0, &text, &replacement);
-        self.registers
-            .delete(None, RegisterContent::Lines(text), false);
+        if !is_read_only_register(register) {
+            // Replace all selected lines with one empty line so undo restores
+            // the exact original newlines without leaving an extra blank line.
+            self.record_change(Change::new(
+                start_line,
+                0,
+                text.clone(),
+                replacement.clone(),
+            ));
+            self.buffers[self.current_buffer_idx].apply_change(start_line, 0, &text, &replacement);
+            self.registers
+                .delete(register, RegisterContent::Lines(text), false);
+        }
 
         self.enter_insert_mode_at_change(start_line, 0);
     }
 
     /// Change from the left edge of a Visual Block to the end of each line (`{Visual}C`),
     /// or change selected lines linewise in `v`/`V` (:h v_b_C).
-    pub fn visual_change_to_line_end(&mut self) {
+    pub fn visual_change_to_line_end(&mut self, register: Option<char>) {
         if self.mode == Mode::VisualBlock {
-            self.visual_change_block(true);
+            self.visual_change_block(true, register);
         } else {
-            self.visual_change_linewise();
+            self.visual_change_linewise(register);
         }
     }
 
-    fn visual_change_block(&mut self, to_line_end: bool) {
+    fn visual_change_block(&mut self, to_line_end: bool, register: Option<char>) {
         if self.reject_read_only_edit() {
             self.exit_visual_mode();
             return;
@@ -9230,9 +9266,11 @@ impl Editor {
             .rev()
             .filter(|&line_idx| self.buffer().line_len(line_idx) >= left)
             .collect();
-        let block_text = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
-        self.registers
-            .delete(None, RegisterContent::Chars(block_text), false);
+        if !is_read_only_register(register) {
+            let block_text = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
+            self.registers
+                .delete(register, RegisterContent::Chars(block_text), top == bottom);
+        }
 
         self.pending_visual_block_edit = Some(VisualBlockEdit {
             top,
@@ -9268,10 +9306,25 @@ impl Editor {
             self.exit_visual_mode();
             return;
         }
-        let Some(content) = self.register_content_for_paste(register) else {
-            self.check_clipboard_error();
-            self.exit_visual_mode();
-            return;
+        let content = match self.register_content_for_paste(register) {
+            Some(content) => content,
+            // The black hole puts an empty text, which keeps a line.
+            None if is_black_hole_register(register) => RegisterContent::Chars(String::new()),
+            None => {
+                if let Some(err) = self.registers.take_clipboard_error() {
+                    self.set_status(err);
+                    self.exit_visual_mode();
+                } else {
+                    // Nothing to put: the selection is only deleted.
+                    let linewise = self.mode == Mode::VisualLine;
+                    self.visual_delete((!save_replaced_to_unnamed).then_some('_'));
+                    if linewise {
+                        self.cursor.col = self.find_first_non_blank(self.cursor.line);
+                        self.clamp_cursor();
+                    }
+                }
+                return;
+            }
         };
         self.check_clipboard_error();
 
@@ -9430,7 +9483,10 @@ impl Editor {
                 self.cursor.col = left;
                 self.undo_stack
                     .end_undo_group(self.cursor.line, self.cursor.col);
-                (RegisterContent::Chars(deleted_lines.join("\n")), false)
+                (
+                    RegisterContent::Chars(deleted_lines.join("\n")),
+                    top == bottom,
+                )
             }
             _ => return None,
         };
@@ -15406,7 +15462,7 @@ six
 
         editor.enter_visual_mode();
         editor.apply_motion(Motion::FileEnd, 1);
-        editor.visual_delete();
+        editor.visual_delete(None);
 
         assert_eq!(editor.buffer().content(), "onst b = 2;\n");
         assert_eq!(editor.mode, Mode::Normal);
@@ -15421,7 +15477,7 @@ six
         editor.enter_visual_mode();
         editor.apply_motion(Motion::FileEnd, 1);
         editor.apply_motion(Motion::LineEnd, 1);
-        editor.visual_delete();
+        editor.visual_delete(None);
 
         // Normalized on load (fixendofline): deleting all text leaves the
         // single empty line, like Vim's always-at-least-one-line buffer.
@@ -15437,7 +15493,7 @@ six
 
         editor.enter_visual_line_mode();
         editor.apply_motion(Motion::FileEnd, 1);
-        editor.visual_delete();
+        editor.visual_delete(None);
 
         assert_eq!(editor.buffer().content(), "");
         assert_eq!(editor.mode, Mode::Normal);

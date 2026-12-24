@@ -26,6 +26,7 @@ impl Editor {
             .anchor_line
             .min(buffer.addressable_line_count().saturating_sub(1));
         let anchor_col = selection.anchor_col.min(buffer.line_len(anchor_line));
+        self.input_state.forget_register();
         self.visual = VisualSelection::new(anchor_line, anchor_col);
         self.cursor.line = selection.cursor_line;
         self.cursor.col = selection.cursor_col;

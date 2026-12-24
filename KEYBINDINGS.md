@@ -533,6 +533,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `zz` / `zt` / `zb` | Scroll the cursor line to the center, top or bottom; a count moves the selection end to that line first |
 | `z.` / `z-` / `z<CR>` | The same as `zz` / `zb` / `zt`, then move to the first nonblank |
 | `zh` / `zl` / `zH` / `zL` / `zs` / `ze` | Scroll the view sideways (wrap off) |
+| `"{register}` | Use that register for the next `d`, `x`, `c`, `s`, `y` or `p`, or their uppercase forms; any other command drops it |
 | `d` | Delete selection |
 | `D` | Delete selected lines (or from block left edge to line end in block mode) |
 | `X` | Delete selected lines (or block in block mode) |
@@ -541,7 +542,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `R` | Change selected lines |
 | `y` | Yank selection |
 | `Y` | Yank selected lines (or block in block mode) |
-| `p` | Paste over selection |
+| `p` | Paste over selection; an empty register just deletes it |
 | `P` | Paste over selection without changing the register |
 | `~` | Toggle case of selection |
 | `u` / `U` | Lowercase / uppercase selection |
@@ -602,7 +603,7 @@ Text objects define regions of text. Use them with operators (`d`, `c`, `y`, etc
 
 ## Registers
 
-Registers are like named clipboards. Prefix operations with `"{register}`.
+Registers are like named clipboards. Prefix operations with `"{register}`, in Normal or Visual mode. A delete of more than one line is also kept in `"1`, whichever register you name.
 
 | Register | Description |
 |----------|-------------|
