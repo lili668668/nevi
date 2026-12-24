@@ -654,6 +654,36 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "visual counted ctrl-u is remembered",
     ),
     // Operators pressed inside visual mode.
+    visual_oracle(
+        "f{char}",
+        "Extend selection to a character forward",
+        "visual f extends through the found character",
+    ),
+    visual_oracle(
+        "F{char}",
+        "Extend selection to a character backward",
+        "visual F extends back to the found character",
+    ),
+    visual_oracle(
+        "t{char}",
+        "Extend selection till a character forward",
+        "visual t stops before the found character",
+    ),
+    visual_oracle(
+        "T{char}",
+        "Extend selection till a character backward",
+        "visual T stops after the found character",
+    ),
+    visual_oracle(
+        ";",
+        "Repeat latest find-character search",
+        "visual semicolon repeats f",
+    ),
+    visual_oracle(
+        ",",
+        "Repeat latest find-character search in reverse",
+        "visual comma repeats f backwards",
+    ),
     visual_oracle("u", "Lowercase selection", "visual lowercase charwise"),
     visual_oracle("U", "Uppercase selection", "visual uppercase linewise"),
     visual_oracle("~", "Toggle case of selection", "visual toggle case block"),

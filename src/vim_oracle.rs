@@ -310,6 +310,211 @@ const MOTION_CASES: &[OracleCase] = &[
         keys: "fa;,",
     },
     OracleCase {
+        name: "semicolon after t moves past the adjacent target",
+        initial_text: "one a two a three a end\n",
+        keys: "ta;",
+    },
+    OracleCase {
+        name: "counted semicolon after t counts the adjacent target",
+        initial_text: "one a two a three a end\n",
+        keys: "ta2;",
+    },
+    OracleCase {
+        name: "semicolon after T moves past the adjacent target",
+        initial_text: "one a two a three a end\n",
+        keys: "$Ta;",
+    },
+    OracleCase {
+        name: "counted semicolon after T counts the adjacent target",
+        initial_text: "one a two a three a end\n",
+        keys: "$Ta2;",
+    },
+    OracleCase {
+        name: "comma after t moves past the adjacent target",
+        initial_text: "xayazaw\n",
+        keys: "3lta,",
+    },
+    OracleCase {
+        name: "comma after T moves past the adjacent target",
+        initial_text: "xayazaw\n",
+        keys: "2faTa,",
+    },
+    OracleCase {
+        name: "delete repeat after t",
+        initial_text: "one a two a three a end\n",
+        keys: "tad;",
+    },
+    OracleCase {
+        name: "delete repeat after T",
+        initial_text: "one a two a three a end\n",
+        keys: "$Tad;",
+    },
+    OracleCase {
+        name: "change repeat after t",
+        initial_text: "one a two a three a end\n",
+        keys: "tac;X<Esc>",
+    },
+    OracleCase {
+        name: "yank repeat after t",
+        initial_text: "one a two a three a end\n",
+        keys: "tay;$p",
+    },
+    OracleCase {
+        name: "delete counted repeat after t",
+        initial_text: "one a two a three a end\n",
+        keys: "tad2;",
+    },
+    OracleCase {
+        name: "counted delete repeat after t",
+        initial_text: "one a two a three a end\n",
+        keys: "ta2d;",
+    },
+    OracleCase {
+        name: "delete reverse repeat after t",
+        initial_text: "xayazaw\n",
+        keys: "3ltad,",
+    },
+    OracleCase {
+        name: "delete reverse repeat after T",
+        initial_text: "xayazaw\n",
+        keys: "2faTad,",
+    },
+    OracleCase {
+        name: "uppercase repeat after t",
+        initial_text: "one a two a three a end\n",
+        keys: "tagU;",
+    },
+    OracleCase {
+        name: "delete repeat after t with only the adjacent target fails",
+        initial_text: "abc\n",
+        keys: "tbd;x",
+    },
+    OracleCase {
+        name: "dot repeats a delete repeat after t",
+        initial_text: "one a two a three a end\n",
+        keys: "tad;.",
+    },
+    OracleCase {
+        name: "delete till a later target",
+        initial_text: "abcde\n",
+        keys: "dtd",
+    },
+    OracleCase {
+        name: "delete till backward a later target",
+        initial_text: "abcde\n",
+        keys: "$dTb",
+    },
+    OracleCase {
+        name: "delete till the next character",
+        initial_text: "abc\n",
+        keys: "dtb$p",
+    },
+    OracleCase {
+        name: "change till the next character",
+        initial_text: "abc\n",
+        keys: "ctbX<Esc>",
+    },
+    OracleCase {
+        name: "yank till the next character",
+        initial_text: "abc\n",
+        keys: "ytbP",
+    },
+    OracleCase {
+        name: "uppercase till the next character",
+        initial_text: "abc\n",
+        keys: "gUtb",
+    },
+    OracleCase {
+        name: "lowercase till the next character",
+        initial_text: "ABC\n",
+        keys: "gutB",
+    },
+    OracleCase {
+        name: "uppercase find a later target",
+        initial_text: "abc\n",
+        keys: "gUfb",
+    },
+    OracleCase {
+        name: "uppercase find backward",
+        initial_text: "abc\n",
+        keys: "$gUFb",
+    },
+    OracleCase {
+        name: "toggle case till the next character",
+        initial_text: "abc\n",
+        keys: "g~tb",
+    },
+    OracleCase {
+        name: "till the next character stays put",
+        initial_text: "abc\n",
+        keys: "tbx",
+    },
+    OracleCase {
+        name: "counted delete till counts the adjacent target",
+        initial_text: "abbc\n",
+        keys: "d2tb",
+    },
+    OracleCase {
+        name: "dot repeats a delete till the next character",
+        initial_text: "aaaa\n",
+        keys: "dta..",
+    },
+    OracleCase {
+        name: "macro repeats a delete till the next character",
+        initial_text: "aaaa\n",
+        keys: "qqdtaq@q",
+    },
+    OracleCase {
+        name: "insert ctrl-o deletes till the next character",
+        initial_text: "abc\n",
+        keys: "i<C-o>dtb<Esc>",
+    },
+    OracleCase {
+        name: "delete till backward right after the target keeps the text",
+        initial_text: "abc\n",
+        keys: "yl$dTbp",
+    },
+    OracleCase {
+        name: "change till backward right after the target only inserts",
+        initial_text: "abc\n",
+        keys: "llcTbX<Esc>",
+    },
+    OracleCase {
+        name: "yank till backward right after the target yanks nothing",
+        initial_text: "abc\n",
+        keys: "yl$yTbp",
+    },
+    OracleCase {
+        name: "uppercase till backward right after the target keeps the text",
+        initial_text: "abc\n",
+        keys: "llgUTb",
+    },
+    OracleCase {
+        name: "delete till a missing target does nothing",
+        initial_text: "abc\n",
+        keys: "dtzx",
+    },
+    OracleCase {
+        name: "change till a missing target stays in normal mode",
+        initial_text: "abc\n",
+        keys: "ctzx",
+    },
+    OracleCase {
+        name: "yank till a missing target keeps the register",
+        initial_text: "abc\n",
+        keys: "ylytz$p",
+    },
+    OracleCase {
+        name: "delete till backward a missing target does nothing",
+        initial_text: "abc\n",
+        keys: "lldTzx",
+    },
+    OracleCase {
+        name: "counted delete till with too few targets does nothing",
+        initial_text: "abc\n",
+        keys: "2dtbx",
+    },
+    OracleCase {
         name: "matching bracket",
         initial_text: "(alpha)\n",
         keys: "%",

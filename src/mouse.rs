@@ -160,7 +160,9 @@ fn wheel_horizontal(editor: &mut Editor, col: u16, row: u16, delta: isize) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
 
     fn single_pane_editor(width: u16, height: u16) -> Editor {
         let mut editor = Editor::default();
@@ -351,6 +353,29 @@ mod tests {
 
         assert_eq!(editor.mode, Mode::Normal);
         assert_eq!(editor.cursor.line, 8);
+    }
+
+    #[test]
+    fn click_during_a_pending_visual_find_does_not_leak_into_normal_mode() {
+        let mut editor = editor_with_lines(100);
+        editor.enter_visual_mode();
+        crate::terminal::handle_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE),
+        );
+        let gutter = gutter_width(&editor, 0);
+
+        handle_mouse_event(
+            &mut editor,
+            mouse(MouseEventKind::Down(MouseButton::Left), gutter, 8),
+        );
+        crate::terminal::handle_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+        );
+
+        assert_eq!(editor.mode, Mode::Normal);
+        assert_eq!(editor.buffer().line(8).unwrap().to_string(), "ine9\n");
     }
 
     #[test]

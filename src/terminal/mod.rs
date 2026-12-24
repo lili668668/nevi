@@ -98,7 +98,8 @@ use crate::editor::{
 };
 use crate::input::page_keys::shift_arrow_as_page_key;
 use crate::input::{
-    InsertPosition, KeyAction, Motion, Operator, TextObject, TextObjectModifier, TextObjectType,
+    FindCharType, InsertPosition, KeyAction, Motion, Operator, TextObject, TextObjectModifier,
+    TextObjectType,
 };
 use crate::labeled_jump::LabeledJumpTarget;
 use crate::lsp::types::{CompletionKind, Diagnostic, DiagnosticSeverity, DiagnosticTags};
@@ -9141,9 +9142,26 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         return;
     }
 
+    // Ahead of mappings, so the target of f/t is never remapped.
+    if let Some(find) = editor.input_state.pending_find_char.take() {
+        let count = editor.input_state.count.take().unwrap_or(1);
+        // Ctrl+Alt is AltGr on some terminals, as in the search prompt.
+        if let KeyCode::Char(target) = key.code
+            && !target.is_control()
+            && (!key.modifiers.contains(KeyModifiers::CONTROL)
+                || key.modifiers.contains(KeyModifiers::ALT))
+        {
+            editor.input_state.last_find_char = Some((find, target));
+            editor.apply_motion(find.motion(target), count);
+        }
+        return;
+    }
+
     // Handle g-prefixed keys (after g was pressed): gc, gu, gU, g~, gJ, gg
+    let mut after_g = false;
     if editor.input_state.pending_comment {
         editor.input_state.pending_comment = false;
+        after_g = true;
         let case_op = match key.code {
             KeyCode::Char('u') => Some(crate::input::CaseOperator::Lowercase),
             KeyCode::Char('U') => Some(crate::input::CaseOperator::Uppercase),
@@ -9376,6 +9394,23 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         // Bracket matching
         (_, KeyCode::Char('%')) => {
             editor.apply_motion(Motion::MatchingBracket, 1);
+        }
+
+        // `gf`, `g;` and `g,` are other Vim commands, not finds.
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('f' | 'F' | 't' | 'T'))
+            if !after_g =>
+        {
+            if let KeyCode::Char(c) = key.code {
+                editor.input_state.pending_find_char = FindCharType::from_key(c);
+                editor.input_state.count = explicit_count;
+            }
+        }
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(repeat @ (';' | ',')))
+            if !after_g =>
+        {
+            if let Some(motion) = editor.input_state.repeat_find_motion(repeat == ',') {
+                editor.apply_motion(motion, count);
+            }
         }
 
         // File motions and gc for comment toggle
@@ -11297,8 +11332,10 @@ mod tests {
     mod split_buffers;
     mod suspend;
     mod theme_picker;
+    mod till_motions;
     mod transparent;
     mod viewport_rendering;
+    mod visual_find;
     mod zero_size;
 
     use super::{

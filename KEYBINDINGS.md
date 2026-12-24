@@ -508,6 +508,9 @@ Moving the cursor cancels that restoration and counted replay history.
 | `Ctrl+f` / `PageDown` / `Shift+Down` | Extend the selection one page down |
 | `Ctrl+b` / `PageUp` / `Shift+Up` | Extend the selection one page up |
 | `Ctrl+d` / `Ctrl+u` | Extend the selection half a page down / up; a count sets the number of lines, as in Normal mode |
+| `f{char}` / `F{char}` | Extend the selection to the next / previous {char} on the current line |
+| `t{char}` / `T{char}` | Extend the selection to just before / after the next / previous {char} on the current line |
+| `;` / `,` | Repeat the last `f`/`F`/`t`/`T` in the same / opposite direction, also one made in Normal mode |
 | `d` | Delete selection |
 | `D` | Delete selected lines (or from block left edge to line end in block mode) |
 | `X` | Delete selected lines (or block in block mode) |

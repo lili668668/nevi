@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **431 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **279 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 237 verified against real Neovim (v0.11.3) by the Vim oracle
+- **437 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **285 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 243 verified against real Neovim (v0.11.3) by the Vim oracle
   - 41 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **929 oracle cases**: motions (174), editing (307), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (20), visual (110)
+- **1026 oracle cases**: motions (215), editing (307), increment (31), insert-entry (22), linewise-operators (48), marks (45), open-line (20), replace (31), search (89), text-objects (30), undo-redo (2), viewport (20), visual (166)
 - **0 tracked coverage gaps**
-- **283 of 524 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **286 of 527 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -177,6 +177,12 @@ claim protection.
 | `<S-Up>` | Extend selection one page up | `visual shift up extends the selection` |
 | `<C-d>` | Extend selection half a page down | `visual counted ctrl-d is remembered` |
 | `<C-u>` | Extend selection half a page up | `visual counted ctrl-u is remembered` |
+| `f{char}` | Extend selection to a character forward | `visual f extends through the found character` |
+| `F{char}` | Extend selection to a character backward | `visual F extends back to the found character` |
+| `t{char}` | Extend selection till a character forward | `visual t stops before the found character` |
+| `T{char}` | Extend selection till a character backward | `visual T stops after the found character` |
+| `;` | Repeat latest find-character search | `visual semicolon repeats f` |
+| `,` | Repeat latest find-character search in reverse | `visual comma repeats f backwards` |
 | `u` | Lowercase selection | `visual lowercase charwise` |
 | `U` | Uppercase selection | `visual uppercase linewise` |
 | `~` | Toggle case of selection | `visual toggle case block` |

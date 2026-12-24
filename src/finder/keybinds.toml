@@ -1853,6 +1853,48 @@ status = "implemented"
 vim_default = true
 
 [[visual.movement]]
+key = "f{char}"
+action = "find_char"
+desc = "Extend selection to character forward on line"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "F{char}"
+action = "find_char_backward"
+desc = "Extend selection to character backward on line"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "t{char}"
+action = "till_char"
+desc = "Extend selection till character forward"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "T{char}"
+action = "till_char_backward"
+desc = "Extend selection till character backward"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = ";"
+action = "repeat_find"
+desc = "Repeat last f/F/t/T"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = ","
+action = "repeat_find_reverse"
+desc = "Repeat last f/F/t/T in reverse"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
 key = "<C-f>"
 action = "page_down"
 desc = "Extend selection one page down"

@@ -15,6 +15,46 @@ pub enum FindCharType {
     TillBackward, // T - find backward, land after char
 }
 
+impl FindCharType {
+    pub fn from_key(key: char) -> Option<Self> {
+        match key {
+            'f' => Some(Self::Forward),
+            'F' => Some(Self::Backward),
+            't' => Some(Self::TillForward),
+            'T' => Some(Self::TillBackward),
+            _ => None,
+        }
+    }
+
+    /// The same kind of find in the other direction, as `,` uses it.
+    pub fn reversed(self) -> Self {
+        match self {
+            Self::Forward => Self::Backward,
+            Self::Backward => Self::Forward,
+            Self::TillForward => Self::TillBackward,
+            Self::TillBackward => Self::TillForward,
+        }
+    }
+
+    pub fn motion(self, target: char) -> Motion {
+        match self {
+            Self::Forward => Motion::FindChar(target),
+            Self::Backward => Motion::FindCharBack(target),
+            Self::TillForward => Motion::TillChar(target),
+            Self::TillBackward => Motion::TillCharBack(target),
+        }
+    }
+
+    /// The motion `;` and `,` run.
+    pub fn repeat_motion(self, target: char) -> Motion {
+        match self {
+            Self::TillForward => Motion::RepeatTillChar(target),
+            Self::TillBackward => Motion::RepeatTillCharBack(target),
+            _ => self.motion(target),
+        }
+    }
+}
+
 /// Input state machine for handling vim-style commands
 #[derive(Debug, Clone, Default)]
 pub struct InputState {
@@ -1109,31 +1149,13 @@ impl InputState {
             }
 
             // Repeat find char (; and ,)
-            (_, KeyCode::Char(';')) => {
-                if let Some((find_type, target)) = self.last_find_char {
-                    let motion = self.find_type_to_motion(find_type, target);
-                    self.motion_or_operator(motion, count)
-                } else {
+            (_, KeyCode::Char(c @ (';' | ','))) => match self.repeat_find_motion(c == ',') {
+                Some(motion) => self.motion_or_operator(motion, count),
+                None => {
                     self.reset();
                     KeyAction::Unknown
                 }
-            }
-            (_, KeyCode::Char(',')) => {
-                if let Some((find_type, target)) = self.last_find_char {
-                    // Reverse the direction
-                    let reversed = match find_type {
-                        FindCharType::Forward => FindCharType::Backward,
-                        FindCharType::Backward => FindCharType::Forward,
-                        FindCharType::TillForward => FindCharType::TillBackward,
-                        FindCharType::TillBackward => FindCharType::TillForward,
-                    };
-                    let motion = self.find_type_to_motion(reversed, target);
-                    self.motion_or_operator(motion, count)
-                } else {
-                    self.reset();
-                    KeyAction::Unknown
-                }
-            }
+            },
 
             // File motions
             (KeyModifiers::NONE, KeyCode::Char('g')) => {
@@ -2034,6 +2056,13 @@ impl InputState {
         Some((motion, count))
     }
 
+    /// The motion for `;`, or for `,` with `reverse`, if there was a find.
+    pub(crate) fn repeat_find_motion(&self, reverse: bool) -> Option<Motion> {
+        let (find, target) = self.last_find_char?;
+        let find = if reverse { find.reversed() } else { find };
+        Some(find.repeat_motion(target))
+    }
+
     /// Handle the target character after f/F/t/T
     fn handle_find_char_target(
         &mut self,
@@ -2046,22 +2075,11 @@ impl InputState {
             // Store for repeat with ; and ,
             self.last_find_char = Some((find_type, target));
 
-            let motion = self.find_type_to_motion(find_type, target);
-            self.motion_or_operator(motion, count)
+            self.motion_or_operator(find_type.motion(target), count)
         } else {
             // Escape or other key cancels
             self.reset();
             KeyAction::Unknown
-        }
-    }
-
-    /// Convert FindCharType + target char to a Motion
-    fn find_type_to_motion(&self, find_type: FindCharType, target: char) -> Motion {
-        match find_type {
-            FindCharType::Forward => Motion::FindChar(target),
-            FindCharType::Backward => Motion::FindCharBack(target),
-            FindCharType::TillForward => Motion::TillChar(target),
-            FindCharType::TillBackward => Motion::TillCharBack(target),
         }
     }
 
@@ -2352,6 +2370,21 @@ impl InputState {
                 self.reset();
                 KeyAction::CaseMotion(case_op, motion, 1)
             }
+            // Find char motions
+            (
+                KeyModifiers::NONE | KeyModifiers::SHIFT,
+                KeyCode::Char(c @ ('f' | 'F' | 't' | 'T')),
+            ) => {
+                self.pending_find_char = FindCharType::from_key(c);
+                KeyAction::Pending
+            }
+            (_, KeyCode::Char(c @ (';' | ','))) => match self.repeat_find_motion(c == ',') {
+                Some(motion) => self.motion_or_operator(motion, count),
+                None => {
+                    self.reset();
+                    KeyAction::Unknown
+                }
+            },
             // g-prefixed motions (gUgg, gUg_): the partial-key handler hands
             // the motion to motion_or_operator, which sees the case operator.
             (KeyModifiers::NONE, KeyCode::Char('g')) => {

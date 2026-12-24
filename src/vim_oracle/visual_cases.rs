@@ -565,4 +565,285 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         initial_text: SCREEN_POSITION_TEXT,
         keys: "50Gzz3<C-d>v<C-d>d",
     },
+    // Find char: f, F, t, T, and the ; and , repeats.
+    OracleCase {
+        name: "visual f extends through the found character",
+        initial_text: "one a two a three a end\n",
+        keys: "vfad",
+    },
+    OracleCase {
+        name: "visual counted f extends to the nth match",
+        initial_text: "one a two a three a end\n",
+        keys: "v2fad",
+    },
+    OracleCase {
+        name: "visual F extends back to the found character",
+        initial_text: "one a two a three a end\n",
+        keys: "$vFad",
+    },
+    OracleCase {
+        name: "visual counted F extends back to the nth match",
+        initial_text: "one a two a three a end\n",
+        keys: "$v2Fad",
+    },
+    OracleCase {
+        name: "visual t stops before the found character",
+        initial_text: "one a two a three a end\n",
+        keys: "vtad",
+    },
+    OracleCase {
+        name: "visual counted t stops before the nth match",
+        initial_text: "one a two a three a end\n",
+        keys: "v3tad",
+    },
+    OracleCase {
+        name: "visual T stops after the found character",
+        initial_text: "one a two a three a end\n",
+        keys: "$vTad",
+    },
+    OracleCase {
+        name: "visual counted T stops after the nth match",
+        initial_text: "one a two a three a end\n",
+        keys: "$v2Tad",
+    },
+    OracleCase {
+        name: "visual t next to its target does not move",
+        initial_text: "one a two a three a end\n",
+        keys: "vtnd",
+    },
+    OracleCase {
+        name: "visual f takes a digit as the target",
+        initial_text: "ab 10 20 30\n",
+        keys: "vf1d",
+    },
+    OracleCase {
+        name: "visual f takes zero as the target",
+        initial_text: "ab 10 20 30\n",
+        keys: "vf0d",
+    },
+    OracleCase {
+        name: "visual counted f takes zero as the target",
+        initial_text: "ab 10 20 30\n",
+        keys: "v2f0d",
+    },
+    OracleCase {
+        name: "visual f finds punctuation",
+        initial_text: "call(a, b) end\n",
+        keys: "vf)d",
+    },
+    OracleCase {
+        name: "visual f finds a space",
+        initial_text: "one a two a three a end\n",
+        keys: "v2f<Space>d",
+    },
+    OracleCase {
+        name: "visual f finds a wide character",
+        initial_text: "abc中文def\n",
+        keys: "vf中d",
+    },
+    OracleCase {
+        name: "visual f is case sensitive",
+        initial_text: "a a A a\n",
+        keys: "vfAd",
+    },
+    OracleCase {
+        name: "visual line f moves the cursor",
+        initial_text: "one a two a three a end\nsix a ten a red a fox\n",
+        keys: "jVfa",
+    },
+    OracleCase {
+        name: "visual line F moves the cursor",
+        initial_text: "one a two a three a end\nsix a ten a red a fox\n",
+        keys: "j$VFa",
+    },
+    OracleCase {
+        name: "visual block f widens the block",
+        initial_text: "one a two a three a end\nsix a ten a red a fox\n",
+        keys: "<C-v>jfad",
+    },
+    OracleCase {
+        name: "visual block counted t widens the block",
+        initial_text: "one a two a three a end\nsix a ten a red a fox\n",
+        keys: "<C-v>j2tad",
+    },
+    OracleCase {
+        name: "visual block T narrows the block",
+        initial_text: "one a two a three a end\nsix a ten a red a fox\n",
+        keys: "$<C-v>jTad",
+    },
+    OracleCase {
+        name: "visual f without a match keeps the selection",
+        initial_text: "one a two a three a end\n",
+        keys: "vlfzd",
+    },
+    OracleCase {
+        name: "visual F without a match keeps the selection",
+        initial_text: "one a two a three a end\n",
+        keys: "wvlFzd",
+    },
+    OracleCase {
+        name: "visual f with too large a count keeps the selection",
+        initial_text: "one a two a three a end\n",
+        keys: "vl9fad",
+    },
+    OracleCase {
+        name: "visual t without a match stays in visual mode",
+        initial_text: "one a two a three a end\n",
+        keys: "vltz",
+    },
+    OracleCase {
+        name: "visual f does not search other lines",
+        initial_text: "abc\nxyz\n",
+        keys: "vlfxd",
+    },
+    OracleCase {
+        name: "visual f cancelled with escape keeps the selection",
+        initial_text: "one a two a three a end\n",
+        keys: "vlf<Esc>d",
+    },
+    OracleCase {
+        name: "visual t cancelled with ctrl-bracket keeps the selection",
+        initial_text: "one a two a three a end\n",
+        keys: "vlt<C-[>d",
+    },
+    OracleCase {
+        name: "visual cancelled f drops the count",
+        initial_text: "one a two a three a end\n",
+        keys: "v3f<Esc>ld",
+    },
+    OracleCase {
+        name: "visual cancelled f keeps the last find",
+        initial_text: "one a two a three a end\n",
+        keys: "vfaf<Esc>;d",
+    },
+    OracleCase {
+        name: "visual semicolon repeats f",
+        initial_text: "one a two a three a end\n",
+        keys: "vfa;d",
+    },
+    OracleCase {
+        name: "visual counted semicolon repeats f",
+        initial_text: "one a two a three a end\n",
+        keys: "vfa2;d",
+    },
+    OracleCase {
+        name: "visual comma repeats f backwards",
+        initial_text: "one a two a three a end\n",
+        keys: "v3fa,d",
+    },
+    OracleCase {
+        name: "visual counted comma repeats f backwards",
+        initial_text: "one a two a three a end\n",
+        keys: "v3fa2,d",
+    },
+    OracleCase {
+        name: "visual semicolon repeats F",
+        initial_text: "one a two a three a end\n",
+        keys: "$vFa;d",
+    },
+    OracleCase {
+        name: "visual comma reverses F",
+        initial_text: "one a two a three a end\n",
+        keys: "$v3Fa,d",
+    },
+    OracleCase {
+        name: "visual semicolon moves past the adjacent t target",
+        initial_text: "one a two a three a end\n",
+        keys: "vta;d",
+    },
+    OracleCase {
+        name: "visual counted semicolon counts the adjacent t target",
+        initial_text: "one a two a three a end\n",
+        keys: "vta2;d",
+    },
+    OracleCase {
+        name: "visual semicolon moves past the adjacent T target",
+        initial_text: "one a two a three a end\n",
+        keys: "$vTa;d",
+    },
+    OracleCase {
+        name: "visual counted semicolon counts the adjacent T target",
+        initial_text: "one a two a three a end\n",
+        keys: "$vTa2;d",
+    },
+    OracleCase {
+        name: "visual comma moves past the adjacent t target",
+        initial_text: "one a two a three a end\n",
+        keys: "$vTa;;,d",
+    },
+    OracleCase {
+        name: "visual comma moves past the adjacent T target",
+        initial_text: "one a two a three a end\n",
+        keys: "vta;;,d",
+    },
+    OracleCase {
+        name: "visual counted comma after t",
+        initial_text: "one a two a three a end\n",
+        keys: "v3ta2,d",
+    },
+    OracleCase {
+        name: "visual semicolon without a previous find does nothing",
+        initial_text: "one a two a three a end\n",
+        keys: "vl;d",
+    },
+    OracleCase {
+        name: "visual comma without a previous find does nothing",
+        initial_text: "one a two a three a end\n",
+        keys: "vl,d",
+    },
+    OracleCase {
+        name: "visual semicolon repeats a normal mode find",
+        initial_text: "one a two a three a end\n",
+        keys: "fav;d",
+    },
+    OracleCase {
+        name: "visual semicolon repeats a normal mode till",
+        initial_text: "one a two a three a end\n",
+        keys: "tav;d",
+    },
+    OracleCase {
+        name: "normal semicolon repeats a visual find",
+        initial_text: "one a two a three a end\n",
+        keys: "vfa<Esc>;",
+    },
+    OracleCase {
+        name: "normal comma reverses a visual find",
+        initial_text: "one a two a three a end\n",
+        keys: "v2fa<Esc>,",
+    },
+    OracleCase {
+        name: "visual semicolon repeats a find that failed",
+        initial_text: "one a two a three a end\n",
+        keys: "vfz<Esc>0v;d",
+    },
+    OracleCase {
+        name: "visual block semicolon repeats f",
+        initial_text: "one a two a three a end\nsix a ten a red a fox\n",
+        keys: "<C-v>jfa;d",
+    },
+    OracleCase {
+        name: "visual block F leaves the end of line block",
+        initial_text: "one a end\ntwo a longer end\n",
+        keys: "<C-v>j$Fad",
+    },
+    OracleCase {
+        name: "visual block append after F uses the block edge instead of line ends",
+        initial_text: "one a end\ntwo a longer end\n",
+        keys: "<C-v>j$FaAX<Esc>",
+    },
+    OracleCase {
+        name: "visual block semicolon leaves the end of line block",
+        initial_text: "one a end of the line\ntwo a end\n",
+        keys: "fa0<C-v>j$,AX<Esc>",
+    },
+    OracleCase {
+        name: "visual block T that does not move leaves the end of line block",
+        initial_text: "abcdefghijklmn\nabcdefgh\n",
+        keys: "<C-v>j$TgAX<Esc>",
+    },
+    OracleCase {
+        name: "visual block f without a match keeps the end of line block",
+        initial_text: "one a longer end\ntwo a end\n",
+        keys: "<C-v>j$fzAX<Esc>",
+    },
 ];

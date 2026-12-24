@@ -5364,6 +5364,9 @@ impl Editor {
 
     /// Delete from cursor to motion target
     pub fn delete_motion(&mut self, motion: Motion, count: usize, register: Option<char>) {
+        if self.motion_is_empty(motion, count) {
+            return;
+        }
         if let Some((start_line, start_col, end_line, mut end_col)) =
             self.motion_range(motion, count)
         {
@@ -5439,6 +5442,11 @@ impl Editor {
 
     /// Yank from cursor to motion target
     pub fn yank_motion(&mut self, motion: Motion, count: usize, register: Option<char>) {
+        if self.motion_is_empty(motion, count) {
+            self.registers
+                .yank(register, RegisterContent::Chars(String::new()));
+            return;
+        }
         if let Some((start_line, start_col, end_line, end_col)) = self.motion_range(motion, count) {
             // A linewise motion is yy over the covered lines; like Vim the
             // cursor moves to the first of them (yk goes up) and keeps its
@@ -5478,6 +5486,11 @@ impl Editor {
 
     /// Change from cursor to motion target (delete + insert mode)
     pub fn change_motion(&mut self, motion: Motion, count: usize, register: Option<char>) {
+        if self.motion_is_empty(motion, count) {
+            self.begin_change();
+            self.enter_insert_mode_at_change(self.cursor.line, self.cursor.col);
+            return;
+        }
         // Vim's cw/cW special case (:h cw): on a non-blank, the change stops
         // at the end of the word rather than including the trailing
         // whitespace the w motion would cover.
@@ -6309,6 +6322,7 @@ impl Editor {
         // End any current undo group
         self.undo_stack
             .end_undo_group(self.cursor.line, self.cursor.col);
+        self.input_state.pending_find_char = None;
 
         // Hide any active popups
         self.completion.hide();
@@ -8773,6 +8787,8 @@ impl Editor {
         // Save the visual selection for gv command
         self.save_last_visual_selection();
         self.input_state.count = None;
+        // Or Normal mode would take the next key as the f/t target.
+        self.input_state.pending_find_char = None;
         self.mode = Mode::Normal;
         self.render_damage.mark_full();
     }
@@ -11217,6 +11233,9 @@ impl Editor {
 
     /// Case transformation with motion (gu{motion}, gU{motion}, g~{motion})
     pub fn case_motion(&mut self, op: CaseOperator, motion: Motion, count: usize) {
+        if self.motion_is_empty(motion, count) {
+            return;
+        }
         if let Some((start_line, start_col, end_line, end_col)) = self.motion_range(motion, count) {
             let original_col = self.cursor.col;
             self.transform_case(start_line, start_col, end_line, end_col, op);
@@ -13087,8 +13106,25 @@ impl Editor {
                 | Motion::LastNonBlank
                 | Motion::FindChar(_)
                 | Motion::FindCharBack(_)
+                | Motion::TillChar(_)
+                | Motion::RepeatTillChar(_)
                 | Motion::MatchingBracket
         )
+    }
+
+    /// `T` right after its target covers no text (:h exclusive), yet it
+    /// succeeds: `c` still inserts and `>` still indents the line.
+    fn motion_is_empty(&self, motion: Motion, count: usize) -> bool {
+        let cursor = (self.cursor.line, self.cursor.col);
+        matches!(motion, Motion::TillCharBack(_))
+            && apply_motion(
+                &self.buffers[self.current_buffer_idx],
+                motion,
+                cursor.0,
+                cursor.1,
+                count,
+                self.text_rows(),
+            ) == Some(cursor)
     }
 
     /// Motions that cover whole lines under an operator (:h linewise):

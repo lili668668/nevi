@@ -1,3 +1,4 @@
+use super::FindCharType;
 use crate::editor::Buffer;
 
 /// Represents a motion that can move the cursor
@@ -50,10 +51,12 @@ pub enum Motion {
     ScreenBottom, // L - bottom of screen
 
     // Find char motions
-    FindChar(char),     // f{char}
-    FindCharBack(char), // F{char}
-    TillChar(char),     // t{char}
-    TillCharBack(char), // T{char}
+    FindChar(char),           // f{char}
+    FindCharBack(char),       // F{char}
+    TillChar(char),           // t{char}
+    TillCharBack(char),       // T{char}
+    RepeatTillChar(char),     // ; or , repeating a till forward
+    RepeatTillCharBack(char), // ; or , repeating a till backward
 
     // Paragraph motions
     ParagraphForward,  // }
@@ -491,13 +494,65 @@ pub fn apply_motion(
             Some((new_line, col))
         }
 
-        Motion::FindChar(target) => find_char_forward(buffer, line, col, target, count, false),
+        Motion::FindChar(target) => find_char(
+            buffer,
+            line,
+            col,
+            FindCharType::Forward,
+            target,
+            count,
+            false,
+        ),
 
-        Motion::FindCharBack(target) => find_char_backward(buffer, line, col, target, count, false),
+        Motion::FindCharBack(target) => find_char(
+            buffer,
+            line,
+            col,
+            FindCharType::Backward,
+            target,
+            count,
+            false,
+        ),
 
-        Motion::TillChar(target) => find_char_forward(buffer, line, col, target, count, true),
+        Motion::TillChar(target) => find_char(
+            buffer,
+            line,
+            col,
+            FindCharType::TillForward,
+            target,
+            count,
+            false,
+        ),
 
-        Motion::TillCharBack(target) => find_char_backward(buffer, line, col, target, count, true),
+        Motion::TillCharBack(target) => find_char(
+            buffer,
+            line,
+            col,
+            FindCharType::TillBackward,
+            target,
+            count,
+            false,
+        ),
+
+        Motion::RepeatTillChar(target) => find_char(
+            buffer,
+            line,
+            col,
+            FindCharType::TillForward,
+            target,
+            count,
+            true,
+        ),
+
+        Motion::RepeatTillCharBack(target) => find_char(
+            buffer,
+            line,
+            col,
+            FindCharType::TillBackward,
+            target,
+            count,
+            true,
+        ),
 
         Motion::ScreenTop => {
             // H - move to top of screen
@@ -1241,75 +1296,38 @@ pub(crate) fn last_addressable_line(buffer: &Buffer) -> usize {
     buffer.addressable_line_count().saturating_sub(1)
 }
 
-/// Find character forward on the same line (f/t motions)
-/// If `till` is true, stop one position before the character (t motion)
-fn find_char_forward(
+/// Where `f`/`F`/`t`/`T` lands on `line`, or None when there are fewer than
+/// `count` matches. A till next to its target succeeds without moving.
+///
+/// `repeat` marks `;` and `,`: a till with a count of 1 then skips the
+/// adjacent character, or it could never move again (:h cpo-;).
+fn find_char(
     buffer: &Buffer,
     line: usize,
     col: usize,
+    find: FindCharType,
     target: char,
     count: usize,
-    till: bool,
+    repeat: bool,
 ) -> Option<(usize, usize)> {
-    let line_len = buffer.line_len(line);
-    let mut found_count = 0;
+    let till = matches!(find, FindCharType::TillForward | FindCharType::TillBackward);
+    let skip = usize::from(repeat && till && count == 1);
+    let is_target = |c: &usize| buffer.char_at(line, *c) == Some(target);
+    let nth = count.checked_sub(1)?;
 
-    // Search forward from col+1 to end of line
-    for c in (col + 1)..line_len {
-        if let Some(ch) = buffer.char_at(line, c) {
-            if ch == target {
-                found_count += 1;
-                if found_count == count {
-                    let result_col = if till { c.saturating_sub(1) } else { c };
-                    // For till, don't move if we'd stay at the same position
-                    if till && result_col <= col {
-                        return None;
-                    }
-                    return Some((line, result_col));
-                }
-            }
-        }
-    }
-
-    // Character not found (or not enough occurrences)
-    None
-}
-
-/// Find character backward on the same line (F/T motions)
-/// If `till` is true, stop one position after the character (T motion)
-fn find_char_backward(
-    buffer: &Buffer,
-    line: usize,
-    col: usize,
-    target: char,
-    count: usize,
-    till: bool,
-) -> Option<(usize, usize)> {
-    if col == 0 {
-        return None;
-    }
-
-    let mut found_count = 0;
-
-    // Search backward from col-1 to start of line
-    for c in (0..col).rev() {
-        if let Some(ch) = buffer.char_at(line, c) {
-            if ch == target {
-                found_count += 1;
-                if found_count == count {
-                    let result_col = if till { c + 1 } else { c };
-                    // For till, don't move if we'd stay at the same position
-                    if till && result_col >= col {
-                        return None;
-                    }
-                    return Some((line, result_col));
-                }
-            }
-        }
-    }
-
-    // Character not found (or not enough occurrences)
-    None
+    let found = match find {
+        FindCharType::Forward | FindCharType::TillForward => (col + 1 + skip
+            ..buffer.line_len(line))
+            .filter(is_target)
+            .nth(nth)
+            .map(|found| if till { found - 1 } else { found }),
+        FindCharType::Backward | FindCharType::TillBackward => (0..col.saturating_sub(skip))
+            .rev()
+            .filter(is_target)
+            .nth(nth)
+            .map(|found| if till { found + 1 } else { found }),
+    };
+    found.map(|found| (line, found))
 }
 
 /// Find the end of the previous word (ge/gE motion)
