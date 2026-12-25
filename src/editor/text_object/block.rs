@@ -209,39 +209,42 @@ impl Walker<'_> {
         self.cursor = end;
 
         let mut at_line_start = false;
-        while !include {
-            self.incl(&mut start);
-            at_line_start = self.cursor.col == 0;
-            self.decl_cursor();
-            // A closing bracket preceded only by indent leaves the indent out.
-            while self.inindent(1) {
-                at_line_start = true;
-                if self.decl_cursor() != 0 {
+        if !include {
+            loop {
+                self.incl(&mut start);
+                at_line_start = self.cursor.col == 0;
+                self.decl_cursor();
+                // A closing bracket preceded only by indent leaves the indent out.
+                while self.inindent(1) {
+                    at_line_start = true;
+                    if self.decl_cursor() != 0 {
+                        break;
+                    }
+                }
+                if visual && start == end {
+                    self.cursor = old_pos;
+                    return false;
+                }
+                // Visual mode: an area no bigger than the selection means the next
+                // enclosing block.
+                if !(visual && start >= old_start && old_end >= self.cursor && start != self.cursor)
+                {
                     break;
                 }
+                self.cursor = old_start;
+                self.decl_cursor();
+                let Some(open) = self.find_unmatched(self.cursor, what, other, false, true) else {
+                    self.cursor = old_pos;
+                    return false;
+                };
+                start = open;
+                let Some(close) = self.find_unmatched(open, other, what, true, true) else {
+                    self.cursor = old_pos;
+                    return false;
+                };
+                end = close;
+                self.cursor = close;
             }
-            if visual && start == end {
-                self.cursor = old_pos;
-                return false;
-            }
-            // Visual mode: an area no bigger than the selection means the next
-            // enclosing block.
-            if !(visual && start >= old_start && old_end >= self.cursor && start != self.cursor) {
-                break;
-            }
-            self.cursor = old_start;
-            self.decl_cursor();
-            let Some(open) = self.find_unmatched(self.cursor, what, other, false, true) else {
-                self.cursor = old_pos;
-                return false;
-            };
-            start = open;
-            let Some(close) = self.find_unmatched(open, other, what, true, true) else {
-                self.cursor = old_pos;
-                return false;
-            };
-            end = close;
-            self.cursor = close;
         }
 
         if visual {
