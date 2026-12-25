@@ -146,3 +146,43 @@ fn shift_arrow_mappings_win_over_the_page_scroll_default() {
     assert_eq!((editor.cursor.line, editor.cursor.col), (0, 1));
     assert_eq!(editor.mode, Mode::Visual);
 }
+
+#[test]
+fn keys_after_a_macro_in_a_mapping_run_after_the_macro() {
+    let mut settings = Settings::default();
+    settings.keymap.normal.push(entry("Q", "@a~"));
+    let mut editor = editor_with(settings, "abc\n");
+    editor
+        .macros
+        .set_macro('a', parse_key_sequence("x").unwrap());
+    editor
+        .macros
+        .set_macro('b', parse_key_sequence("Qx").unwrap());
+
+    feed(&mut editor, "Q");
+    assert_eq!(editor.buffer().content(), "Bc\n");
+
+    editor.replace_buffer_content("abc\n");
+    feed(&mut editor, "0@b");
+    assert_eq!(editor.buffer().content(), "B\n");
+}
+
+#[test]
+fn a_failing_command_drops_the_rest_of_a_mapping() {
+    let mut settings = Settings::default();
+    settings.keymap.normal.push(entry("Q", "fzx"));
+    settings.keymap.normal.push(entry("R", "@ax"));
+    let mut editor = editor_with(settings, "abc\n");
+    editor
+        .macros
+        .set_macro('a', parse_key_sequence("fz").unwrap());
+    editor
+        .macros
+        .set_macro('b', parse_key_sequence("Qx").unwrap());
+
+    feed(&mut editor, "Q");
+    feed(&mut editor, "R");
+    feed(&mut editor, "@b");
+
+    assert_eq!(editor.buffer().content(), "abc\n");
+}

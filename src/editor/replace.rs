@@ -204,6 +204,7 @@ impl Editor {
         let line_len = buffer.line_len(line) - usize::from(buffer.has_dos_cr(line));
         let available = line_len.saturating_sub(start_col);
         if available < count {
+            self.fail_command();
             return;
         }
 

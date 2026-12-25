@@ -732,6 +732,7 @@ fn main() -> anyhow::Result<()> {
         TerminalOutputTarget::Stdout => Terminal::new()?,
         TerminalOutputTarget::Tty => Terminal::new_tty()?,
     };
+    editor.set_interrupt_check(terminal.interrupt_check());
 
     // Get initial size
     let (width, height) = Terminal::size()?;

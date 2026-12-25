@@ -178,10 +178,8 @@ impl Editor {
     /// Does nothing but report it while a macro is recorded or played back.
     pub fn start_labeled_jump(&mut self) {
         if self.macros.is_recording() || self.replay.playing() {
-            if self.remap.replaying() {
-                self.remap.skip_rest = true;
-            }
             self.set_status("Jump is off while recording or replaying");
+            self.fail_command();
             return;
         }
         self.hover = None;

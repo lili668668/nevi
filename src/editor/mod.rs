@@ -942,15 +942,12 @@ impl ChangeList {
 
     /// Go to newer change position (g,)
     pub fn go_newer(&mut self) -> Option<&ChangeLocation> {
-        if self.position < self.changes.len().saturating_sub(1) {
-            self.position += 1;
-            self.changes.get(self.position)
-        } else if self.position < self.changes.len() {
-            // At the last recorded change, return it
-            self.changes.get(self.position)
-        } else {
-            None
+        let newest = self.changes.len().checked_sub(1)?;
+        if self.position == newest {
+            return None;
         }
+        self.position = (self.position + 1).min(newest);
+        self.changes.get(self.position)
     }
 
     /// Get the most recent change position without changing list navigation.
@@ -3509,6 +3506,7 @@ impl Editor {
     fn reject_read_only_edit(&mut self) -> bool {
         if self.buffers[self.current_buffer_idx].is_read_only() {
             self.set_status("Buffer is read-only");
+            self.fail_command();
             return true;
         }
         false
@@ -3731,6 +3729,7 @@ impl Editor {
     pub fn switch_to_alternate_buffer(&mut self) {
         let Some(path) = self.alternate_file_path.clone() else {
             self.set_status("No alternate file");
+            self.fail_command();
             return;
         };
         let open_idx = self
@@ -3741,7 +3740,10 @@ impl Editor {
             Some(idx) if idx != self.current_buffer_idx => {
                 self.switch_to_buffer(idx);
             }
-            Some(_) => self.set_status("No alternate file"),
+            Some(_) => {
+                self.set_status("No alternate file");
+                self.fail_command();
+            }
             None => {
                 let shown = path.display().to_string();
                 if let Err(err) = self.open_file(path) {
@@ -3919,6 +3921,8 @@ impl Editor {
                 self.active_pane + 1,
                 self.panes.len()
             ));
+        } else {
+            self.fail_command();
         }
     }
 
@@ -3949,6 +3953,8 @@ impl Editor {
                 self.active_pane + 1,
                 self.panes.len()
             ));
+        } else {
+            self.fail_command();
         }
     }
 
@@ -5457,6 +5463,14 @@ impl Editor {
     }
 
     fn register_content_for_paste(&mut self, register: Option<char>) -> Option<RegisterContent> {
+        let content = self.content_to_paste(register);
+        if content.is_none() && register != Some('_') {
+            self.fail_command();
+        }
+        content
+    }
+
+    fn content_to_paste(&mut self, register: Option<char>) -> Option<RegisterContent> {
         match register {
             Some('%') => self
                 .buffer()
@@ -5968,7 +5982,7 @@ impl Editor {
 
     /// Insert text from a register at the cursor while in insert mode.
     pub fn insert_register_text(&mut self, register: char) -> bool {
-        let Some(content) = self.register_content_for_paste(Some(register)) else {
+        let Some(content) = self.content_to_paste(Some(register)) else {
             return false;
         };
         let text = match content {
@@ -5984,7 +5998,7 @@ impl Editor {
 
     /// Insert text from a register at the command-line cursor.
     pub fn insert_register_text_into_command_line(&mut self, register: char) -> bool {
-        let Some(content) = self.register_content_for_paste(Some(register)) else {
+        let Some(content) = self.content_to_paste(Some(register)) else {
             return false;
         };
         let text = match content {
@@ -6000,7 +6014,7 @@ impl Editor {
 
     /// Insert text from a register at the search prompt cursor.
     pub fn insert_register_text_into_search_prompt(&mut self, register: char) -> bool {
-        let Some(content) = self.register_content_for_paste(Some(register)) else {
+        let Some(content) = self.content_to_paste(Some(register)) else {
             return false;
         };
         let text = match content {
@@ -6809,8 +6823,11 @@ impl Editor {
 
     /// Something failed. Lead with what failed in plain words ("Couldn't
     /// open ..."); the command line adds the error color and glyph.
+    /// Show an error. Like Vim's `emsg()` it also fails the command being
+    /// run.
     pub fn set_error(&mut self, msg: impl Into<String>) {
         self.set_message(MessageLevel::Error, msg);
+        self.fail_command();
     }
 
     fn set_message(&mut self, level: MessageLevel, msg: impl Into<String>) {
@@ -7085,7 +7102,7 @@ impl Editor {
         let line = self.cursor.line;
         let col = self.cursor.col;
         let new_group = self.undo_stack.begin_undo_group(line, col);
-        if new_group {
+        if new_group || self.replay.playing() {
             // Record to change list when starting a new undo group
             self.change_list.record(line, col);
         }
@@ -7264,6 +7281,7 @@ impl Editor {
             self.set_status(format!("Undo: {} change(s) remaining", count));
         } else {
             self.set_status("Already at oldest change");
+            self.fail_command();
         }
     }
 
@@ -7296,6 +7314,7 @@ impl Editor {
             self.set_status(format!("Redo: {} change(s) remaining", count));
         } else {
             self.set_status("Already at newest change");
+            self.fail_command();
         }
     }
 
@@ -7488,10 +7507,12 @@ impl Editor {
                 self.search_matches.clear();
                 self.search.match_stats = None;
                 self.set_status(format!("Pattern not found: {}", pattern));
+                self.fail_command();
             }
         } else {
             self.close_search_prompt();
             self.set_status("No previous search pattern");
+            self.fail_command();
         }
         self.search.origin = None;
         self.search.step_start = None;
@@ -7536,9 +7557,11 @@ impl Editor {
                 self.search_matches.clear();
                 self.search.match_stats = None;
                 self.set_status(format!("Pattern not found: {}", pattern));
+                self.fail_command();
             }
         } else {
             self.set_status("No previous search pattern");
+            self.fail_command();
         }
     }
 
@@ -7724,6 +7747,7 @@ impl Editor {
         self.render_damage.mark_full();
         let Some(word) = self.get_word_under_cursor() else {
             self.set_status("No word under cursor");
+            self.fail_command();
             return;
         };
         let pattern = if whole_word {
@@ -7745,6 +7769,7 @@ impl Editor {
             self.search_matches.clear();
             self.search.match_stats = None;
             self.set_status(format!("Pattern not found: {}", pattern));
+            self.fail_command();
         }
     }
 
@@ -7780,12 +7805,14 @@ impl Editor {
             // (Neovim joins them with `\n`) cannot be searched yet.
             None => {
                 self.set_status("Searching for a multi-line selection is not supported");
+                self.fail_command();
                 return;
             }
             // On an empty line the selection is just the line break, which
             // Neovim treats as no text at all.
             Some(text) if text.trim_end_matches(['\n', '\r']).is_empty() => {
                 self.set_status("E348: No string under cursor");
+                self.fail_command();
                 return;
             }
             // A selected line break is not part of what is searched for.
@@ -7816,6 +7843,7 @@ impl Editor {
     fn search_select_match(&mut self, direction: SearchDirection, count: usize) {
         let Some(pattern) = self.search.last_pattern.clone() else {
             self.set_status("No previous search pattern");
+            self.fail_command();
             return;
         };
 
@@ -7825,6 +7853,7 @@ impl Editor {
             self.search_match_from_cursor(direction, count.max(1))
         else {
             self.set_status(format!("Pattern not found: {}", pattern));
+            self.fail_command();
             return;
         };
 
@@ -8090,6 +8119,7 @@ impl Editor {
         let line_str: String = line.chars().collect();
         let chars: Vec<char> = line_str.chars().collect();
         let Some(change) = increment::add_to_number(&chars, self.cursor.col, delta) else {
+            self.fail_command();
             return;
         };
         let mut new_line: String = chars[..change.start].iter().collect();
@@ -8553,6 +8583,8 @@ impl Editor {
     pub fn reselect_visual(&mut self) {
         if let Some(selection) = self.last_visual_selection.clone() {
             self.apply_visual_selection(&selection);
+        } else {
+            self.fail_command();
         }
     }
 
@@ -9330,6 +9362,21 @@ impl Editor {
         self.clamp_cursor();
     }
 
+    /// `J` and `gJ` have no line to join on the last one. That fails, unless
+    /// the count asked for more than two lines: Vim then joins the one line
+    /// there is, which puts the cursor on its first column.
+    fn cannot_join(&mut self, count: usize) -> bool {
+        if self.cursor.line < last_addressable_line(self.buffer()) {
+            return false;
+        }
+        if count <= 2 {
+            self.fail_command();
+        } else {
+            self.cursor.col = 0;
+        }
+        true
+    }
+
     /// Vim's marks after J and gJ: `'[` at the end of the first line's
     /// original text, `']` at the end of the joined line.
     fn set_join_marks(&mut self, first_line_len: usize) {
@@ -9341,6 +9388,9 @@ impl Editor {
 
     /// Join count lines total, matching Vim's J count behavior.
     pub fn join_lines_count(&mut self, count: usize) {
+        if self.cannot_join(count) {
+            return;
+        }
         let joins = count.max(2).saturating_sub(1);
         // One change for the whole count, so a single undo restores every
         // line like Vim; each join opens its own group otherwise.
@@ -9396,6 +9446,9 @@ impl Editor {
 
     /// Join count lines total without inserting spaces, matching gJ with count.
     pub fn join_lines_no_space_count(&mut self, count: usize) {
+        if self.cannot_join(count) {
+            return;
+        }
         let joins = count.max(2).saturating_sub(1);
         let first_line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
         self.undo_stack
@@ -9442,6 +9495,7 @@ impl Editor {
             self.clamp_cursor();
         } else {
             self.set_status(format!("No surrounding {} found", surround_char));
+            self.fail_command();
         }
     }
 
@@ -9478,6 +9532,7 @@ impl Editor {
                 .end_undo_group(self.cursor.line, self.cursor.col);
         } else {
             self.set_status(format!("No surrounding {} found", old_char));
+            self.fail_command();
         }
     }
 
@@ -9513,6 +9568,7 @@ impl Editor {
                 .end_undo_group(self.cursor.line, self.cursor.col);
         } else {
             self.set_status("Could not find text object");
+            self.fail_command();
         }
     }
 
@@ -9993,6 +10049,7 @@ impl Editor {
     pub fn toggle_case_chars(&mut self, count: usize) {
         let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
         if line_len == 0 || self.cursor.col >= line_len {
+            self.fail_command();
             return;
         }
 
@@ -10219,6 +10276,7 @@ impl Editor {
     pub fn set_mark(&mut self, name: char) {
         if !Marks::is_valid_mark(name) {
             self.set_status(format!("Invalid mark: {}", name));
+            self.fail_command();
             return;
         }
 
@@ -10234,6 +10292,7 @@ impl Editor {
     pub fn goto_mark_line(&mut self, name: char) {
         if !Marks::is_valid_mark(name) {
             self.set_status(format!("Invalid mark: {}", name));
+            self.fail_command();
             return;
         }
 
@@ -10288,6 +10347,7 @@ impl Editor {
             self.scroll_to_cursor();
         } else {
             self.set_status(format!("Mark '{}' not set", name));
+            self.fail_command();
         }
     }
 
@@ -10295,6 +10355,7 @@ impl Editor {
     pub fn goto_mark_exact(&mut self, name: char) {
         if !Marks::is_valid_mark(name) {
             self.set_status(format!("Invalid mark: {}", name));
+            self.fail_command();
             return;
         }
 
@@ -10350,6 +10411,7 @@ impl Editor {
             self.scroll_to_cursor();
         } else {
             self.set_status(format!("Mark '{}' not set", name));
+            self.fail_command();
         }
     }
 
@@ -10638,9 +10700,41 @@ impl Editor {
 
     /// Repeat last change (. command)
 
+    /// Whether `h`, `l`, `j`, `k`, `+` or `-` has nowhere at all to go, which
+    /// makes it fail. A count that runs out part way does not.
+    fn cannot_move(&self, motion: Motion) -> bool {
+        let line = self.cursor.line;
+        let col = self.cursor.col;
+        match motion {
+            Motion::Left => col == 0,
+            Motion::Right => {
+                let len = self.buffer().line_len(line);
+                if self.mode.is_visual() {
+                    col >= len
+                } else {
+                    col + 1 >= len
+                }
+            }
+            Motion::Up | Motion::PrevLineFirstNonBlank => line == 0,
+            Motion::Down | Motion::NextLineFirstNonBlank => {
+                line >= last_addressable_line(self.buffer())
+            }
+            _ => false,
+        }
+    }
+
     /// Apply motion with screen-relative awareness
     /// This overrides basic motion for H, M, L which need viewport info
     pub fn apply_motion(&mut self, motion: Motion, count: usize) {
+        if self.cannot_move(motion) {
+            self.fail_command();
+            if matches!(
+                motion,
+                Motion::NextLineFirstNonBlank | Motion::PrevLineFirstNonBlank
+            ) {
+                return;
+            }
+        }
         // Record jump for "jump motions" (motions that move cursor significantly)
         // These are motions that should be tracked in the jump list for Ctrl+o/Ctrl+i
         let is_jump_motion = matches!(
@@ -10713,6 +10807,8 @@ impl Editor {
                     self.cursor.col = col;
                     self.clamp_cursor();
                     self.scroll_to_cursor();
+                } else {
+                    self.fail_command();
                 }
                 self.flight_recorder
                     .record("method_motion", started.elapsed());
@@ -10791,6 +10887,11 @@ impl Editor {
                     } else {
                         self.scroll_to_cursor();
                     }
+                    if end.fails {
+                        self.fail_command();
+                    }
+                } else {
+                    self.fail_command();
                 }
             }
         }
@@ -10824,7 +10925,23 @@ impl Editor {
         }
     }
 
+    /// Vim's `onepage` and `halfpage` fail at these edges. Scrolling down only
+    /// fails in a buffer of one line.
+    fn cannot_page(&self, motion: Motion) -> bool {
+        let last_line = last_addressable_line(self.buffer());
+        match motion {
+            Motion::PageUp => self.viewport_offset == 0,
+            Motion::PageDown => last_line == 0,
+            Motion::HalfPageUp => self.cursor.line == 0,
+            Motion::HalfPageDown => self.cursor.line >= last_line,
+            _ => false,
+        }
+    }
+
     pub fn apply_page_motion(&mut self, motion: Motion, explicit_count: Option<usize>) {
+        if self.cannot_page(motion) {
+            self.fail_command();
+        }
         let kept = self.curswant_kept_through(motion);
         match motion {
             Motion::PageDown | Motion::PageUp => {
@@ -11161,8 +11278,11 @@ impl Editor {
             return;
         }
 
-        for _ in 0..count.max(1) {
+        for moved in 0..count.max(1) {
             if !self.move_display_line_once(down) {
+                if moved == 0 {
+                    self.fail_command();
+                }
                 break;
             }
         }

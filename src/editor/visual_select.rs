@@ -40,6 +40,7 @@ impl Editor {
     /// `gv` in Visual mode swaps the selection with the previous one.
     pub(crate) fn swap_visual_selection(&mut self) {
         let Some(previous) = self.last_visual_selection.clone() else {
+            self.fail_command();
             return;
         };
         self.last_visual_selection = Some(self.current_visual_selection());

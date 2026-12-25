@@ -18,6 +18,7 @@ mod mark_cases;
 mod motion_boundary_cases;
 mod neovim_process;
 mod open_line_cases;
+mod playback_cases;
 mod replace_cases;
 mod search_cases;
 mod text_object_cases;
@@ -43,6 +44,7 @@ use mark_cases::MARK_CASES;
 use motion_boundary_cases::MOTION_BOUNDARY_CASES;
 pub(crate) use neovim_process::run_neovim;
 use open_line_cases::OPEN_LINE_CASES;
+use playback_cases::PLAYBACK_CASES;
 use replace_cases::REPLACE_CASES;
 use search_cases::SEARCH_CASES;
 use text_object_cases::TEXT_OBJECT_CASES;
@@ -1551,6 +1553,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "open-line",
         cases: OPEN_LINE_CASES,
+    },
+    OracleCategory {
+        name: "playback",
+        cases: PLAYBACK_CASES,
     },
     OracleCategory {
         name: "replace",

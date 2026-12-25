@@ -287,6 +287,12 @@ impl UndoStack {
         }
     }
 
+    /// Leave a compound group without ending its undo step, so that edits
+    /// still to be typed join it, as after a macro that ends in Insert mode.
+    pub fn release_compound_group(&mut self) {
+        self.compound_group_depth = self.compound_group_depth.saturating_sub(1);
+    }
+
     /// Record a change in the current undo group
     pub fn record_change(&mut self, change: Change) {
         // Update last edit time for grouping

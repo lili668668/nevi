@@ -202,6 +202,9 @@ const TEXTS: &[&str] = &[
 
 const SEQUENCE_LEN: usize = 32;
 
+/// Random keys record macros that never end, which Ctrl+C would stop.
+const REPLAYED_KEYS: usize = 500;
+
 fn run_sequence(seed: u64) -> Result<(), String> {
     let mut rng = Rng::new(seed);
     let text = TEXTS[(seed % TEXTS.len() as u64) as usize];
@@ -214,6 +217,7 @@ fn run_sequence(seed: u64) -> Result<(), String> {
 
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let mut editor = Editor::default();
+        editor.replay.limit_replayed_keys(REPLAYED_KEYS);
         // `p` would otherwise read the machine's real clipboard, so a seed
         // could pass or fail depending on what was last copied.
         editor.set_size(80, 24);
@@ -267,6 +271,7 @@ fn run_seeds(range: std::ops::Range<u64>) {
 fn run_keys(text: &str, keys: &[FuzzKey]) -> Result<(), String> {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let mut editor = Editor::default();
+        editor.replay.limit_replayed_keys(REPLAYED_KEYS);
         editor.set_size(80, 24);
         editor.replace_buffer_content(text);
         for key in keys {

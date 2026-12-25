@@ -170,7 +170,7 @@ Press `s`, type the text you want to reach, then press the letter drawn over tha
 - `Backspace` removes a character, and leaves the jump when there is none to remove. `Esc`, `Ctrl+[` and `Ctrl+c` cancel without moving. A single remaining match still needs its label.
 - The match under the cursor is highlighted without a label. While the jump is active the other text is dimmed.
 - A jump goes into the jump list, so `Ctrl+o` returns. After Insert mode's `Ctrl+o`, `s` jumps and returns to Insert at the new position.
-- It is off while a macro is recorded or played back, and while `.` replays.
+- It is off while a macro is recorded or played back, and while `.` replays; a playback that reaches it stops there.
 
 ### Scrolling
 
@@ -437,7 +437,9 @@ Record and replay sequences of commands.
 
 > **Example:** `qa` starts recording into register `a`. Make your edits, press `q` to stop. Then `@a` replays it. `5@a` replays it 5 times.
 
-> **Recursive macros:** a macro that calls itself, like `qa…@aq`, stops after 32 nested calls with a message, and its changes are undone. Vim keeps going until a command in the macro fails, which Nevi does not detect yet.
+> **When playback stops:** as in Neovim, a command that fails ends the macro, for example `h` in the first column, `f` with no match, a search that finds nothing or a text object that is not there. What ran before stays, and one `u` takes it all back. A count ends there too, so `100@a` with a macro that moves down stops on the last line, and a macro may call itself (`qa…@aq`) until a command fails. `.` and your own mappings stop the same way. `Ctrl+c` interrupts a macro that never fails.
+>
+> While recording, only what you type goes into the macro: `@b` and `.` are recorded as such, not the keys they play.
 
 ### Macro Lens
 

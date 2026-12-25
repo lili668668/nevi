@@ -15,6 +15,7 @@ mod chrome_writer;
 mod explorer_keys;
 mod explorer_prompt;
 mod hover;
+mod interrupt;
 mod lsp_pickers;
 mod mouse_press;
 mod save_commands;
@@ -108,7 +109,7 @@ use crate::input::{
 };
 use crate::labeled_jump::LabeledJumpTarget;
 use crate::lsp::types::{CompletionKind, Diagnostic, DiagnosticSeverity, DiagnosticTags};
-use crate::replay::{play_macro, repeat_last_change};
+use crate::replay::{play_macro, refuse_record_key, repeat_last_change};
 use crate::syntax::{HighlightSpan, SyntaxStyle};
 
 /// Events from the terminal that the editor cares about
@@ -1369,6 +1370,8 @@ pub struct Terminal {
     screen: ScreenTarget,
     /// Watches the tty for a hangup, which crossterm cannot survive.
     hangup_probe: Option<HangupProbe>,
+    /// Events a playback read while looking for Ctrl+C.
+    typed_ahead: interrupt::TypedAhead,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1409,6 +1412,7 @@ impl Terminal {
             owns_tty: true,
             screen,
             hangup_probe: HangupProbe::for_controlling_tty(),
+            typed_ahead: Default::default(),
         };
         terminal.enter_editor_screen()?;
         Ok(terminal)
@@ -1425,6 +1429,7 @@ impl Terminal {
             owns_tty: false,
             screen: ScreenTarget::Stdout,
             hangup_probe: None,
+            typed_ahead: Default::default(),
         }
     }
 
@@ -6199,7 +6204,7 @@ impl Terminal {
     /// Read an event (blocking for the next event)
     /// Returns EditorEvent for key presses and focus changes
     pub fn read_event(&self) -> anyhow::Result<Option<EditorEvent>> {
-        match event::read()? {
+        match self.next_event()? {
             // Unlike unix, windows reports a Release event for every keystroke;
             // without this every key press would run this twice
             Event::Key(key_event) if key_event.kind == KeyEventKind::Release => Ok(None),
@@ -6215,16 +6220,27 @@ impl Terminal {
     /// Read a key event (blocking for the next event)
     /// Deprecated: prefer read_event() for autoread support
     pub fn read_key(&self) -> anyhow::Result<Option<KeyEvent>> {
-        match event::read()? {
+        match self.next_event()? {
             // Filter release here as well, so we do not double-fire every keystroke
             Event::Key(key_event) if key_event.kind != KeyEventKind::Release => Ok(Some(key_event)),
             _ => Ok(None),
         }
     }
 
+    /// The oldest event typed ahead of a playback, or the next one to come.
+    fn next_event(&self) -> anyhow::Result<Event> {
+        match self.typed_ahead.borrow_mut().pop_front() {
+            Some(event) => Ok(event),
+            None => Ok(event::read()?),
+        }
+    }
+
     /// Check if a key is available (non-blocking)
     #[allow(dead_code)]
     pub fn poll_key(&self, timeout: std::time::Duration) -> anyhow::Result<bool> {
+        if !self.typed_ahead.borrow().is_empty() {
+            return Ok(true);
+        }
         let Some(probe) = self.hangup_probe.as_ref() else {
             return Ok(event::poll(timeout.max(SHORTEST_POLL))?);
         };
@@ -6868,6 +6884,9 @@ fn report_repeat_substitute(editor: &mut Editor, result: Result<usize, &'static 
         Ok(0) => "Pattern not found".to_string(),
         Ok(count) => format!("{count} substitution(s)"),
     };
+    if !matches!(result, Ok(1..)) {
+        editor.fail_command();
+    }
     editor.set_status(message);
 }
 
@@ -6990,7 +7009,7 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     }
 
     // Handle macro recording
-    if editor.macros.is_recording() {
+    if editor.macros.is_recording() && !editor.replay.playing() {
         if key.code == KeyCode::Char('q')
             && key.modifiers == KeyModifiers::NONE
             && q_stops_recording(editor, key)
@@ -7079,13 +7098,21 @@ fn settle_insert_normal_once(editor: &mut Editor) {
 fn q_stops_recording(editor: &Editor, key: KeyEvent) -> bool {
     let command_mode = editor.mode == Mode::Normal
         || editor.mode.is_visual() && editor.keymap.get_visual_mapping(key).is_none();
-    command_mode && editor.leader_sequence.is_none() && !editor.input_state.is_awaiting_key()
+    command_mode
+        && editor.leader_sequence.is_none()
+        && !editor.input_state.is_awaiting_key()
+        && editor.input_state.pending_operator.is_none()
 }
 
 fn starts_recorded_command(editor: &Editor) -> bool {
     editor.mode == Mode::Normal
         && editor.leader_sequence.is_none()
         && !editor.input_state.has_pending_sequence()
+}
+
+/// Esc abandons a half-typed command without failing it.
+fn is_escape(key: KeyEvent) -> bool {
+    key.code == KeyCode::Esc || is_control_of(key, "[")
 }
 
 fn handle_labeled_jump_key(editor: &mut Editor, key: KeyEvent) {
@@ -7236,6 +7263,10 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
         }
     }
 
+    if refuse_record_key(editor, key) {
+        return;
+    }
+
     let register_before_action = editor.input_state.selected_register;
     let count_before = editor.input_state.count;
     let action = editor.input_state.process_normal_key(key);
@@ -7292,6 +7323,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 .take_register()
                 .or(register_before_action);
             if editor.line_count_fails(count) {
+                editor.fail_command();
                 return;
             }
             if op != Operator::Yank {
@@ -7324,7 +7356,9 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         }
 
         KeyAction::CaseLine(case_op, count) => {
-            if !editor.line_count_fails(count) {
+            if editor.line_count_fails(count) {
+                editor.fail_command();
+            } else {
                 editor.dot_repeat.mark_operator();
                 editor.case_line(case_op, count);
             }
@@ -7389,7 +7423,10 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         KeyAction::ReplayLastMacro(count) => match editor.macros.last_executed() {
             Some(':') => repeat_last_ex_command(editor, count),
             Some(register) => play_macro(editor, register, count),
-            None => editor.set_status("No macro recorded"),
+            None => {
+                editor.set_status("No macro recorded");
+                editor.fail_command();
+            }
         },
 
         KeyAction::RepeatLastExCommand(count) => {
@@ -7401,6 +7438,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 play_macro(editor, register, count);
             } else {
                 editor.set_status("No macro recorded");
+                editor.fail_command();
             }
         }
 
@@ -7851,12 +7889,18 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
 
         KeyAction::GotoFile => match editor.open_file_under_cursor() {
             Ok(path) => editor.set_status(format!("Opened {}", path.display())),
-            Err(err) => editor.set_status(err),
+            Err(err) => {
+                editor.set_status(err);
+                editor.fail_command();
+            }
         },
 
         KeyAction::OpenUrl => match editor.open_url_under_cursor() {
             Ok(url) => editor.set_status(format!("Opened {}", url)),
-            Err(err) => editor.set_status(err),
+            Err(err) => {
+                editor.set_status(err);
+                editor.fail_command();
+            }
         },
 
         KeyAction::Hover => {
@@ -7879,12 +7923,14 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         KeyAction::JumpBack(count) => {
             if !editor.jump_back(count) {
                 editor.set_status("Already at oldest position");
+                editor.fail_command();
             }
         }
 
         KeyAction::JumpForward(count) => {
             if !editor.jump_forward(count) {
                 editor.set_status("Already at newest position");
+                editor.fail_command();
             }
         }
 
@@ -7903,42 +7949,49 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         KeyAction::JumpToLastChange => {
             if !editor.jump_to_last_change_line() {
                 editor.set_status("No last change position");
+                editor.fail_command();
             }
         }
 
         KeyAction::JumpToLastChangeExact => {
             if !editor.jump_to_last_change_exact() {
                 editor.set_status("No last change position");
+                editor.fail_command();
             }
         }
 
         KeyAction::JumpToLastInsert => {
             if !editor.jump_to_last_insert_line() {
                 editor.set_status("No previous insert position");
+                editor.fail_command();
             }
         }
 
         KeyAction::JumpToLastInsertExact => {
             if !editor.jump_to_last_insert_exact() {
                 editor.set_status("No previous insert position");
+                editor.fail_command();
             }
         }
 
         KeyAction::JumpToSpecialMark(mark, exact) => {
             if !editor.jump_to_special_mark(mark, exact) {
                 editor.set_status("Mark not set");
+                editor.fail_command();
             }
         }
 
         KeyAction::ChangeListOlder => {
             if !editor.change_list_older() {
                 editor.set_status("Already at oldest change");
+                editor.fail_command();
             }
         }
 
         KeyAction::ChangeListNewer => {
             if !editor.change_list_newer() {
                 editor.set_status("Already at newest change");
+                editor.fail_command();
             }
         }
 
@@ -8084,9 +8137,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             // Signal to main loop to dismiss
         }
 
-        KeyAction::Unknown => {
-            // Unknown key, ignore
-        }
+        KeyAction::Unknown => editor.fail_command(),
     }
 }
 
@@ -9201,6 +9252,8 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         if let Some(target) = find_target(key) {
             editor.input_state.last_find_char = Some((find, target));
             editor.apply_motion(find.motion(target), count);
+        } else if !is_escape(key) {
+            editor.fail_command();
         }
         return;
     }
@@ -9242,6 +9295,8 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
                 object_type: obj_type,
             };
             editor.select_text_object(text_object, count);
+        } else if !is_escape(key) {
+            editor.fail_command();
         }
         return;
     }
@@ -9437,8 +9492,9 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             }
         }
         (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(repeat @ (';' | ','))) => {
-            if let Some(motion) = editor.input_state.repeat_find_motion(repeat == ',') {
-                editor.apply_motion(motion, count);
+            match editor.input_state.repeat_find_motion(repeat == ',') {
+                Some(motion) => editor.apply_motion(motion, count),
+                None => editor.fail_command(),
             }
         }
 
@@ -9468,18 +9524,6 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.apply_page_motion(Motion::PageUp, explicit_count);
         }
 
-        // Swap cursor to other end of selection
-        (KeyModifiers::NONE, KeyCode::Char('o')) => {
-            // Swap anchor and cursor
-            let old_anchor_line = editor.visual.anchor_line;
-            let old_anchor_col = editor.visual.anchor_col;
-            editor.visual.anchor_line = editor.cursor.line;
-            editor.visual.anchor_col = editor.cursor.col;
-            editor.cursor.line = old_anchor_line;
-            editor.cursor.col = old_anchor_col;
-            editor.reset_curswant_to_cursor();
-            editor.scroll_to_cursor();
-        }
         (KeyModifiers::SHIFT, KeyCode::Char('O')) if editor.mode == Mode::VisualBlock => {
             // Vim's v_swap_corners: the cursor goes to the block's right
             // edge (or its left edge when it is already there) and the
@@ -9503,6 +9547,18 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.scroll_to_cursor();
         }
 
+        // Swap cursor to other end of selection
+        (KeyModifiers::NONE, KeyCode::Char('o')) | (KeyModifiers::SHIFT, KeyCode::Char('O')) => {
+            // Swap anchor and cursor
+            let old_anchor_line = editor.visual.anchor_line;
+            let old_anchor_col = editor.visual.anchor_col;
+            editor.visual.anchor_line = editor.cursor.line;
+            editor.visual.anchor_col = editor.cursor.col;
+            editor.cursor.line = old_anchor_line;
+            editor.cursor.col = old_anchor_col;
+            editor.reset_curswant_to_cursor();
+            editor.scroll_to_cursor();
+        }
         // Text object selection (i = inner, a = around)
         (KeyModifiers::NONE, KeyCode::Char('i')) => {
             editor.input_state.pending_text_object = Some(TextObjectModifier::Inner);
@@ -9558,7 +9614,9 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             visual_keys::handle_parsed_key(editor, key);
         }
 
-        _ => {}
+        (KeyModifiers::CONTROL, KeyCode::Char('e' | 'y' | 'g')) => {}
+
+        _ => editor.fail_command(),
     }
 }
 
@@ -9574,7 +9632,7 @@ fn execute_visual_keymap_action(editor: &mut Editor, action: &LeaderAction) {
                 return;
             }
             for key in keys {
-                if editor.remap.aborted() {
+                if editor.remap.aborted() || editor.replay.failed() {
                     break;
                 }
                 match editor.mode {
@@ -10647,8 +10705,10 @@ fn close_pane_or_quit(editor: &mut Editor) -> CommandResult {
 fn repeat_last_ex_command(editor: &mut Editor, count: usize) {
     let Some(command) = editor.command_line.last_executed.clone() else {
         editor.set_status("No previous command line");
+        editor.fail_command();
         return;
     };
+    editor.replay.forget_failure();
 
     // `:` is not a macro register. @@ checks for it before playing a register.
     editor.macros.set_last_executed(':');
@@ -10660,7 +10720,7 @@ fn repeat_last_ex_command(editor: &mut Editor, count: usize) {
         .undo_stack
         .begin_compound_group(editor.cursor.line, editor.cursor.col);
     for _ in 0..count.max(1) {
-        if editor.should_quit {
+        if editor.should_quit || editor.replay.failed() {
             break;
         }
         editor.mode = Mode::Normal;
@@ -10926,8 +10986,12 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
             pattern,
             replacement,
             global,
+            ignore_missing,
         } => {
             let count = editor.substitute(&pattern, &replacement, entire_file, global);
+            if count == 0 && !ignore_missing {
+                editor.fail_command();
+            }
             if count > 0 {
                 CommandResult::Message(format!("{} substitution(s)", count))
             } else {
@@ -11336,7 +11400,7 @@ pub fn execute_leader_action(editor: &mut Editor, action: &LeaderAction) {
                 return;
             }
             for key in keys {
-                if editor.remap.aborted() || editor.remap.skip_rest {
+                if editor.remap.aborted() || editor.replay.failed() {
                     break;
                 }
                 if editor.labeled_jump.is_some() {

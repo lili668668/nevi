@@ -56,7 +56,15 @@ impl Walker<'_> {
 
 impl Editor {
     /// The range `motion` gives an operator, or None when the motion fails.
-    pub(super) fn motion_region(&self, motion: Motion, count: usize) -> Option<Region> {
+    pub(super) fn motion_region(&mut self, motion: Motion, count: usize) -> Option<Region> {
+        let region = self.region_of_motion(motion, count);
+        if region.is_none() {
+            self.fail_command();
+        }
+        region
+    }
+
+    fn region_of_motion(&self, motion: Motion, count: usize) -> Option<Region> {
         let cursor = Pos {
             line: self.cursor.line,
             col: self.cursor.col,

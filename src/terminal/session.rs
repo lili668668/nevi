@@ -231,6 +231,11 @@ pub fn install_shutdown_signals() {
     shutdown_signals::install();
 }
 
+/// A shutdown signal is waiting to be taken.
+pub(super) fn shutdown_signal_pending() -> bool {
+    shutdown_signals::pending()
+}
+
 /// The shutdown signal received since the last call, if any.
 pub fn take_shutdown_signal() -> Option<ShutdownSignal> {
     shutdown_signals::take()
@@ -269,6 +274,10 @@ pub(super) mod shutdown_signals {
         }
     }
 
+    pub fn pending() -> bool {
+        PENDING.load(Ordering::SeqCst) != 0
+    }
+
     pub fn take() -> Option<ShutdownSignal> {
         match PENDING.swap(0, Ordering::SeqCst) {
             libc::SIGTERM => Some(ShutdownSignal::Terminate),
@@ -281,6 +290,10 @@ pub(super) mod shutdown_signals {
 #[cfg(not(unix))]
 mod shutdown_signals {
     pub fn install() {}
+
+    pub fn pending() -> bool {
+        false
+    }
 
     pub fn take() -> Option<super::ShutdownSignal> {
         None

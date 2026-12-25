@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::run_normal_action;
 use crate::editor::{Editor, Mode, VisualPut};
 use crate::input::{KeyAction, Motion};
-use crate::replay::play_macro_on_lines;
+use crate::replay::{play_macro_on_lines, refuse_record_key};
 
 /// Keys Visual mode hands to Normal mode's parser.
 pub(super) fn is_parsed_key(key: KeyEvent) -> bool {
@@ -41,6 +41,9 @@ pub(super) fn handle_pending_prefix(editor: &mut Editor, key: KeyEvent) {
 }
 
 pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
+    if refuse_record_key(editor, key) {
+        return;
+    }
     let window_command = editor.input_state.pending_window_cmd;
     // The parser drops the register as it finishes `gp` or `]p`.
     let register = editor.input_state.selected_register;
@@ -62,10 +65,7 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
 
     let max_count = editor.buffer().len_chars().saturating_add(1);
     match action {
-        // `+` on the last line and `-` on the first fail without moving.
-        KeyAction::Motion(Motion::NextLineFirstNonBlank, _)
-            if editor.cursor.line + 1 >= editor.buffer().addressable_line_count() => {}
-        KeyAction::Motion(Motion::PrevLineFirstNonBlank, _) if editor.cursor.line == 0 => {}
+        KeyAction::Unknown => editor.fail_command(),
         KeyAction::Motion(motion @ Motion::GoToByte, count) => editor.apply_motion(motion, count),
         KeyAction::Motion(motion, count) => editor.apply_motion(motion, count.min(max_count)),
         KeyAction::JoinLinesNoSpace(_) => editor.join_visual(false),
@@ -157,7 +157,7 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
             run_normal_action(editor, action, None);
         }
 
-        _ => {}
+        _ => editor.fail_command(),
     }
 }
 
@@ -190,7 +190,10 @@ fn play_on_selected_lines(editor: &mut Editor, register: Option<char>) {
     editor.exit_visual_mode();
     match register {
         Some(register) => play_macro_on_lines(editor, register, first, last),
-        None => editor.set_status("No macro recorded"),
+        None => {
+            editor.set_status("No macro recorded");
+            editor.fail_command();
+        }
     }
 }
 

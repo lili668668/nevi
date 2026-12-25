@@ -4,7 +4,7 @@
 use crossterm::event::{KeyEvent, KeyModifiers};
 
 use crate::editor::{Editor, ExpressionRegisterTarget};
-use crate::input::InputState;
+use crate::input::{InputState, KeyAction};
 
 /// The count of the next command. One typed before the register name multiplies
 /// one typed after it.
@@ -29,7 +29,9 @@ pub(super) fn handle_name(editor: &mut Editor, key: KeyEvent) {
         return;
     }
     // Normal mode's parser knows the names.
-    editor.input_state.process_normal_key(key);
+    if let KeyAction::Unknown = editor.input_state.process_normal_key(key) {
+        editor.fail_command();
+    }
     if editor.input_state.selected_register == Some('=') {
         editor.input_state.selected_register = None;
         editor.start_expression_register(ExpressionRegisterTarget::Normal);

@@ -63,6 +63,7 @@ impl Editor {
             self.cursor.line = cursor.line;
             self.cursor.col = cursor.col;
             self.clamp_cursor();
+            self.fail_command();
             return None;
         }
 
@@ -182,8 +183,11 @@ impl Editor {
         }
         let mut walker =
             self.text_object_walker(Some((self.visual.anchor_line, self.visual.anchor_col)));
-        walker.select(object, count);
+        let selected = walker.select(object, count);
         let (anchor, cursor, mode) = (walker.anchor, walker.cursor, walker.mode);
+        if !selected {
+            self.fail_command();
+        }
 
         if let Some(anchor) = anchor {
             self.visual.anchor_line = anchor.line;

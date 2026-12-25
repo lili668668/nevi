@@ -12,6 +12,8 @@
 //!
 //! A macro played from a mapping (`@a`) is covered by the first rule too, so
 //! its keys are not remapped. Vim would remap them.
+//!
+//! A command that fails drops the keys a mapping has left, as in Vim.
 
 use crate::editor::Editor;
 
@@ -25,15 +27,17 @@ pub(crate) struct RemapState {
     depth: usize,
     /// The nesting limit was hit. Every level drops the keys it has left.
     aborted: bool,
-    /// The running mapping asked for something unavailable, so the keys it
-    /// has left must not run.
-    pub(crate) skip_rest: bool,
 }
 
 impl RemapState {
     /// The key being handled came from a mapping, not from the user.
     pub(crate) fn replaying(&self) -> bool {
         self.depth > 0
+    }
+
+    /// Mappings running inside one another.
+    pub(crate) fn depth(&self) -> usize {
+        self.depth
     }
 
     /// The running mappings were cut short and must stop feeding keys.
@@ -49,6 +53,9 @@ pub(crate) fn begin(editor: &mut Editor) -> bool {
         editor.remap.aborted = true;
         return false;
     }
+    if editor.remap.depth == 0 {
+        editor.replay.forget_failure();
+    }
     editor.remap.depth += 1;
     true
 }
@@ -56,9 +63,6 @@ pub(crate) fn begin(editor: &mut Editor) -> bool {
 /// End the replay started by [`begin`].
 pub(crate) fn finish(editor: &mut Editor) {
     editor.remap.depth -= 1;
-    if editor.remap.depth == 0 {
-        editor.remap.skip_rest = false;
-    }
     if editor.remap.depth == 0 && editor.remap.aborted {
         editor.remap.aborted = false;
         // The dropped keys may have left half a command or a leader

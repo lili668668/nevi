@@ -94,6 +94,8 @@ pub enum Command {
         replacement: String,
         /// Global flag (replace all on line vs first only)
         global: bool,
+        /// `e` flag: finding nothing is not a failure (`:h :s_e`)
+        ignore_missing: bool,
     },
     /// :ProjectReplace/pattern/replacement/flags - Preview project-wide replace
     ProjectReplace {
@@ -1429,12 +1431,14 @@ fn parse_substitute_command(input: &str) -> Option<Command> {
     let flags = if parts.len() > 2 { &parts[2] } else { "" };
 
     let global = flags.contains('g');
+    let ignore_missing = flags.contains('e');
 
     Some(Command::Substitute {
         entire_file,
         pattern,
         replacement,
         global,
+        ignore_missing,
     })
 }
 

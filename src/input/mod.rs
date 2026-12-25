@@ -628,12 +628,24 @@ impl InputState {
             self.reset();
             return KeyAction::Interrupt { show_exit_hint };
         }
+        if key.code == KeyCode::Esc || is_control_of(key, "[") {
+            self.reset();
+            return KeyAction::Pending;
+        }
 
         let count = self.effective_count();
 
         // Handle partial sequences first (like "gg")
         if let Some(partial) = self.partial_key.take() {
-            return self.handle_partial_sequence(partial, key, count);
+            let operator_was_pending = self.pending_operator.is_some();
+            let action = self.handle_partial_sequence(partial, key, count);
+            if operator_was_pending
+                && !matches!(action, KeyAction::OperatorMotion(..) | KeyAction::Pending)
+            {
+                self.reset();
+                return KeyAction::Unknown;
+            }
+            return action;
         }
 
         // Handle register selection after "
@@ -917,7 +929,7 @@ impl InputState {
         if self.pending_record_macro {
             if let KeyCode::Char(c) = key.code {
                 // qA appends to macro a (`:h q`).
-                if c.is_ascii_alphabetic() {
+                if c.is_ascii_alphabetic() && self.pending_operator.is_none() {
                     self.reset();
                     return KeyAction::StartRecordMacro(c);
                 }
@@ -942,6 +954,11 @@ impl InputState {
                     return KeyAction::RepeatLastExCommand(count);
                 }
             }
+            self.reset();
+            return KeyAction::Unknown;
+        }
+
+        if self.cannot_follow_operator(key) {
             self.reset();
             return KeyAction::Unknown;
         }
@@ -1531,9 +1548,35 @@ impl InputState {
         }
     }
 
+    /// A command of its own typed after an operator, which Vim refuses with a
+    /// beep (`:h operator`, `clearopbeep`).
+    fn cannot_follow_operator(&self, key: KeyEvent) -> bool {
+        let Some(operator) = self.pending_operator else {
+            return false;
+        };
+        match key.code {
+            KeyCode::Delete => self.count.is_none(),
+            KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                !is_control_of(key, "vqzshj")
+            }
+            KeyCode::Char('d') => operator != Operator::Delete,
+            KeyCode::Char('c') => operator != Operator::Change,
+            KeyCode::Char('y') => operator != Operator::Yank,
+            KeyCode::Char('>') => operator != Operator::Indent,
+            KeyCode::Char('<') => operator != Operator::Dedent,
+            KeyCode::Char('=') => operator != Operator::AutoIndent,
+            KeyCode::Char(c) => "rm@\"ZxXpPJuU.~&CDYSoOIAKRQ:".contains(c),
+            _ => false,
+        }
+    }
+
     /// Handle partial key sequences (like "gg", "zz")
     fn handle_partial_sequence(&mut self, partial: char, key: KeyEvent, count: usize) -> KeyAction {
         match (partial, key.modifiers, key.code) {
+            ('g', KeyModifiers::NONE, KeyCode::Char('a' | '8')) => {
+                self.reset();
+                KeyAction::Pending
+            }
             // gg - go to start
             ('g', KeyModifiers::NONE, KeyCode::Char('g')) => {
                 let motion = self

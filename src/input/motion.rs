@@ -163,6 +163,9 @@ pub(crate) struct MotionEnd {
     pub line: usize,
     pub col: usize,
     pub inclusive: bool,
+    /// The cursor moved, but the motion still failed: a word motion ran out
+    /// of buffer part way through its count.
+    pub fails: bool,
 }
 
 /// Where `motion` ends, or None when it fails: the cursor then stays and an
@@ -189,27 +192,32 @@ pub(crate) fn motion_end(
             | Motion::BigWordEndBackward
     );
 
+    let mut fails = false;
     let inclusive = match motion {
         Motion::WordForward | Motion::BigWordForward => {
-            if !walker.fwd_word(big, count, operate) && !operate && walker.cursor == start {
+            fails = !walker.fwd_word(big, count, operate) && !operate;
+            if fails && walker.cursor == start {
                 return None;
             }
             false
         }
         Motion::WordEnd | Motion::BigWordEnd => {
-            if !walker.end_word(big, count, false, false) && !operate && walker.cursor == start {
+            fails = !walker.end_word(big, count, false, false) && !operate;
+            if fails && walker.cursor == start {
                 return None;
             }
             true
         }
         Motion::WordBackward | Motion::BigWordBackward => {
-            if !walker.bck_word(big, count, false) && (operate || walker.cursor == start) {
+            fails = !walker.bck_word(big, count, false);
+            if fails && (operate || walker.cursor == start) {
                 return None;
             }
             false
         }
         Motion::WordEndBackward | Motion::BigWordEndBackward => {
-            if !walker.bckend_word(big, count, false) && (operate || walker.cursor == start) {
+            fails = !walker.bckend_word(big, count, false);
+            if fails && (operate || walker.cursor == start) {
                 return None;
             }
             true
@@ -251,6 +259,7 @@ pub(crate) fn motion_end(
                 line,
                 col: col.saturating_add(count).min(walker.len(line)),
                 inclusive: false,
+                fails: false,
             });
         }
         _ => {
@@ -259,6 +268,7 @@ pub(crate) fn motion_end(
                 line,
                 col,
                 inclusive: motion.is_inclusive(),
+                fails: false,
             });
         }
     };
@@ -267,6 +277,7 @@ pub(crate) fn motion_end(
         line: walker.cursor.line,
         col: walker.cursor.col,
         inclusive,
+        fails,
     };
     // Neovim's `adjust_cursor`: only a selection stays on the line break.
     if motion_use != MotionUse::Select && end.col > 0 && end.col >= walker.len(end.line) {
@@ -325,6 +336,7 @@ fn find_paragraph(
         line: current.min(last_line),
         col: if takes_last_line { len - 1 } else { 0 },
         inclusive: takes_last_line,
+        fails: false,
     })
 }
 
@@ -340,6 +352,14 @@ pub fn apply_motion(
 ) -> Option<(usize, usize)> {
     motion_end(buffer, motion, line, col, count, text_rows, MotionUse::Move)
         .map(|end| (end.line, end.col))
+}
+
+/// The line `$` and `g_` go to: `count - 1` lines down, as far as the buffer
+/// goes. A count asking to go down from the last line fails.
+fn line_of_count(buffer: &Buffer, line: usize, count: usize) -> Option<usize> {
+    let last_line = last_addressable_line(buffer);
+    let down = count.saturating_sub(1);
+    (down == 0 || line < last_line).then(|| line.saturating_add(down).min(last_line))
 }
 
 /// The motions that end in the same place whatever they are for.
@@ -412,20 +432,14 @@ fn fixed_target(
         }
 
         Motion::LineEnd => {
-            let target_line = line.checked_add(count.max(1).saturating_sub(1))?;
-            if target_line > last_addressable_line(buffer) {
-                return None;
-            }
+            let target_line = line_of_count(buffer, line, count)?;
             let line_len = buffer.line_len(target_line);
             Some((target_line, line_len.saturating_sub(1)))
         }
 
         Motion::LastNonBlank => {
             // Like $, a count moves [count-1] lines downward first (Vim g_).
-            let target_line = line.checked_add(count.max(1).saturating_sub(1))?;
-            if target_line > last_addressable_line(buffer) {
-                return None;
-            }
+            let target_line = line_of_count(buffer, line, count)?;
             Some((target_line, find_last_non_blank(buffer, target_line)))
         }
 
