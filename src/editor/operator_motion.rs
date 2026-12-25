@@ -4,7 +4,7 @@
 
 use super::text_object::{Pos, Walker};
 use super::{CaseOperator, Editor, RegisterContent, last_addressable_line};
-use crate::input::motion::{MotionUse, change_word_end, motion_end};
+use crate::input::motion::{MotionUse, change_word_end};
 use crate::input::{Motion, Operator};
 
 /// What an operator covers: `start..end`, or those whole lines.
@@ -84,15 +84,8 @@ impl Editor {
                 (Pos { line, col }, false)
             }
             _ => {
-                let end = motion_end(
-                    buffer,
-                    motion,
-                    cursor.line,
-                    cursor.col,
-                    count,
-                    self.text_rows(),
-                    MotionUse::Operate,
-                )?;
+                let end =
+                    self.cursor_motion_end(motion, count, self.text_rows(), MotionUse::Operate)?;
                 let target = Pos {
                     line: end.line,
                     col: end.col,
@@ -121,7 +114,7 @@ impl Editor {
                 Motion::NextLineFirstNonBlank
                 | Motion::PrevLineFirstNonBlank
                 | Motion::LinewiseFirstNonBlank => target.col,
-                _ => self.curswant().min(walker.len(target.line)),
+                _ => self.col_at_screen_column(target.line, self.curswant()),
             };
             let target = Pos { col, ..target };
             return Some(walker.operator_region(
@@ -209,7 +202,7 @@ impl Editor {
                     let indent = self.text_object_walker(None).indent(line);
                     self.move_to(line, indent);
                 } else {
-                    self.restore_curswant(curswant);
+                    self.move_to_curswant(curswant);
                 }
             }
             Operator::Change if linewise => {
@@ -219,6 +212,7 @@ impl Editor {
                 self.cursor.line = start.line;
                 self.yank_line(lines, register);
                 self.move_to(start.line, start.col);
+                self.expire_curswant();
             }
             Operator::Delete => {
                 if let Some(last) = self.region_last(start, end) {
@@ -249,6 +243,7 @@ impl Editor {
                         .yank(register, RegisterContent::Chars(String::new()));
                 }
                 self.move_to(start.line, start.col);
+                self.expire_curswant();
             }
             Operator::Indent | Operator::Dedent | Operator::AutoIndent => {}
         }
@@ -372,6 +367,7 @@ impl Editor {
             }
         }
         self.move_to(start.line, start.col);
+        self.expire_curswant();
     }
 
     /// `gc{motion}`, which like any operator leaves the cursor on the start of

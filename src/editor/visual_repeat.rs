@@ -3,6 +3,7 @@
 
 use crossterm::event::KeyEvent;
 
+use super::block::RedoneBlock;
 use super::{Cursor, Editor, Mode};
 use crate::input::motion::last_addressable_line;
 
@@ -11,7 +12,7 @@ pub struct VisualExtent {
     mode: Mode,
     pub(super) lines: usize,
     /// The screen columns of a one-line characterwise selection, the column a
-    /// longer one ends on, or the characters across a block.
+    /// longer one ends on, or the cells across a block.
     width: usize,
     pub(super) to_line_end: bool,
 }
@@ -42,14 +43,14 @@ impl Editor {
         let lines = end_line - start_line + 1;
         let width = match self.mode {
             Mode::Visual => {
-                let end = self.screen_span(end_line, end_col).1;
+                let end = self.screen_cells(end_line, end_col).1;
                 if lines == 1 {
-                    end - self.screen_span(start_line, start_col).0
+                    end - self.screen_cells(start_line, start_col).0
                 } else {
                     end
                 }
             }
-            Mode::VisualBlock => (end_col - start_col).saturating_add(1),
+            Mode::VisualBlock => self.block_width(self.visual_block()),
             _ => 0,
         };
         VisualExtent {
@@ -73,7 +74,7 @@ impl Editor {
             Mode::Visual if to_line_end => self.buffer().line_len(end_line),
             Mode::Visual => {
                 let from = if extent.lines == 1 {
-                    let (first, past) = self.screen_span(line, col);
+                    let (first, past) = self.screen_cells(line, col);
                     // Vim's cursor on a tab sits in its last cell.
                     if self.buffer().char_at(line, col) == Some('\t') {
                         past - 1
@@ -85,9 +86,24 @@ impl Editor {
                 };
                 self.col_at_screen_column(end_line, from + extent.width - 1)
             }
-            Mode::VisualBlock if !to_line_end => col.saturating_add(extent.width - 1),
+            Mode::VisualBlock => {
+                let right = self.screen_cells(line, col).0 + extent.width - 1;
+                self.col_at_screen_column(end_line, right)
+            }
             _ => col,
         };
+        let redone = (extent.mode == Mode::VisualBlock).then(|| {
+            let left = self.screen_cells(line, col).0;
+            RedoneBlock {
+                anchor: Cursor { line, col },
+                cursor: Cursor {
+                    line: end_line,
+                    col: end_col,
+                },
+                left,
+                right: left + extent.width - 1,
+            }
+        });
 
         self.enter_visual_mode();
         self.mode = extent.mode;
@@ -95,45 +111,10 @@ impl Editor {
             line: end_line,
             col: end_col,
         };
-        self.desired_col = None;
+        self.redone_block = redone;
+        self.expire_curswant();
         if to_line_end {
             self.mark_selection_to_line_end();
         }
-    }
-
-    /// The screen columns the character at `col` covers, as (first, past the
-    /// last). The line break takes one.
-    pub(super) fn screen_span(&self, line: usize, col: usize) -> (usize, usize) {
-        let mut first = 0;
-        for (idx, width) in self.screen_widths(line).enumerate() {
-            if idx == col {
-                return (first, first + width);
-            }
-            first += width;
-        }
-        (first, first + 1)
-    }
-
-    /// The column of the character covering screen column `target`, or of the
-    /// line break when the line ends before it.
-    fn col_at_screen_column(&self, line: usize, target: usize) -> usize {
-        let mut past = 0;
-        self.screen_widths(line)
-            .position(|width| {
-                past += width;
-                past > target
-            })
-            .unwrap_or_else(|| self.buffer().line_len(line))
-    }
-
-    fn screen_widths(&self, line: usize) -> impl Iterator<Item = usize> + '_ {
-        let tab_width = self.get_effective_tab_width();
-        let len = self.buffer().line_len(line);
-        self.buffer()
-            .line(line)
-            .into_iter()
-            .flat_map(|text| text.chars())
-            .take(len)
-            .map(move |ch| Self::display_char_width(ch, tab_width))
     }
 }

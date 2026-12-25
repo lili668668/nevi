@@ -2,32 +2,32 @@
 //! the insert ends. Vim does not replay the keys: it compares the first line
 //! before and after (:h v_b_I).
 
+use super::block::{Block, BlockLine};
 use super::{Change, Editor, Mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BlockInsert {
     Insert,
-    /// `A` types `width` columns right of the block's left edge.
-    Append {
-        width: usize,
-    },
-    /// `A` after `$`. `longest` is the longest line of the block.
-    AppendAtLineEnds {
-        longest: usize,
-    },
+    Append,
+    /// `A` after `$`.
+    AppendAtLineEnds,
     Change,
 }
 
 /// Pending Visual Block insert, append or change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisualBlockEdit {
-    pub(super) top: usize,
-    pub(super) bottom: usize,
-    pub(super) left_col: usize,
+    pub(super) block: Block,
     pub(super) kind: BlockInsert,
+    /// Where the block's text starts on the first line, and for `A` how many
+    /// characters it has there.
+    text_col: usize,
+    text_len: usize,
     /// How much of the first line follows the typed text, and for a change the
     /// length of the whole line.
     kept_len: usize,
+    /// The block's right screen column, the longest line's width after `$`.
+    end_column: usize,
     indent: usize,
     /// Where typing began.
     start_col: usize,
@@ -43,28 +43,34 @@ pub struct VisualBlockEdit {
 
 impl Editor {
     /// Remember how the first line of the block looks before anything is typed
-    /// at `start_col`.
+    /// at `start_col`. `part` is the block on that line, and `padding` the
+    /// spaces `A` added to it.
     pub(super) fn begin_block_insert(
         &mut self,
         kind: BlockInsert,
-        (top, bottom): (usize, usize),
-        left_col: usize,
+        block: Block,
+        part: BlockLine,
+        padding: usize,
         start_col: usize,
     ) {
-        let len = self.buffer().line_len(top);
+        let len = self.buffer().line_len(block.top);
+        let text_col = part.start;
+        let text_len = part.end - part.start + padding;
         let kept_len = match kind {
-            BlockInsert::Insert => len.saturating_sub(left_col),
-            BlockInsert::Append { width } => len.saturating_sub(left_col + width),
-            BlockInsert::AppendAtLineEnds { .. } => 0,
+            BlockInsert::Insert => len.saturating_sub(text_col),
+            BlockInsert::Append | BlockInsert::AppendAtLineEnds => {
+                len.saturating_sub(text_col + text_len)
+            }
             BlockInsert::Change => len,
         };
         self.pending_visual_block_edit = Some(VisualBlockEdit {
-            top,
-            bottom,
-            left_col,
+            block,
             kind,
+            text_col,
+            text_len,
             kept_len,
-            indent: self.indent_len(top),
+            end_column: (block.left + self.block_width(block)).saturating_sub(1),
+            indent: self.indent_len(block.top),
             start_col,
             restart_col: start_col,
             origin_col: start_col,
@@ -90,7 +96,7 @@ impl Editor {
             }
         }
         // A fixed origin still moves left when text before it is deleted.
-        if edit.origin_fixed && !change.old_text.is_empty() && cursor_line == edit.top {
+        if edit.origin_fixed && !change.old_text.is_empty() && cursor_line == edit.block.top {
             edit.origin_col = edit.origin_col.min(change.start_col);
         }
         edit.changed = true;
@@ -106,7 +112,7 @@ impl Editor {
     /// `CTRL-T` and `CTRL-D` move where the insert began along with the text.
     pub(super) fn note_block_insert_indent(&mut self, line: usize, added: isize) {
         if let Some(edit) = &mut self.pending_visual_block_edit
-            && edit.top == line
+            && edit.block.top == line
             && edit.restart_col != 0
         {
             edit.restart_col = edit.restart_col.saturating_add_signed(added);
@@ -127,23 +133,25 @@ impl Editor {
     }
 
     fn copy_block_change(&mut self, edit: &VisualBlockEdit) {
-        if edit.top == edit.bottom {
+        let Block { top, bottom, .. } = edit.block;
+        if top == bottom {
             return;
         }
         let (mut from, mut kept_len) = (edit.start_col, edit.kept_len);
-        let indent = self.indent_len(edit.top);
+        let indent = self.indent_len(top);
         if from > edit.indent {
             from = (from + indent).saturating_sub(edit.indent);
             kept_len = (kept_len + indent).saturating_sub(edit.indent);
         }
-        let typed_len = self.buffer().line_len(edit.top).saturating_sub(kept_len);
-        let typed = self.line_part(edit.top, from, typed_len);
+        let typed_len = self.buffer().line_len(top).saturating_sub(kept_len);
+        let typed = self.line_part(top, from, typed_len);
         if typed.is_empty() {
             return;
         }
-        for line in (edit.top + 1..=edit.bottom).rev() {
-            if self.buffer().line_len(line) >= edit.left_col {
-                self.insert_block_text(line, edit.left_col, &typed);
+        for line in (top + 1..=bottom).rev() {
+            let part = self.block_line(line, edit.block);
+            if part.width >= edit.block.left {
+                self.insert_block_text(line, part.start, &typed);
             }
         }
     }
@@ -151,93 +159,133 @@ impl Editor {
     /// Moving the cursor before typing moves the block with it, so the column
     /// the other lines are written at is not always the one selected.
     fn copy_block_insert(&mut self, edit: &VisualBlockEdit) -> Option<(usize, usize)> {
-        if self.cursor.line != edit.top {
+        let top = edit.block.top;
+        if self.cursor.line != top {
             return None;
         }
-        let len = self.buffer().line_len(edit.top);
-        let left = edit.left_col;
-        let typed_from = edit.origin_col;
-        let indented = self.indent_len(edit.top).saturating_sub(edit.indent);
+        let len = self.buffer().line_len(top);
+        let mut block = edit.block;
+        let to_line_ends = block.right == usize::MAX;
+        let mut append = edit.kind != BlockInsert::Insert;
         let indented = if edit.restart_col > edit.indent {
-            indented
+            self.indent_len(top).saturating_sub(edit.indent)
         } else {
             0
         };
-        let mut cursor_col = left.min(typed_from);
-        let mut block_col = left;
+        let origin = edit.origin_col;
+        let mut cursor_col = edit.text_col.min(origin);
         let mut kept_len = edit.kept_len as isize;
-        let mut width = match edit.kind {
-            BlockInsert::Append { width } => Some(width),
-            _ => None,
-        };
 
-        let at_line_ends = matches!(edit.kind, BlockInsert::AppendAtLineEnds { .. });
-        if !at_line_ends && indented == 0 {
-            let moved = typed_from as isize - block_col as isize;
-            match width {
-                None if typed_from != cursor_col => {
-                    kept_len -= moved;
-                    (cursor_col, block_col) = (typed_from, typed_from);
+        if !to_line_ends && indented == 0 {
+            let moved = if append {
+                cursor_col >= origin
+            } else {
+                cursor_col != origin
+            };
+            if moved {
+                let column = self.screen_cells(top, origin).0;
+                if append {
+                    kept_len += edit.text_len as isize;
                 }
-                Some(columns) if cursor_col >= typed_from => {
-                    kept_len += columns as isize - moved;
-                    (cursor_col, block_col) = (typed_from, typed_from);
-                    width = None;
-                }
-                _ => {}
+                kept_len -= column as isize - block.left as isize;
+                block.left = column;
+                block.right = block.right.max(column);
+                cursor_col = origin;
+                append = false;
             }
         }
 
-        let first_col = if indented > 0 && left > edit.indent {
-            block_col + indented
-        } else {
-            block_col
-        };
-        let text_col = first_col.min(len);
-        let mut offset = 0;
-        let typed_at = if at_line_ends {
-            offset = edit.start_col.saturating_sub(edit.restart_col);
-            edit.start_col.min(len).saturating_sub(offset)
-        } else if let Some(columns) = width {
-            let mut covered = (first_col + columns).min(len) - text_col;
-            kept_len += covered as isize - columns as isize;
-            if first_col + columns > len {
-                covered = covered.saturating_sub(1);
+        let on_top = if indented > 0 && edit.text_col > edit.indent {
+            Block {
+                left: block.left + indented,
+                right: block.right.saturating_add(indented),
+                ..block
             }
-            text_col + covered
         } else {
-            text_col
+            block
         };
+        let part = self.block_line(top, on_top);
+        let mut text_col = edit.text_col;
+        let mut text_len = edit.text_len;
+        if !to_line_ends || part.end - part.start < text_len {
+            let mut covered = part.end - part.start;
+            if append {
+                kept_len += covered as isize - text_len as isize;
+                if part.after > 0 {
+                    covered = covered.saturating_sub(1);
+                }
+            }
+            (text_col, text_len) = (part.start, covered);
+        }
 
+        let offset = if append && to_line_ends {
+            edit.start_col.saturating_sub(edit.restart_col)
+        } else {
+            0
+        };
+        let after_block = if append { text_len } else { 0 };
+        let typed_at = (text_col + after_block).saturating_sub(offset).min(len);
         let typed_len = len as isize - typed_at as isize - kept_len - offset as isize;
         if kept_len < 0 || typed_len <= 0 {
             return None;
         }
-        if let BlockInsert::AppendAtLineEnds { longest } = edit.kind
-            && offset > 0
-            && longest <= offset
-        {
-            return None;
+        if offset > 0 {
+            if edit.end_column <= offset {
+                return None;
+            }
+            block.right = edit.end_column - offset - 1;
         }
-        let typed = self.line_part(edit.top, typed_at, typed_len as usize);
+        let typed = self.line_part(top, typed_at, typed_len as usize);
 
-        for line in (edit.top + 1..=edit.bottom).rev() {
-            let line_len = self.buffer().line_len(line);
-            let col = match edit.kind {
-                BlockInsert::AppendAtLineEnds { longest } if offset > 0 => {
-                    line_len.min(longest - offset)
-                }
-                BlockInsert::AppendAtLineEnds { .. } => line_len,
-                BlockInsert::Append { width: columns } if width.is_some() => {
-                    self.pad_line_to_column(line, left + columns);
-                    left + columns
-                }
-                _ if line_len < block_col => continue,
-                _ => block_col,
-            };
-            self.insert_block_text(line, col, &typed);
+        for line in (top + 1..=block.bottom).rev() {
+            if append {
+                self.append_to_block_line(line, block, to_line_ends, &typed);
+            } else {
+                self.insert_in_block_line(line, block, &typed);
+            }
         }
-        Some((edit.top, cursor_col))
+        Some((top, cursor_col))
+    }
+
+    /// `I` on a line below the first: a line ending left of the block is
+    /// skipped, and a tab cut by the edge is split around the text.
+    fn insert_in_block_line(&mut self, line: usize, block: Block, typed: &str) {
+        let part = self.block_line(line, block);
+        if part.width >= block.left {
+            self.insert_around_cut(line, part.start, part.before, typed);
+        }
+    }
+
+    /// `A` on a line below the first, which is padded to the block's right
+    /// edge unless `$` ran it to the line's end.
+    fn append_to_block_line(&mut self, line: usize, block: Block, to_line_ends: bool, typed: &str) {
+        let part = self.block_line(line, block);
+        if part.width <= block.right {
+            let spaces = if to_line_ends {
+                0
+            } else {
+                block.right + 1 - part.width
+            };
+            let end = self.buffer().line_len(line);
+            self.insert_around_cut(line, end, spaces, typed);
+        } else if part.after > 0 {
+            self.insert_around_cut(line, part.last, part.last_width - part.after, typed);
+        } else {
+            self.insert_block_text(line, part.end, typed);
+        }
+    }
+
+    /// Put `typed` `spaces` cells into the character at `col`. A tab there
+    /// turns into spaces on both sides, anything else moves right.
+    fn insert_around_cut(&mut self, line: usize, col: usize, spaces: usize, typed: &str) {
+        let padded = format!("{}{typed}", " ".repeat(spaces));
+        if spaces > 0 && self.buffer().char_at(line, col) == Some('\t') {
+            let (start, end) = self.screen_cells(line, col);
+            let rest = " ".repeat((end - start).saturating_sub(spaces));
+            self.splice_line(line, col..col + 1, &format!("{padded}{rest}"));
+        } else {
+            self.insert_block_text(line, col, &padded);
+        }
     }
 
     pub(super) fn pad_line_to_column(&mut self, line: usize, col: usize) {

@@ -3,8 +3,9 @@
 //! line already has are kept as far as they fit (:h 'preserveindent').
 
 use super::{Change, Editor, Mode};
-use crate::indent::{advance_column, indent_of_width, indent_width};
+use crate::indent::{indent_of_width, indent_width};
 use crate::input::Motion;
+use crate::screen_column::advance_column;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Shift {
@@ -15,14 +16,14 @@ pub(super) enum Shift {
 impl Editor {
     /// Indent a range of lines by one level.
     pub fn indent_lines(&mut self, start_line: usize, end_line: usize) {
-        let column = self.curswant_screen_column();
-        self.shift_lines(start_line, end_line, Shift::Right, column, None);
+        let column = self.curswant();
+        self.shift_lines(start_line, end_line, Shift::Right, 1, column, None);
     }
 
     /// Dedent a range of lines by one level.
     pub fn dedent_lines(&mut self, start_line: usize, end_line: usize) {
-        let column = self.curswant_screen_column();
-        self.shift_lines(start_line, end_line, Shift::Left, column, None);
+        let column = self.curswant();
+        self.shift_lines(start_line, end_line, Shift::Left, 1, column, None);
     }
 
     /// `>` and `<` over a text object, which starts in column `start_col`.
@@ -32,8 +33,8 @@ impl Editor {
         end_line: usize,
         shift: Shift,
     ) {
-        let column = self.curswant_screen_column();
-        self.shift_lines(start_line, end_line, shift, column, Some(start_col));
+        let column = self.curswant();
+        self.shift_lines(start_line, end_line, shift, 1, column, Some(start_col));
     }
 
     /// Indent with motion (>{motion})
@@ -56,24 +57,48 @@ impl Editor {
         self.shift_counted_lines(count, Shift::Left);
     }
 
-    /// `{Visual}>` and `{Visual}<`. A block leaves the cursor in its left
-    /// column. Undoing a linewise selection returns to the first column, or
+    /// `{Visual}>` and `{Visual}<`, `count` levels at once. Undoing a linewise selection returns to the first column, or
     /// to the cursor's when the cursor was the upper end.
-    pub fn shift_visual_lines(&mut self, indent: bool) {
+    pub fn shift_visual_lines(&mut self, indent: bool, count: usize) {
+        if self.mode == Mode::VisualBlock {
+            self.shift_visual_block(indent, count);
+            return;
+        }
         let (start_line, start_col, end_line, _) = self.get_visual_range();
         let (column, start_col) = match self.mode {
-            Mode::VisualBlock => {
-                let left = self.visual.anchor_col.min(self.cursor.col);
-                (self.screen_column_of(self.cursor.line, left), left)
-            }
             Mode::VisualLine if self.cursor.line < self.visual.anchor_line => {
-                (self.curswant_screen_column(), self.cursor.col)
+                (self.curswant(), self.cursor.col)
             }
-            _ => (self.curswant_screen_column(), start_col),
+            _ => (self.curswant(), start_col),
         };
         let shift = if indent { Shift::Right } else { Shift::Left };
         self.exit_visual_mode();
-        self.shift_lines(start_line, end_line, shift, column, Some(start_col));
+        self.shift_lines(start_line, end_line, shift, count, column, Some(start_col));
+    }
+
+    /// `>` and `<` on a block shift the text at its left edge, and leave the
+    /// cursor there on the top line.
+    fn shift_visual_block(&mut self, indent: bool, count: usize) {
+        let block = self.visual_block();
+        let width = self.get_effective_tab_width().max(1).saturating_mul(count);
+        let col = self.col_at_screen_column(block.top, block.left);
+        self.exit_visual_mode();
+        self.cursor.line = block.top;
+        self.cursor.col = col;
+        self.clamp_cursor();
+        self.begin_change();
+        if indent {
+            self.indent_block(block, width);
+        } else {
+            self.dedent_block(block, width);
+        }
+        self.cursor.col = col;
+        self.clamp_cursor();
+        self.undo_stack
+            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.mark_buffer_modified(self.current_buffer_idx);
+        self.expire_curswant();
+        self.scroll_to_cursor();
     }
 
     fn shift_motion(&mut self, motion: Motion, count: usize, shift: Shift) {
@@ -87,21 +112,21 @@ impl Editor {
             Motion::ToColumn => count.saturating_sub(1),
             Motion::DisplayLineEnd => {
                 let end = self.buffer().line_len(self.cursor.line).saturating_sub(1);
-                self.screen_column_of(self.cursor.line, end)
+                self.screen_cells(self.cursor.line, end).0
             }
-            _ => self.curswant_screen_column(),
+            _ => self.curswant(),
         };
-        self.shift_lines(region.start.line, region.end.line, shift, column, None);
+        self.shift_lines(region.start.line, region.end.line, shift, 1, column, None);
     }
 
     fn shift_counted_lines(&mut self, count: usize, shift: Shift) {
         let start_line = self.cursor.line;
-        let column = self.curswant_screen_column();
+        let column = self.curswant();
         let end_line = start_line + count.saturating_sub(1);
-        self.shift_lines(start_line, end_line, shift, column, None);
+        self.shift_lines(start_line, end_line, shift, 1, column, None);
     }
 
-    /// Shift the lines one 'shiftwidth' and put the cursor on the first one
+    /// Shift the lines `count` 'shiftwidth's and put the cursor on the first one
     /// in screen column `column`, which becomes curswant. Empty lines stay
     /// empty. Undo returns to where the operator started: `start_col`, or
     /// `column` on a line the cursor was not on.
@@ -110,15 +135,16 @@ impl Editor {
         start_line: usize,
         end_line: usize,
         shift: Shift,
+        count: usize,
         column: usize,
         start_col: Option<usize>,
     ) {
         let tab_width = self.get_effective_tab_width().max(1);
         let end_line = end_line.min(self.buffer().len_lines().saturating_sub(1));
+        let added = tab_width.saturating_mul(count);
 
         let start_col = start_col.or_else(|| {
-            (start_line != self.cursor.line)
-                .then(|| self.col_covering_screen_column(start_line, column))
+            (start_line != self.cursor.line).then(|| self.col_at_screen_column(start_line, column))
         });
         if let Some(col) = start_col {
             self.cursor.line = start_line;
@@ -134,8 +160,8 @@ impl Editor {
             let indent = self.buffer().get_line_indent(line);
             let width = indent_width(&indent, tab_width);
             let width = match shift {
-                Shift::Right => width + tab_width,
-                Shift::Left => width.saturating_sub(tab_width),
+                Shift::Right => width.saturating_add(added),
+                Shift::Left => width.saturating_sub(added),
             };
             let new_indent = indent_of_width(&indent, width, tab_width);
             changed |= self.replace_indent(line, &indent, &new_indent);
@@ -147,7 +173,7 @@ impl Editor {
         }
 
         self.cursor.line = start_line;
-        self.cursor.col = self.col_covering_screen_column(start_line, column);
+        self.cursor.col = self.col_at_screen_column(start_line, column);
         self.clamp_cursor();
         self.desired_col = None;
         self.scroll_to_cursor();
@@ -203,7 +229,7 @@ impl Editor {
         self.cursor.col = if self.cursor.col >= indent_len {
             self.cursor.col - indent_len + new_indent.chars().count()
         } else {
-            let distance = width - self.screen_column_of(line, self.cursor.col);
+            let distance = width - self.screen_cells(line, self.cursor.col).0;
             let target = new_width.saturating_sub(distance);
             let mut column = 0;
             let mut col = 0;
@@ -247,53 +273,5 @@ impl Editor {
         let narrowed = indent_of_width(&before, width - columns, tab_width);
         self.replace_indent(self.cursor.line, &before, &narrowed);
         self.cursor.col = narrowed.chars().count();
-    }
-
-    /// Vim's curswant as a screen column. In Normal mode the cursor on a tab
-    /// sits in the tab's last cell.
-    fn curswant_screen_column(&self) -> usize {
-        let curswant = self.curswant();
-        if curswant != self.cursor.col {
-            return curswant;
-        }
-        let start = self.screen_column_of(self.cursor.line, self.cursor.col);
-        let on_tab = self.buffer().char_at(self.cursor.line, self.cursor.col) == Some('\t');
-        let at_selection_start = self.mode.is_visual()
-            && (self.cursor.line, self.cursor.col)
-                <= (self.visual.anchor_line, self.visual.anchor_col);
-        if on_tab && !at_selection_start {
-            self.screen_column_of(self.cursor.line, self.cursor.col + 1) - 1
-        } else {
-            start
-        }
-    }
-
-    /// The screen column where character `col` of `line` starts, counting
-    /// tabs to the next tab stop.
-    fn screen_column_of(&self, line: usize, col: usize) -> usize {
-        let tab_width = self.get_effective_tab_width().max(1);
-        self.buffer().line(line).map_or(0, |text| {
-            text.chars()
-                .take(col.min(self.buffer().line_len(line)))
-                .fold(0, |column, ch| advance_column(column, ch, tab_width))
-        })
-    }
-
-    /// The character covering screen column `target`, or the line's length
-    /// when the line ends before it.
-    fn col_covering_screen_column(&self, line: usize, target: usize) -> usize {
-        let tab_width = self.get_effective_tab_width().max(1);
-        let len = self.buffer().line_len(line);
-        let Some(text) = self.buffer().line(line) else {
-            return 0;
-        };
-        let mut column = 0;
-        text.chars()
-            .take(len)
-            .position(|ch| {
-                column = advance_column(column, ch, tab_width);
-                column > target
-            })
-            .unwrap_or(len)
     }
 }

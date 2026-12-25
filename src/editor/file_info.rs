@@ -1,9 +1,8 @@
 //! `Ctrl+g` and `g Ctrl+g`: report the file and cursor position in the
 //! message line, in Neovim's wording.
 
+use crate::screen_column;
 use std::path::Path;
-
-use unicode_width::UnicodeWidthChar;
 
 use super::Editor;
 
@@ -89,11 +88,7 @@ impl Editor {
                 in_word = !is_blank;
                 chars += 1;
                 bytes += ch.len_utf8();
-                let width = if ch == '\t' {
-                    tab_width - vcol % tab_width
-                } else {
-                    UnicodeWidthChar::width(ch).unwrap_or(0)
-                };
+                let width = screen_column::char_width(ch, vcol, tab_width);
                 if line_idx == cursor_line && col <= cursor_col && in_line {
                     cursor_words = words;
                     cursor_chars = chars;

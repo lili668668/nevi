@@ -40,6 +40,7 @@ pub mod recent_files;
 mod remap;
 pub mod render_damage;
 mod replay;
+mod screen_column;
 pub mod shada;
 pub mod shell;
 pub mod statusline;

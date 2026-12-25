@@ -28,7 +28,7 @@ impl Editor {
         let (start, end) = (anchor.min(cursor), anchor.max(cursor));
         let insert = VisualInsert {
             append,
-            past_last_char: self.screen_span(end.0, end.1).1 > 1,
+            past_last_char: self.screen_cells(end.0, end.1).1 > 1,
             count,
         };
         let to_line_end = self.selection_runs_to_line_end();

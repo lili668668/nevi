@@ -443,28 +443,7 @@ fn fixed_target(
             Some((target_line, find_last_non_blank(buffer, target_line)))
         }
 
-        Motion::ToColumn => {
-            // Vim | uses screen columns; we use char columns, which differs on tabs.
-            let line_len = buffer.line_len(line);
-            Some((
-                line,
-                count.saturating_sub(1).min(line_len.saturating_sub(1)),
-            ))
-        }
-
-        Motion::MiddleOfLine => {
-            // Vim gM: halfway the text of the line; a count of 2-100 jumps to
-            // that percentage instead. Vim treats a bare 1 as "no count", which
-            // our dispatcher can't distinguish, so 1gM also means halfway.
-            // Char columns, like |, so tabs differ.
-            let line_len = buffer.line_len(line);
-            let target = if (2..=100).contains(&count) {
-                line_len * count / 100
-            } else {
-                line_len / 2
-            };
-            Some((line, target.min(line_len.saturating_sub(1))))
-        }
+        Motion::ToColumn | Motion::MiddleOfLine => None,
 
         Motion::DisplayLineMiddle => {
             // Screen-aware handling lives in Editor::apply_motion; operator

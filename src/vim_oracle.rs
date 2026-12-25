@@ -21,6 +21,7 @@ mod neovim_process;
 mod open_line_cases;
 mod playback_cases;
 mod replace_cases;
+mod screen_column_cases;
 mod search_cases;
 mod text_object_cases;
 mod viewport_cases;
@@ -48,6 +49,7 @@ pub(crate) use neovim_process::run_neovim;
 use open_line_cases::OPEN_LINE_CASES;
 use playback_cases::PLAYBACK_CASES;
 use replace_cases::REPLACE_CASES;
+use screen_column_cases::SCREEN_COLUMN_CASES;
 use search_cases::SEARCH_CASES;
 use text_object_cases::TEXT_OBJECT_CASES;
 use viewport_cases::VIEWPORT_CASES;
@@ -1531,6 +1533,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "increment",
         cases: INCREMENT_CASES,
+    },
+    OracleCategory {
+        name: "screen-column",
+        cases: SCREEN_COLUMN_CASES,
     },
     OracleCategory {
         name: "indent",

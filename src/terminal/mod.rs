@@ -7,6 +7,7 @@ use crossterm::{
     terminal::{self, ClearType},
 };
 use std::io::{self, Write};
+use std::ops::Range;
 use std::sync::OnceLock;
 use std::time::Instant;
 use unicode_width::UnicodeWidthChar;
@@ -98,8 +99,8 @@ fn finder_severity_color(display: &str) -> Option<Color> {
 use crate::commands::{Command, CommandPopupMode, CommandResult, PendingDigraph, parse_command};
 use crate::config::{CommandModeAction, LeaderAction};
 use crate::editor::{
-    Cursor, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, Pane, PaneDirection,
-    SearchDirection, SplitLayout,
+    Block, Cursor, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, Pane,
+    PaneDirection, SearchDirection, SplitLayout,
 };
 use crate::input::char_argument::{char_argument, find_target, is_control_of};
 use crate::input::page_keys::shift_arrow_as_page_key;
@@ -110,6 +111,7 @@ use crate::input::{
 use crate::labeled_jump::LabeledJumpTarget;
 use crate::lsp::types::{CompletionKind, Diagnostic, DiagnosticSeverity, DiagnosticTags};
 use crate::replay::{play_macro, refuse_record_key, repeat_last_change};
+use crate::screen_column;
 use crate::syntax::{HighlightSpan, SyntaxStyle};
 
 /// Events from the terminal that the editor cares about
@@ -162,6 +164,8 @@ pub(crate) struct WrapSegment {
     pub(crate) virtual_prefix_chars: usize,
     /// The text content of this segment
     pub(crate) text: String,
+    /// The line's screen column at `start_col`.
+    start_column: usize,
     /// Whether this is the first segment (shows line number)
     is_first: bool,
 }
@@ -282,6 +286,39 @@ struct RenderLineContext<'a> {
     diagnostics: &'a [&'a Diagnostic],
     colors: RenderLineColors,
     tab_width: usize,
+    /// The line's screen column where the text after the virtual prefix
+    /// starts, or one that agrees with it modulo the tab width.
+    start_column: usize,
+    block: Option<BlockShade>,
+}
+
+/// A Visual block to highlight cell by cell.
+#[derive(Clone, Copy)]
+struct BlockShade {
+    block: Block,
+    anchor_line: usize,
+    cursor_line: usize,
+}
+
+impl BlockShade {
+    /// The cells of a character that starts in `column` to highlight, counted
+    /// from its own first. A wide character is highlighted whole.
+    fn cells(&self, ch: char, column: usize, width: usize) -> Range<usize> {
+        let Block { left, right, .. } = self.block;
+        if width == 0 || column > right || column + width <= left {
+            0..0
+        } else if ch != '\t' && screen_column::shown_form(ch, column).is_none() {
+            0..width
+        } else {
+            left.saturating_sub(column)..width.min((right - column).saturating_add(1))
+        }
+    }
+
+    /// Whether `line`, `width` cells wide, shows the cell after its text as
+    /// selected, which Neovim does only on the lines of the block's ends.
+    fn takes_line_break(&self, line: usize, width: usize) -> bool {
+        width == self.block.left && (line == self.anchor_line || line == self.cursor_line)
+    }
 }
 
 struct RenderLineContextFactory<'a> {
@@ -291,6 +328,7 @@ struct RenderLineContextFactory<'a> {
     current_search_match: Option<(usize, usize, usize)>,
     colors: RenderLineColors,
     tab_width: usize,
+    block: Option<BlockShade>,
 }
 
 impl<'a> RenderLineContextFactory<'a> {
@@ -311,6 +349,13 @@ impl<'a> RenderLineContextFactory<'a> {
             ),
             colors: RenderLineColors::from_editor(editor),
             tab_width,
+            block: (visual_range.is_some() && *editor.selection_mode() == Mode::VisualBlock).then(
+                || BlockShade {
+                    block: editor.visual_block(),
+                    anchor_line: editor.visual.anchor_line,
+                    cursor_line: editor.cursor.line,
+                },
+            ),
         }
     }
 
@@ -338,6 +383,8 @@ impl<'a> RenderLineContextFactory<'a> {
             diagnostics,
             colors: self.colors,
             tab_width: self.tab_width,
+            start_column: 0,
+            block: self.block,
         }
     }
 }
@@ -401,9 +448,17 @@ impl RenderLineContext<'_> {
         source_col: usize,
         syntax_style: Option<SyntaxStyle>,
     ) -> RenderLineCellStyle {
+        self.cell_style(source_col, syntax_style, self.is_visual_col(source_col))
+    }
+
+    fn cell_style(
+        &self,
+        source_col: usize,
+        syntax_style: Option<SyntaxStyle>,
+        in_visual: bool,
+    ) -> RenderLineCellStyle {
         let base_bg = self.base_bg();
         let syntax_color = syntax_style.map(|style| style.fg);
-        let in_visual = self.is_visual_col(source_col);
         let jumping = self.jump.is_some();
         let jump_match = self.jump_match_at(source_col);
         let is_search = !jumping && self.is_search_match(source_col);
@@ -507,8 +562,6 @@ impl RenderLineContext<'_> {
 
         match self.mode {
             Mode::VisualLine => Some(line_len),
-            // A `$` block stops at each line's end.
-            Mode::VisualBlock => (end_col != usize::MAX).then(|| end_col + 1),
             Mode::Visual => {
                 let start = if self.line_idx == start_line {
                     start_col
@@ -562,12 +615,6 @@ impl RenderLineContext<'_> {
                 }
             }
             Mode::VisualLine => self.line_idx >= start_line && self.line_idx <= end_line,
-            Mode::VisualBlock => {
-                self.line_idx >= start_line
-                    && self.line_idx <= end_line
-                    && source_col >= start_col
-                    && source_col <= end_col
-            }
             _ => false,
         }
     }
@@ -797,21 +844,9 @@ fn restore_after_labeled_jump<W: Write>(writer: &mut W, bg: Color, fg: Color) ->
     execute!(writer, SetBackgroundColor(bg), SetForegroundColor(fg))
 }
 
-fn editor_char_display_width(ch: char, tab_width: usize) -> usize {
-    if ch == '\t' {
-        tab_width.max(1)
-    } else if ch.is_control() {
-        1
-    } else {
-        UnicodeWidthChar::width(ch).unwrap_or(0)
-    }
-}
-
+/// Cells `text` takes as a line of its own.
 fn text_display_width(text: &str, tab_width: usize) -> usize {
-    text.chars()
-        .filter(|ch| *ch != '\n')
-        .map(|ch| editor_char_display_width(ch, tab_width))
-        .sum()
+    screen_column::column_after(0, text.chars().filter(|ch| *ch != '\n'), tab_width)
 }
 
 fn display_width_between_char_cols(
@@ -824,13 +859,9 @@ fn display_width_between_char_cols(
         return 0;
     }
 
-    text.chars()
-        .enumerate()
-        .skip(start_col)
-        .take(end_col - start_col)
-        .take_while(|(_, ch)| *ch != '\n')
-        .map(|(_, ch)| editor_char_display_width(ch, tab_width))
-        .sum()
+    let mut chars = text.chars().take_while(|ch| *ch != '\n');
+    let from = screen_column::column_after(0, chars.by_ref().take(start_col), tab_width);
+    screen_column::column_after(from, chars.take(end_col - start_col), tab_width) - from
 }
 
 fn display_width_between_rope_char_cols(
@@ -850,32 +881,35 @@ fn display_width_between_rope_char_cols(
         return 0;
     }
 
-    line.slice(start_col..end_col)
+    let from = screen_column::tab_phase(line, start_col, tab_width);
+    let chars = line
+        .slice(start_col..end_col)
         .chars()
-        .take_while(|ch| *ch != '\n')
-        .map(|ch| editor_char_display_width(ch, tab_width))
-        .sum()
+        .take_while(|ch| *ch != '\n');
+    screen_column::column_after(from, chars, tab_width) - from
+}
+
+/// The characters of `chars` that fit in `max_width` cells when the first
+/// starts in `column`.
+fn take_cells(
+    chars: impl Iterator<Item = char>,
+    column: usize,
+    max_width: usize,
+    tab_width: usize,
+) -> String {
+    let mut end = column;
+    chars
+        .take_while(|&ch| {
+            end = screen_column::advance_column(end, ch, tab_width);
+            ch != '\n' && end - column <= max_width
+        })
+        .collect()
 }
 
 fn take_display_width(text: &str, start_col: usize, max_width: usize, tab_width: usize) -> String {
-    let mut width = 0;
-    let mut out = String::new();
-
-    for ch in text.chars().skip(start_col) {
-        if ch == '\n' {
-            break;
-        }
-
-        let ch_width = editor_char_display_width(ch, tab_width);
-        if width + ch_width > max_width {
-            break;
-        }
-
-        out.push(ch);
-        width += ch_width;
-    }
-
-    out
+    let mut chars = text.chars();
+    let column = screen_column::column_after(0, chars.by_ref().take(start_col), tab_width);
+    take_cells(chars, column, max_width, tab_width)
 }
 
 pub(crate) fn take_rope_display_width(
@@ -886,24 +920,9 @@ pub(crate) fn take_rope_display_width(
 ) -> String {
     let line_len = line.len_chars();
     let start_col = start_col.min(line_len);
-    let mut width = 0;
-    let mut out = String::new();
-
-    for ch in line.slice(start_col..line_len).chars() {
-        if ch == '\n' {
-            break;
-        }
-
-        let ch_width = editor_char_display_width(ch, tab_width);
-        if width + ch_width > max_width {
-            break;
-        }
-
-        out.push(ch);
-        width += ch_width;
-    }
-
-    out
+    let column = screen_column::tab_phase(line, start_col, tab_width);
+    let chars = line.slice(start_col..line_len).chars();
+    take_cells(chars, column, max_width, tab_width)
 }
 
 /// The slice of the explorer's add / rename input that fits in
@@ -957,18 +976,45 @@ fn explorer_action_input_view(input: &str, cursor: usize, field_width: usize) ->
     (visible, cursor_x)
 }
 
-fn write_editor_char<W: Write>(writer: &mut W, ch: char, tab_width: usize) -> io::Result<usize> {
-    let width = editor_char_display_width(ch, tab_width);
+/// Draw `ch` as it looks when it starts in `column`, and return its cells.
+fn write_editor_char<W: Write>(
+    writer: &mut W,
+    ch: char,
+    column: usize,
+    tab_width: usize,
+) -> io::Result<usize> {
+    let width = screen_column::char_width(ch, column, tab_width);
     if ch == '\t' {
-        for _ in 0..width {
-            write!(writer, " ")?;
-        }
+        write!(writer, "{:width$}", "")?;
+    } else if let Some(form) = screen_column::shown_form(ch, column) {
+        write!(writer, "{form}")?;
     } else if ch.is_control() {
         write!(writer, " ")?;
+    } else if column == 0 && ch.width() == Some(0) {
+        write!(writer, " {ch}")?;
     } else {
-        write!(writer, "{}", ch)?;
+        write!(writer, "{ch}")?;
     }
 
+    Ok(width)
+}
+
+/// The `cells` of a tab or of a shown form, for a highlight that splits it.
+fn write_editor_cells<W: Write>(
+    writer: &mut W,
+    ch: char,
+    column: usize,
+    tab_width: usize,
+    cells: Range<usize>,
+) -> io::Result<usize> {
+    let width = cells.len();
+    match screen_column::shown_form(ch, column) {
+        Some(form) => write!(writer, "{}", &form[cells])?,
+        None => {
+            debug_assert!(cells.end <= screen_column::char_width(ch, column, tab_width));
+            write!(writer, "{:width$}", "")?
+        }
+    }
     Ok(width)
 }
 
@@ -1098,6 +1144,7 @@ pub(crate) fn calculate_wrap_segments(
             virtual_prefix_chars: 0,
             text: line.to_string(),
             is_first: true,
+            start_column: 0,
         }];
     }
 
@@ -1110,6 +1157,7 @@ pub(crate) fn calculate_wrap_segments(
             virtual_prefix_chars: 0,
             text: line.to_string(),
             is_first: true,
+            start_column: 0,
         }];
     }
 
@@ -1118,7 +1166,7 @@ pub(crate) fn calculate_wrap_segments(
         let mut width = 0;
         let mut indent = String::new();
         for ch in chars.iter().take_while(|c| c.is_whitespace()) {
-            let ch_width = editor_char_display_width(*ch, tab_width);
+            let ch_width = screen_column::char_width(*ch, width, tab_width);
             if width + ch_width >= max_width {
                 break;
             }
@@ -1133,6 +1181,7 @@ pub(crate) fn calculate_wrap_segments(
 
     let mut segments = Vec::new();
     let mut current_col = 0;
+    let mut column = 0;
     let mut is_first = true;
 
     while current_col < chars.len() {
@@ -1151,7 +1200,9 @@ pub(crate) fn calculate_wrap_segments(
                 virtual_prefix_chars: segment_indent.chars().count(),
                 text: format!("{}{}", segment_indent, text),
                 is_first,
+                start_column: column,
             });
+            column = screen_column::advance_column(column, chars[current_col], tab_width);
             current_col += 1;
         } else {
             let mut take_count = 0;
@@ -1159,7 +1210,7 @@ pub(crate) fn calculate_wrap_segments(
 
             while current_col + take_count < chars.len() {
                 let ch = chars[current_col + take_count];
-                let ch_width = editor_char_display_width(ch, tab_width);
+                let ch_width = screen_column::char_width(ch, column + segment_width, tab_width);
                 if segment_width + ch_width > available_width {
                     if take_count == 0 {
                         take_count = 1;
@@ -1180,7 +1231,16 @@ pub(crate) fn calculate_wrap_segments(
                 virtual_prefix_chars: segment_indent.chars().count(),
                 text: format!("{}{}", segment_indent, text),
                 is_first,
+                start_column: column,
             });
+            column += segment_width;
+            if segment_width == 0 {
+                column = screen_column::column_after(
+                    column,
+                    chars[current_col..current_col + take_count].iter().copied(),
+                    tab_width,
+                );
+            }
             current_col += take_count;
         }
         is_first = false;
@@ -1192,10 +1252,20 @@ pub(crate) fn calculate_wrap_segments(
             virtual_prefix_chars: 0,
             text: String::new(),
             is_first: true,
+            start_column: 0,
         });
     }
 
     segments
+}
+
+/// Cells a wrapped row takes, its indent included.
+fn wrap_segment_width(segment: &WrapSegment, tab_width: usize) -> usize {
+    let mut chars = segment.text.chars().filter(|ch| *ch != '\n');
+    let prefix = chars.by_ref().take(segment.virtual_prefix_chars);
+    let indent = screen_column::column_after(0, prefix, tab_width);
+    indent + screen_column::column_after(segment.start_column, chars, tab_width)
+        - segment.start_column
 }
 
 fn source_col_for_wrap_segment_position(
@@ -1226,109 +1296,109 @@ fn render_line_text_with_context<W: Write>(
         .flatten();
 
     let mut highlight_idx = 0;
-    let mut current_fg: Option<Color> = None;
-    let mut current_bg: Option<Color> = None;
-    let mut current_bold = false;
-    let mut current_italic = false;
-    let mut current_strikeout = false;
-    let mut current_underline: (Option<Color>, bool) = (None, false);
+    let mut pen = Pen::default();
     let mut rendered_cols = 0;
+    let tab_width = context.tab_width;
+    let mut column = 0;
+    let mut in_block = false;
 
-    for (visual_idx, ch) in chars.iter().enumerate() {
-        let cell_style = if let Some(source_col) = context.source_col_for_position(visual_idx) {
-            let syntax_style =
-                Terminal::get_syntax_style_at(context.highlights, source_col, &mut highlight_idx);
-            context.style_for_source_col_with_syntax(source_col, syntax_style)
-        } else {
-            RenderLineCellStyle {
-                fg: context.colors.editor_fg,
-                bg: base_bg,
-                bold: false,
-                italic: false,
-                strikeout: false,
-                underline_color: None,
-                underline_straight: false,
-                jump_label: None,
-            }
+    for (visual_idx, &ch) in chars.iter().enumerate() {
+        if visual_idx == context.virtual_prefix_chars {
+            column = context.start_column;
+        }
+        let width = screen_column::char_width(ch, column, tab_width);
+        let Some(source_col) = context.source_col_for_position(visual_idx) else {
+            pen.apply(
+                writer,
+                RenderLineCellStyle {
+                    fg: context.colors.editor_fg,
+                    bg: base_bg,
+                    bold: false,
+                    italic: false,
+                    strikeout: false,
+                    underline_color: None,
+                    underline_straight: false,
+                    jump_label: None,
+                },
+            )?;
+            rendered_cols += write_editor_char(writer, ch, column, tab_width)?;
+            column += width;
+            continue;
         };
 
-        if let Some(label) = cell_style.jump_label {
+        let syntax_style =
+            Terminal::get_syntax_style_at(context.highlights, source_col, &mut highlight_idx);
+        let style = context.style_for_source_col_with_syntax(source_col, syntax_style);
+
+        if let Some(label) = style.jump_label {
             apply_labeled_jump_style(
                 writer,
                 context.colors.jump_label_bg,
                 context.colors.jump_label_fg,
             )?;
-            rendered_cols += write_editor_char(writer, label, context.tab_width)?;
+            let label_width = write_editor_char(writer, label, column, tab_width)?;
+            rendered_cols += label_width;
             restore_after_labeled_jump(writer, base_bg, context.colors.editor_fg)?;
-            current_fg = Some(context.colors.editor_fg);
-            current_bg = Some(base_bg);
-            let padding = editor_char_display_width(*ch, context.tab_width).saturating_sub(1);
+            pen = Pen {
+                fg: Some(context.colors.editor_fg),
+                bg: Some(base_bg),
+                ..Pen::default()
+            };
+            let padding = width.saturating_sub(label_width);
             if padding > 0 {
                 execute!(writer, SetBackgroundColor(context.colors.search_match_bg))?;
                 write!(writer, "{:padding$}", "")?;
-                current_bg = Some(context.colors.search_match_bg);
+                pen.bg = Some(context.colors.search_match_bg);
                 rendered_cols += padding;
             }
-            current_bold = false;
-            current_italic = false;
-            current_strikeout = false;
-            current_underline = (None, false);
+            column += width;
             continue;
         }
 
-        if Some(cell_style.bg) != current_bg {
-            execute!(writer, SetBackgroundColor(cell_style.bg))?;
-            current_bg = Some(cell_style.bg);
+        let selected = context
+            .block
+            .filter(|shade| (shade.block.top..=shade.block.bottom).contains(&context.line_idx));
+        let selected = match selected {
+            Some(_) if width == 0 => 0..0,
+            Some(shade) => shade.cells(ch, column, width),
+            None => 0..0,
+        };
+        if width > 0 {
+            in_block = !selected.is_empty();
         }
-        if Some(cell_style.fg) != current_fg {
-            execute!(writer, SetForegroundColor(cell_style.fg))?;
-            current_fg = Some(cell_style.fg);
+        if selected.is_empty() && !(width == 0 && in_block) {
+            pen.apply(writer, style)?;
+            rendered_cols += write_editor_char(writer, ch, column, tab_width)?;
+        } else {
+            let marked = context.cell_style(source_col, syntax_style, true);
+            if width == 0 || selected == (0..width) {
+                pen.apply(writer, marked)?;
+                rendered_cols += write_editor_char(writer, ch, column, tab_width)?;
+            } else {
+                for (cells, style) in [
+                    (0..selected.start, style),
+                    (selected.clone(), marked),
+                    (selected.end..width, style),
+                ] {
+                    if !cells.is_empty() {
+                        pen.apply(writer, style)?;
+                        rendered_cols += write_editor_cells(writer, ch, column, tab_width, cells)?;
+                    }
+                }
+            }
         }
-        if cell_style.bold != current_bold {
-            execute!(
-                writer,
-                SetAttribute(if cell_style.bold {
-                    Attribute::Bold
-                } else {
-                    // SGR 22, not NoBold's SGR 21: most terminals read 21 as
-                    // double underline, which then sticks to the text after.
-                    Attribute::NormalIntensity
-                })
-            )?;
-            current_bold = cell_style.bold;
-        }
-        if cell_style.italic != current_italic {
-            execute!(
-                writer,
-                SetAttribute(if cell_style.italic {
-                    Attribute::Italic
-                } else {
-                    Attribute::NoItalic
-                })
-            )?;
-            current_italic = cell_style.italic;
-        }
-        if cell_style.strikeout != current_strikeout {
-            execute!(
-                writer,
-                SetAttribute(if cell_style.strikeout {
-                    Attribute::CrossedOut
-                } else {
-                    Attribute::NotCrossedOut
-                })
-            )?;
-            current_strikeout = cell_style.strikeout;
-        }
-        let underline = (cell_style.underline_color, cell_style.underline_straight);
-        if underline != current_underline {
-            apply_diagnostic_underline(writer, underline.0, underline.1, cell_style.fg)?;
-            current_underline = underline;
-        }
-
-        rendered_cols += write_editor_char(writer, *ch, context.tab_width)?;
+        column += width;
+    }
+    if chars.len() <= context.virtual_prefix_chars {
+        column = context.start_column;
     }
 
-    if selection_end.is_some_and(|end| end > line_len) {
+    let block_break = options.extend_visual_selection_past_line_end
+        && context.block.is_some_and(|shade| {
+            (shade.block.top..=shade.block.bottom).contains(&context.line_idx)
+                && shade.takes_line_break(context.line_idx, column)
+        });
+    if block_break || selection_end.is_some_and(|end| end > line_len) {
         execute!(writer, SetBackgroundColor(context.colors.selection_bg))?;
         write!(writer, " ")?;
         rendered_cols += 1;
@@ -1342,6 +1412,75 @@ fn render_line_text_with_context<W: Write>(
     )?;
 
     Ok(rendered_cols)
+}
+
+/// The attributes last sent, so only changes are written.
+#[derive(Default)]
+struct Pen {
+    fg: Option<Color>,
+    bg: Option<Color>,
+    bold: bool,
+    italic: bool,
+    strikeout: bool,
+    underline: (Option<Color>, bool),
+}
+
+impl Pen {
+    fn apply<W: Write>(
+        &mut self,
+        writer: &mut W,
+        style: RenderLineCellStyle,
+    ) -> anyhow::Result<()> {
+        if Some(style.bg) != self.bg {
+            execute!(writer, SetBackgroundColor(style.bg))?;
+            self.bg = Some(style.bg);
+        }
+        if Some(style.fg) != self.fg {
+            execute!(writer, SetForegroundColor(style.fg))?;
+            self.fg = Some(style.fg);
+        }
+        if style.bold != self.bold {
+            execute!(
+                writer,
+                SetAttribute(if style.bold {
+                    Attribute::Bold
+                } else {
+                    // SGR 22, not NoBold's SGR 21: most terminals read 21 as
+                    // double underline, which then sticks to the text after.
+                    Attribute::NormalIntensity
+                })
+            )?;
+            self.bold = style.bold;
+        }
+        if style.italic != self.italic {
+            execute!(
+                writer,
+                SetAttribute(if style.italic {
+                    Attribute::Italic
+                } else {
+                    Attribute::NoItalic
+                })
+            )?;
+            self.italic = style.italic;
+        }
+        if style.strikeout != self.strikeout {
+            execute!(
+                writer,
+                SetAttribute(if style.strikeout {
+                    Attribute::CrossedOut
+                } else {
+                    Attribute::NotCrossedOut
+                })
+            )?;
+            self.strikeout = style.strikeout;
+        }
+        let underline = (style.underline_color, style.underline_straight);
+        if underline != self.underline {
+            apply_diagnostic_underline(writer, underline.0, underline.1, style.fg)?;
+            self.underline = underline;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -2481,7 +2620,7 @@ impl Terminal {
                 let jump = is_active
                     .then(|| editor.labeled_jump_targets_for_line(file_line))
                     .flatten();
-                let context = line_context_factory.context(
+                let mut context = line_context_factory.context(
                     file_line,
                     segment.start_col,
                     segment.virtual_prefix_chars,
@@ -2491,8 +2630,10 @@ impl Terminal {
                     &line_diagnostics,
                 );
 
+                context.start_column = segment.start_column;
+
                 let ends_line = segment_idx + 1 == segments.len()
-                    && text_display_width(segment_text, tab_width)
+                    && wrap_segment_width(segment, tab_width)
                         < pane_width.saturating_sub(gutter_width);
                 let rendered_cols = self.render_line_text(
                     segment_text,
@@ -2727,6 +2868,11 @@ impl Terminal {
                     let full_line_len = buffer.line_len(file_line);
                     let line_str =
                         take_rope_display_width(line, h_offset, effective_width, tab_width);
+                    let start_column = if line_context_factory.block.is_some() {
+                        screen_column::column_after(0, line.chars().take(h_offset), tab_width)
+                    } else {
+                        screen_column::tab_phase(line, h_offset, tab_width)
+                    };
 
                     // Get syntax highlights for this line (only for active pane)
                     let highlights = if is_active {
@@ -2738,7 +2884,7 @@ impl Terminal {
                     let jump = is_active
                         .then(|| editor.labeled_jump_targets_for_line(file_line))
                         .flatten();
-                    let context = line_context_factory.context(
+                    let mut context = line_context_factory.context(
                         file_line,
                         h_offset,
                         0,
@@ -2748,9 +2894,13 @@ impl Terminal {
                         &line_diagnostics,
                     );
 
+                    context.start_column = start_column;
+
                     let ends_line = h_offset <= full_line_len
                         && h_offset + line_str.chars().count() >= full_line_len
-                        && text_display_width(&line_str, tab_width) < effective_width;
+                        && screen_column::column_after(start_column, line_str.chars(), tab_width)
+                            - start_column
+                            < effective_width;
                     let rendered_cols = self.render_line_text(
                         &line_str,
                         &context,
@@ -3433,11 +3583,13 @@ impl Terminal {
                     );
                     // Add indentation offset for wrapped lines
                     if !segment.is_first {
-                        let indent_len = cursor_line_content
-                            .chars()
-                            .take_while(|c| c.is_whitespace())
-                            .map(|c| editor_char_display_width(c, tab_width))
-                            .sum::<usize>();
+                        let indent_len = screen_column::column_after(
+                            0,
+                            cursor_line_content
+                                .chars()
+                                .take_while(|c| c.is_whitespace() && *c != '\n'),
+                            tab_width,
+                        );
                         cursor_visual_col += indent_len;
                     }
                     break;
@@ -3453,8 +3605,7 @@ impl Terminal {
             if col >= cursor_line_content.trim_end_matches('\n').chars().count() {
                 cursor_visual_row = visual_row + segments.len().saturating_sub(1);
                 let last_segment = segments.last().unwrap();
-                cursor_visual_col =
-                    text_display_width(last_segment.text.trim_end_matches('\n'), tab_width);
+                cursor_visual_col = wrap_segment_width(last_segment, tab_width);
                 if line == active_pane.viewport_offset {
                     cursor_visual_row = cursor_visual_row.saturating_sub(active_pane.h_offset);
                 }
@@ -3488,7 +3639,11 @@ impl Terminal {
     }
 
     fn cursor_screen_cell(editor: &Editor) -> (u16, u16) {
-        Self::screen_cell_for(editor, editor.cursor.line, editor.cursor.col)
+        let (x, y) = Self::screen_cell_for(editor, editor.cursor.line, editor.cursor.col);
+        let into_char = editor.cursor_cell_in_char();
+        let rect = &editor.panes()[editor.active_pane_idx()].rect;
+        let last = (rect.x + rect.width).saturating_sub(1);
+        (x.saturating_add(into_char as u16).min(last.max(x)), y)
     }
 
     /// Position the cursor based on editor mode
@@ -6080,9 +6235,9 @@ impl Terminal {
                 width = line_num_width
             )?;
 
-            // Draw file text the way the editor does: tabs as spaces, control
-            // characters as blanks, wide characters as two columns, so the
-            // line stays inside the pane.
+            // Draw file text the way the editor does: tabs to the next stop,
+            // control characters as `^A`, wide characters as two columns, so
+            // the line stays inside the pane.
             let tab_width = editor.settings.editor.tab_width;
             let content_width = preview_width.saturating_sub(line_num_width + 1);
             let visible = take_display_width(line, 0, content_width, tab_width);
@@ -6107,7 +6262,7 @@ impl Terminal {
             if highlights.is_empty() && grep_match_ranges.is_empty() {
                 // No highlighting, just render the text
                 for ch in visible.chars() {
-                    used_width += write_editor_char(&mut self.stdout, ch, tab_width)?;
+                    used_width += write_editor_char(&mut self.stdout, ch, used_width, tab_width)?;
                 }
             } else {
                 // Render with syntax highlighting, with grep matches overlaid.
@@ -6135,7 +6290,7 @@ impl Terminal {
                         queue!(self.stdout, SetForegroundColor(desired_fg))?;
                         current_fg = Some(desired_fg);
                     }
-                    used_width += write_editor_char(&mut self.stdout, ch, tab_width)?;
+                    used_width += write_editor_char(&mut self.stdout, ch, used_width, tab_width)?;
                 }
             }
 
@@ -8525,17 +8680,8 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
                         editor.cursor.col += 1;
                     }
                 }
-                KeyCode::Up if editor.cursor.line > 0 => {
-                    editor.cursor.line -= 1;
-                    editor.clamp_cursor();
-                    editor.scroll_to_cursor();
-                }
-                KeyCode::Down
-                    if editor.cursor.line + 1 < editor.buffer().addressable_line_count() =>
-                {
-                    editor.cursor.line += 1;
-                    editor.clamp_cursor();
-                    editor.scroll_to_cursor();
+                KeyCode::Up | KeyCode::Down => {
+                    editor.move_line_while_typing(key.code == KeyCode::Down);
                 }
                 _ => {}
             }
@@ -8685,19 +8831,8 @@ fn handle_replace_mode(editor: &mut Editor, key: KeyEvent) {
                 editor.replace_mode_cursor_moved();
             }
         }
-        (_, KeyCode::Up) => {
-            if editor.cursor.line > 0 {
-                editor.cursor.line -= 1;
-                editor.clamp_cursor();
-                editor.scroll_to_cursor();
-                editor.replace_mode_cursor_moved();
-            }
-        }
-        (_, KeyCode::Down) => {
-            if editor.cursor.line + 1 < editor.buffer().addressable_line_count() {
-                editor.cursor.line += 1;
-                editor.clamp_cursor();
-                editor.scroll_to_cursor();
+        (_, KeyCode::Up | KeyCode::Down) => {
+            if editor.move_line_while_typing(key.code == KeyCode::Down) {
                 editor.replace_mode_cursor_moved();
             }
         }
@@ -9346,28 +9481,28 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
         // Suspend like Normal mode; Vim goes back to Normal first
         (KeyModifiers::CONTROL, KeyCode::Char('z')) => {
-            editor.exit_visual_mode();
+            editor.leave_visual_mode();
             editor.pending_suspend = true;
         }
 
         // Toggle visual mode type
         (KeyModifiers::NONE, KeyCode::Char('v')) => {
             if editor.mode == Mode::Visual {
-                editor.exit_visual_mode();
+                editor.leave_visual_mode();
             } else {
                 editor.mode = Mode::Visual;
             }
         }
         (KeyModifiers::SHIFT, KeyCode::Char('V')) => {
             if editor.mode == Mode::VisualLine {
-                editor.exit_visual_mode();
+                editor.leave_visual_mode();
             } else {
                 editor.mode = Mode::VisualLine;
             }
         }
         (KeyModifiers::CONTROL, KeyCode::Char('v')) => {
             if editor.mode == Mode::VisualBlock {
-                editor.exit_visual_mode();
+                editor.leave_visual_mode();
             } else {
                 editor.mode = Mode::VisualBlock;
             }
@@ -9524,25 +9659,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         }
 
         (KeyModifiers::SHIFT, KeyCode::Char('O')) if editor.mode == Mode::VisualBlock => {
-            // Vim's v_swap_corners: the cursor goes to the block's right
-            // edge (or its left edge when it is already there) and the
-            // anchor takes the other edge. Each corner is clamped to its own
-            // line, one past the end at most, so a short line never holds a
-            // column it doesn't have.
-            let buffer = editor.buffer();
-            let anchor_max = buffer.line_len(editor.visual.anchor_line);
-            let cursor_max = buffer.line_len(editor.cursor.line);
-            let old_col = editor.cursor.col;
-            let left = old_col.min(editor.visual.anchor_col);
-            let right = old_col.max(editor.visual.anchor_col);
-            let (anchor_col, cursor_col) = if right.min(cursor_max) == old_col {
-                (right, left)
-            } else {
-                (left, right)
-            };
-            editor.visual.anchor_col = anchor_col.min(anchor_max);
-            editor.cursor.col = cursor_col.min(cursor_max);
-            editor.reset_curswant_to_cursor();
+            editor.swap_block_corners();
             editor.scroll_to_cursor();
         }
 
@@ -9570,10 +9687,10 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
         // Indent/dedent selection
         (KeyModifiers::SHIFT, KeyCode::Char('>')) | (KeyModifiers::NONE, KeyCode::Char('>')) => {
-            editor.shift_visual_lines(true);
+            editor.shift_visual_lines(true, count);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('<')) | (KeyModifiers::NONE, KeyCode::Char('<')) => {
-            editor.shift_visual_lines(false);
+            editor.shift_visual_lines(false, count);
         }
 
         // Case transformation on selection. These operators leave visual
@@ -11439,6 +11556,7 @@ mod tests {
     mod prompt_paging;
     mod remap;
     mod replay;
+    mod screen_columns;
     mod set_options;
     mod shutdown;
     mod split_buffers;
@@ -17213,24 +17331,25 @@ mod tests {
     }
 
     #[test]
-    fn editor_char_display_width_expands_tabs_and_sanitizes_controls() {
-        assert_eq!(super::editor_char_display_width('\t', 4), 4);
-        assert_eq!(super::editor_char_display_width('\t', 0), 1);
-        assert_eq!(super::editor_char_display_width('\u{0007}', 4), 1);
-        assert_eq!(super::editor_char_display_width('a', 4), 1);
+    fn editor_char_display_width_expands_tabs_and_shows_controls() {
+        assert_eq!(super::text_display_width("\t", 4), 4);
+        assert_eq!(super::text_display_width("ab\t", 4), 4);
+        assert_eq!(super::text_display_width("\t", 0), 1);
+        assert_eq!(super::text_display_width("\u{0007}", 4), 2);
+        assert_eq!(super::text_display_width("a", 4), 1);
     }
 
     #[test]
     fn editor_char_display_width_counts_full_width_characters() {
-        assert_eq!(super::editor_char_display_width('，', 4), 2);
+        assert_eq!(super::text_display_width("，", 4), 2);
         assert_eq!(super::text_display_width("，，，，", 4), 8);
         assert_eq!(super::take_display_width("，，，", 0, 4, 4), "，，");
     }
 
     #[test]
     fn take_display_width_stops_before_expanded_tab_overflows() {
-        assert_eq!(super::take_display_width("ab\tcd", 0, 5, 4), "ab");
-        assert_eq!(super::take_display_width("ab\tcd", 0, 6, 4), "ab\t");
+        assert_eq!(super::take_display_width("ab\tcd", 0, 3, 4), "ab");
+        assert_eq!(super::take_display_width("ab\tcd", 0, 4, 4), "ab\t");
     }
 
     #[test]
@@ -17254,7 +17373,7 @@ mod tests {
 
         assert_eq!(
             super::take_rope_display_width(line, 50_000, 14, 4),
-            "target\twide"
+            "target\twide，"
         );
     }
 
@@ -17265,7 +17384,7 @@ mod tests {
 
         assert_eq!(
             super::display_width_between_rope_char_cols(line, 50_000, 50_004, 4),
-            8
+            5
         );
     }
 
@@ -17277,7 +17396,7 @@ mod tests {
         );
         assert_eq!(super::display_width_between_char_cols("a，b", 0, 2, 4), 3);
         assert_eq!(super::display_width_between_char_cols("ab，，", 1, 4, 4), 5);
-        assert_eq!(super::display_width_between_char_cols("x\tz", 0, 2, 4), 5);
+        assert_eq!(super::display_width_between_char_cols("x\tz", 0, 2, 4), 4);
     }
 
     #[test]
@@ -17695,7 +17814,7 @@ mod tests {
 
     #[test]
     fn wrap_segments_measure_tabs_by_display_width() {
-        let segments = super::calculate_wrap_segments("ab\tcd", 5, true, 4);
+        let segments = super::calculate_wrap_segments("ab\tcd", 3, true, 4);
 
         assert_eq!(segments.len(), 3);
         assert_eq!(segments[0].text, "ab");
@@ -17704,7 +17823,7 @@ mod tests {
         assert!(
             segments
                 .iter()
-                .all(|segment| super::text_display_width(&segment.text, 4) <= 5)
+                .all(|segment| super::wrap_segment_width(segment, 4) <= 3)
         );
     }
 
@@ -17941,6 +18060,8 @@ mod tests {
             current_search_match: None,
             jump: None,
             diagnostics,
+            start_column: 0,
+            block: None,
             colors: RenderLineColors {
                 editor_bg: TAG_TEST_BG,
                 editor_fade_bg: TAG_TEST_BG,
@@ -18230,6 +18351,8 @@ mod tests {
             diagnostics: &diagnostics,
             colors,
             tab_width: 4,
+            start_column: 0,
+            block: None,
         };
 
         let cell = context.style_for_source_col(2);
@@ -18275,6 +18398,8 @@ mod tests {
             diagnostics: &diagnostics,
             colors,
             tab_width: 4,
+            start_column: 0,
+            block: None,
         };
 
         let other = context.style_for_source_col(2);
@@ -18362,6 +18487,8 @@ mod tests {
             diagnostics: &diagnostics,
             colors,
             tab_width: 4,
+            start_column: 0,
+            block: None,
         };
         let mut output = Vec::new();
 
@@ -18417,6 +18544,8 @@ mod tests {
             diagnostics: &diagnostics,
             colors,
             tab_width: 4,
+            start_column: 0,
+            block: None,
         };
 
         let wrapped_output = SharedOutput::default();

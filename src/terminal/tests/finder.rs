@@ -103,7 +103,7 @@ fn finder_preview_draws_tabs_and_control_characters_like_the_editor() {
     let win = FloatingWindow::centered_with_preview(120, 40, true);
 
     let row = screen_row(&screen_after_frame(&editor), win.y + 1);
-    assert!(row.contains("a    b c d"), "row={row:?}");
+    assert!(row.contains("a   b^[c^Gd"), "row={row:?}");
 }
 
 #[test]

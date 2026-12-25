@@ -91,7 +91,7 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 | `_` | Move to first non-blank, [count] - 1 lines down. Acts on whole lines with operators |
 | `$` / `End` | Move to end of line |
 | `g_` | Move to last non-blank character (count moves lines down) |
-| `\|` | Move to column [count] |
+| `\|` | Move to screen column [count] |
 | `gM` | Move to middle of the line's text (count is a percentage) |
 | `+` / `Enter` | Move to first non-blank of next line |
 | `-` | Move to first non-blank of previous line |
@@ -545,7 +545,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `g0` / `g^` / `g$` / `gm` | Extend the selection to the start, first non-blank, end or middle of the screen line |
 | `H` / `M` / `L` | Extend the selection to the top, middle or bottom of the screen, keeping the column |
 | `(` / `)` | Extend the selection to the previous / next sentence |
-| `\|` | Extend the selection to column {n} |
+| `\|` | Extend the selection to screen column {n} |
 | `Enter` / `+` / `-` | Extend the selection to the first nonblank of the next / next / previous line |
 | `Space` / `Backspace` | Extend the selection right / left, wrapping across lines |
 | `/` / `?` | Search and extend the selection to the match; `Esc` in the prompt brings the old selection back |

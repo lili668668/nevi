@@ -39,7 +39,7 @@ until you set it. Every key below is optional.
 
 | Key | Default | Notes |
 |-----|---------|-------|
-| `tab_width` | `4` | Spaces per tab. Override per language in `languages.toml`. |
+| `tab_width` | `4` | Columns between tab stops, and spaces per indent level. Override per language in `languages.toml`. |
 | `line_numbers` | `true` | Show line numbers |
 | `bufferline` | `false` | Show the bufferline. `:set bufferline` and `:set nobufferline` switch it for the session. |
 | `relative_numbers` | `false` | Relative line numbers |

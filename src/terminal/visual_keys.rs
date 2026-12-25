@@ -33,7 +33,7 @@ pub(super) fn handle_pending_prefix(editor: &mut Editor, key: KeyEvent) {
                 || editor.input_state.pending_window_cmd;
             editor.input_state.reset();
             if ends_visual {
-                editor.exit_visual_mode();
+                editor.leave_visual_mode();
             }
         }
         _ => handle_parsed_key(editor, key),
@@ -141,7 +141,7 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
         | KeyAction::WindowCloseOthers
         | KeyAction::WindowRotateDownRight
         | KeyAction::WindowRotateUpLeft => {
-            editor.exit_visual_mode();
+            editor.leave_visual_mode();
             run_normal_action(editor, action, None);
         }
 

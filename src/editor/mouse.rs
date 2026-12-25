@@ -1,6 +1,7 @@
 //! Mouse gestures use the same Visual selection and pane coordinates as the keyboard.
 
 use super::{Cursor, DisplayLineSegment, Editor, Mode, last_addressable_line};
+use crate::screen_column;
 
 #[derive(Default)]
 pub(super) struct MouseState {
@@ -228,14 +229,7 @@ impl Editor {
             // reach the final segment before they can select that break.
             if allow_eol
                 && segment.end_col == text.chars().count()
-                && cell
-                    >= segment.indent_width
-                        + Self::display_width_between_cols(
-                            text,
-                            segment.start_col,
-                            segment.end_col,
-                            tab_width,
-                        )
+                && cell >= Self::segment_display_col(text, segment, segment.end_col, tab_width)
             {
                 segment.end_col
             } else {
@@ -267,10 +261,16 @@ impl Editor {
             let line = pane.viewport_offset.saturating_add(row).min(last_line);
             let text = line_text(line);
             let len = text.chars().count();
+            let start_col = pane.h_offset.min(len);
             let segment = DisplayLineSegment {
-                start_col: pane.h_offset.min(len),
+                start_col,
                 end_col: len,
                 indent_width: 0,
+                start_column: screen_column::column_after(
+                    0,
+                    text.chars().take(start_col),
+                    tab_width,
+                ),
             };
             let col = position_in_segment(&text, segment);
             Some((line, col))

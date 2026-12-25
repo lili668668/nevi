@@ -3,8 +3,8 @@
 //! This module provides tree-sitter based indentation calculation for
 //! JavaScript, TypeScript, TSX, and JSX files.
 
+use crate::screen_column::advance_column;
 use tree_sitter::Tree;
-use unicode_width::UnicodeWidthChar;
 
 /// Node types that increase indentation for their children
 const INDENT_NODES: &[&str] = &[
@@ -323,19 +323,6 @@ fn is_jsx_opening_tag_line(source: &str, cursor_byte: usize) -> bool {
         && !trimmed.starts_with("</")
         && !trimmed.ends_with("/>")
         && trimmed.ends_with('>')
-}
-
-/// The screen column after `ch` when it starts in `column`: a tab reaches the
-/// next tab stop.
-pub(crate) fn advance_column(column: usize, ch: char, tab_width: usize) -> usize {
-    if ch == '\t' {
-        let tab_width = tab_width.max(1);
-        column + tab_width - column % tab_width
-    } else if ch.is_control() {
-        column + 1
-    } else {
-        column + UnicodeWidthChar::width(ch).unwrap_or(0)
-    }
 }
 
 /// Width in columns of a line's leading whitespace.

@@ -112,7 +112,7 @@ impl Editor {
             Operator::AutoIndent => {
                 self.auto_indent_lines(start.line, end.line);
                 self.cursor.line = start.line;
-                self.restore_curswant(curswant);
+                self.move_to_curswant(curswant);
             }
             Operator::Delete | Operator::Change | Operator::Yank => {
                 self.delete_change_or_yank(op, region, register, curswant)
@@ -135,6 +135,7 @@ impl Editor {
             self.transform_case(start.line, start.col, line, col, op);
         }
         self.move_to(start.line, start.col);
+        self.expire_curswant();
     }
 
     /// `gc` over a text object.

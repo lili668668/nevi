@@ -157,7 +157,7 @@ impl Editor {
                 }
                 let count = Self::linewise_paste_line_count(&block);
                 let (deleted, is_small) =
-                    self.replace_visual_selection_with(format!("\n{block}"), false)?;
+                    self.replace_visual_selection_with(format!("\n{block}"))?;
                 let first = start_line + 1;
                 let last = first + count - 1;
                 Some(Outcome {
@@ -186,8 +186,7 @@ impl Editor {
                     }
                     text = format!("{head}\n{}", self.reindent_lines(rest, around));
                 }
-                let (deleted, is_small) =
-                    self.replace_visual_selection_with(text.clone(), false)?;
+                let (deleted, is_small) = self.replace_visual_selection_with(text.clone())?;
                 let start = (start_line, start_col);
                 let after = Self::text_position_after_insert(start_line, start_col, &text);
                 let end = if text.is_empty() {
@@ -232,7 +231,7 @@ impl Editor {
             block = self.reindent_lines(&block, neighbor);
         }
         let count = Self::linewise_paste_line_count(&block);
-        let (deleted, is_small) = self.replace_visual_selection_with(block, false)?;
+        let (deleted, is_small) = self.replace_visual_selection_with(block)?;
 
         let line_count = self.buffer().addressable_line_count();
         let first = start_line.min(line_count.saturating_sub(1));
@@ -257,15 +256,23 @@ impl Editor {
     }
 
     fn put_over_block(&mut self, content: RegisterContent, put: VisualPut) -> Option<Outcome> {
-        let (top, left, bottom, right) = self.visual_block_range();
+        let block = self.visual_block();
+        let (top, bottom) = (block.top, block.bottom);
+        let top_part = self.block_line(top, block);
+        let left = top_part.start + top_part.before;
         match content {
             RegisterContent::Chars(text) if !text.contains('\n') => {
                 let len = text.chars().count();
-                let (deleted, is_small) = self.replace_visual_selection_with(text, true)?;
+                let deleted = self.block_text(block).join("\n");
+                self.save_last_visual_selection();
+                let left = self.put_characters_over_block(block, &text);
+                self.mode = Mode::Normal;
+                self.clamp_cursor();
+                self.scroll_to_cursor();
                 let end = (top, left + len.saturating_sub(1));
                 Some(Outcome {
-                    deleted,
-                    is_small,
+                    deleted: RegisterContent::Chars(deleted),
+                    is_small: top == bottom,
                     cursor: if put.cursor_after {
                         (top, left + len)
                     } else {
@@ -282,7 +289,7 @@ impl Editor {
                     .lines()
                     .nth(rows - 1)
                     .map_or(0, |row| row.chars().count());
-                let (deleted, is_small) = self.replace_visual_selection_with(text, false)?;
+                let (deleted, is_small) = self.replace_visual_selection_with(text)?;
                 let last = top + rows - 1;
                 Some(Outcome {
                     deleted,
@@ -301,13 +308,15 @@ impl Editor {
             // that line instead.
             RegisterContent::Lines(text) => {
                 let line = if put.before { top } else { self.cursor.line };
+                let part = self.block_line(line, block);
                 let outside_block: String = self
                     .line_chars(line)
                     .enumerate()
-                    .filter(|&(col, _)| col < left || col > right)
+                    .filter(|&(col, _)| col < part.start || col >= part.end)
                     .map(|(_, ch)| ch)
                     .collect();
-                let below = !put.before || (left > 0 && outside_block.chars().count() <= left);
+                let below =
+                    !put.before || (block.left > 0 && part.end == self.buffer().line_len(line));
                 let mut block = Self::terminated_lines(text);
                 if put.adjust_indent {
                     block = self.reindent_lines(&block, outside_block);
@@ -317,7 +326,7 @@ impl Editor {
                 self.undo_stack.begin_compound_group(top, left);
                 // Redo returns to the block, not to the lines.
                 self.undo_stack.prefer_current_cursor_after(top, left);
-                let deleted = self.replace_visual_selection_with(String::new(), true);
+                let deleted = self.replace_visual_selection_with(String::new());
                 self.cursor.line = line;
                 self.cursor.col = 0;
                 let content = RegisterContent::Lines(block);
