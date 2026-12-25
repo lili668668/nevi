@@ -25,6 +25,7 @@ mod topline;
 mod undo;
 mod visual_eol;
 mod visual_put;
+mod visual_repeat;
 mod visual_replace;
 mod visual_select;
 mod workspace_edit;
@@ -38,6 +39,7 @@ pub use register::{RegisterContent, Registers};
 use register::{is_black_hole_register, is_read_only_register};
 pub use undo::{Change, UndoEntry, UndoStack};
 pub use visual_put::VisualPut;
+pub use visual_repeat::VisualExtent;
 pub use workspace_edit::WorkspaceEditOutcome;
 
 use replace::ReplaceSession;
@@ -8912,6 +8914,7 @@ impl Editor {
             self.exit_visual_mode();
             return;
         }
+        self.dot_repeat.redo_linewise();
         let (start_line, _, end_line, _) = self.get_visual_range();
         let count = end_line - start_line + 1;
         let text = self.get_lines_text(start_line, end_line);

@@ -6,13 +6,31 @@
 //! is committed as "the last change" once the editor returns to a settled
 //! normal-mode state with the buffer version moved (or after an insert-mode
 //! session). New editing features therefore become repeatable without
-//! touching this module. Sequences that pass through visual, command, or
-//! search mode are never committed — Vim repeats visual changes structurally
-//! rather than as keys, and that variant is deferred.
+//! touching this module. Sequences that pass through command or search mode
+//! are never committed.
+//!
+//! A Visual change is not repeated as the keys that made the selection. Each
+//! fresh key in Visual mode starts the candidate over with the selection's
+//! size, so only the operator's own keys are left when it changes the buffer,
+//! and `.` runs them on a selection of that size at the cursor.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::editor::Mode;
+use crate::editor::{Mode, VisualExtent};
+
+/// What a Visual change needs besides its keys.
+#[derive(Debug, Clone, Copy)]
+pub struct VisualRepeat {
+    pub extent: VisualExtent,
+    pub redo: VisualRedo,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum VisualRedo {
+    Keys,
+    /// A put is redone as a delete into this register (:h v_p).
+    Delete(Option<char>),
+}
 
 #[derive(Debug, Default)]
 pub struct DotRepeat {
@@ -20,6 +38,9 @@ pub struct DotRepeat {
     redo_keys: Vec<KeyEvent>,
     /// Keys of the sequence currently being built.
     candidate: Vec<KeyEvent>,
+    /// Set when the candidate, or the committed change, is a Visual one.
+    candidate_visual: Option<VisualRepeat>,
+    redo_visual: Option<VisualRepeat>,
     /// Buffer version when the candidate started.
     start_version: u64,
     /// Buffer index when the candidate started; a switch discards the
@@ -34,8 +55,8 @@ pub struct DotRepeat {
     /// Unlike `i<Esc>`, it only becomes the last change if the buffer
     /// changes; Vim starts its redo on the first edit, not on resuming.
     resumed_insert: bool,
-    /// The candidate touched a flow `.` never repeats (visual mode, command
-    /// line, search, undo/redo).
+    /// The candidate touched a flow `.` never repeats (command line, search,
+    /// undo/redo).
     poisoned: bool,
     /// True while `.` is replaying; replayed keys are not observed.
     replaying: bool,
@@ -77,17 +98,62 @@ impl DotRepeat {
 
         match mode {
             Mode::Normal | Mode::Insert | Mode::Replace => {}
+            // Without the selection's size these keys cannot be replayed.
+            _ if mode.is_visual() && self.candidate_visual.is_some() => {}
             _ => self.poisoned = true,
         }
         if matches!(mode, Mode::Insert | Mode::Replace) && !self.resumed_insert {
             self.ran_insert_session = true;
         }
         // u / Ctrl-r change the buffer but are never a change for `.`.
-        if self.candidate.is_empty() && is_undo_redo(key) {
+        if mode == Mode::Normal && self.candidate.is_empty() && is_undo_redo(key) {
             self.poisoned = true;
         }
 
         self.candidate.push(key);
+    }
+
+    /// A fresh key in Visual mode: what led to the selection is not part of
+    /// the change, only the selection's size is.
+    pub fn start_selection(&mut self, extent: VisualExtent, version: u64, buffer_idx: usize) {
+        if self.replaying {
+            return;
+        }
+        self.settle(version, buffer_idx);
+        self.candidate_visual = Some(VisualRepeat {
+            extent,
+            redo: VisualRedo::Keys,
+        });
+    }
+
+    /// The Visual change in progress is a put over `extent`.
+    pub fn redo_as_delete(&mut self, extent: VisualExtent, register: Option<char>) {
+        if !self.replaying {
+            self.candidate_visual = Some(VisualRepeat {
+                extent,
+                redo: VisualRedo::Delete(register),
+            });
+        }
+    }
+
+    /// The operator takes whole lines whatever was selected, and Vim redoes
+    /// it on lines, which leaves the column alone.
+    pub fn redo_linewise(&mut self) {
+        if !self.replaying
+            && let Some(visual) = &mut self.candidate_visual
+        {
+            visual.extent.make_linewise();
+        }
+    }
+
+    /// The mouse ended an insert session that no key closed.
+    pub fn end_session(&mut self, version: u64, buffer_idx: usize) {
+        if self.replaying {
+            return;
+        }
+        self.candidate
+            .push(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        self.settle(version, buffer_idx);
     }
 
     /// Commit or discard the finished candidate and start a fresh one.
@@ -97,9 +163,11 @@ impl DotRepeat {
         if !self.candidate.is_empty() && changed && same_buffer && !self.poisoned {
             self.redo_keys = std::mem::take(&mut self.candidate);
             self.redo_pastes = std::mem::take(&mut self.candidate_pastes);
+            self.redo_visual = self.candidate_visual.take();
         } else {
             self.candidate.clear();
             self.candidate_pastes.clear();
+            self.candidate_visual = None;
         }
         self.start_version = version;
         self.start_buffer_idx = buffer_idx;
@@ -197,6 +265,7 @@ impl DotRepeat {
     pub fn abandon_candidate(&mut self) {
         self.candidate.clear();
         self.candidate_pastes.clear();
+        self.candidate_visual = None;
         self.ran_insert_session = false;
         self.resumed_insert = false;
         self.poisoned = false;
@@ -207,6 +276,11 @@ impl DotRepeat {
     pub fn poison_candidate(&mut self) {
         self.abandon_candidate();
         self.poisoned = true;
+    }
+
+    /// The committed change's Visual part, if it was made in Visual mode.
+    pub fn visual_repeat(&self) -> Option<VisualRepeat> {
+        self.redo_visual
     }
 
     pub fn has_recorded_change(&self) -> bool {
@@ -330,16 +404,35 @@ mod tests {
         assert_eq!(chars(&dot.take_replay_keys(None).unwrap()), "i␛");
     }
 
+    fn extent() -> VisualExtent {
+        VisualExtent::default()
+    }
+
+    fn visual_key(dot: &mut DotRepeat, version: u64, c: char) {
+        dot.start_selection(extent(), version, 0);
+        dot.observe(Mode::Visual, false, version, 0, key(c));
+    }
+
     #[test]
-    fn visual_change_is_not_captured() {
+    fn visual_change_keeps_only_the_operator() {
+        let mut dot = DotRepeat::default();
+        dot.observe(Mode::Normal, false, 1, 0, key('v'));
+        visual_key(&mut dot, 1, 'l');
+        visual_key(&mut dot, 1, 'd');
+        dot.observe(Mode::Normal, false, 2, 0, key('j'));
+        assert_eq!(chars(&dot.take_replay_keys(None).unwrap()), "d");
+        assert!(dot.visual_repeat().is_some());
+    }
+
+    #[test]
+    fn visual_yank_keeps_the_change_before_it() {
         let mut dot = DotRepeat::default();
         dot.observe(Mode::Normal, false, 1, 0, key('x'));
         dot.observe(Mode::Normal, false, 2, 0, key('v'));
-        dot.observe(Mode::Visual, false, 2, 0, key('l'));
-        dot.observe(Mode::Visual, false, 2, 0, key('d'));
-        // Version moved, but the sequence went through visual mode.
-        dot.observe(Mode::Normal, false, 3, 0, key('j'));
+        visual_key(&mut dot, 2, 'y');
+        dot.observe(Mode::Normal, false, 2, 0, key('j'));
         assert_eq!(chars(&dot.take_replay_keys(None).unwrap()), "x");
+        assert!(dot.visual_repeat().is_none());
     }
 
     #[test]

@@ -298,7 +298,7 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `gP` / `{n}gP` | Paste before and leave cursor after pasted text |
 | `r{char}` / `{n}r{char}` | Replace exactly one/count characters; `Tab` writes tab characters, and `Enter` replaces them with one newline, keeping the indent |
 | `R` / `{n}R` | Enter replace mode; a count repeats the entered replacement text |
-| `.` / `{n}.` | Repeat the last change; a count replaces the change's original count |
+| `.` / `{n}.` | Repeat the last change; a count replaces the change's original count. A change made in [Visual mode](#visual-mode) is done again on a selection of the same size at the cursor, and a count is ignored |
 | `[<Space>` / `]<Space>` | Add an empty line above / below the cursor line, a count adds several |
 
 > **Examples:**
@@ -589,6 +589,8 @@ Moving the cursor cancels that restoration and counted replay history.
 | `gv` | Reselect the last selection; in Visual mode, swap the current selection with it |
 
 Any other key after `g`, `z`, `Z`, `[`, `]` or another two-key prefix does nothing, and Visual mode stays active.
+
+`.` repeats a change made here on a selection of the same size at the cursor, ignoring any count: as many lines after `V`, the same screen width after `v` on one line, the same line count and end column over several lines, the same rows and columns for a block, and still to the line ends after `$`. Where the text is shorter, the selection shrinks to fit. After a paste over a selection `.` deletes that much, and after `P` it also leaves the registers alone. `gv`, `'<` and `'>` stay as they were.
 
 ---
 

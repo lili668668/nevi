@@ -486,3 +486,62 @@ fn clicking_another_pane_ends_insert_selection_and_resumes_typing() {
     key(&mut editor, KeyCode::Char('X'));
     assert_eq!(editor.buffer().content(), "aXlpha beta\n");
 }
+
+fn type_keys(editor: &mut Editor, keys: &str) {
+    for key in crate::input::key_notation::parse_key_sequence(keys).unwrap() {
+        handle_key(editor, key);
+    }
+}
+
+fn drag_over(editor: &mut Editor, from: u16, to: u16) {
+    press(editor, from, 0);
+    drag(editor, to, 0);
+    release(editor, to, 0);
+}
+
+#[test]
+fn repeat_takes_the_size_of_a_mouse_selection() {
+    let mut editor = editor("alpha beta\nsecond line\n");
+    type_keys(&mut editor, "x");
+    drag_over(&mut editor, 0, 2);
+
+    type_keys(&mut editor, "dj0.");
+
+    assert_eq!(editor.buffer().content(), "a beta\nond line\n");
+}
+
+#[test]
+fn text_typed_after_a_dragged_operator_is_a_change_of_its_own() {
+    let mut editor = editor("alpha beta\nsecond line\n");
+    type_keys(&mut editor, "i");
+    drag_over(&mut editor, 0, 2);
+    type_keys(&mut editor, "d");
+    assert_eq!(editor.mode, Mode::Insert);
+
+    type_keys(&mut editor, "Z<Esc>j0.");
+
+    assert_eq!(editor.buffer().content(), "Zha beta\nZsecond line\n");
+}
+
+#[test]
+fn a_dragged_operator_with_nothing_typed_after_it_is_the_last_change() {
+    let mut editor = editor("alpha beta\nsecond line\n");
+    type_keys(&mut editor, "i");
+    drag_over(&mut editor, 0, 2);
+
+    type_keys(&mut editor, "d<Esc>j0.");
+
+    assert_eq!(editor.buffer().content(), "ha beta\nond line\n");
+}
+
+#[test]
+fn a_drag_keeps_the_text_typed_before_it_as_the_last_change() {
+    let mut editor = editor("alpha beta\nsecond line\n");
+    type_keys(&mut editor, "iab");
+    drag_over(&mut editor, 4, 6);
+
+    type_keys(&mut editor, "y<Esc>j0.");
+
+    assert_eq!(editor.mode, Mode::Normal);
+    assert_eq!(editor.buffer().content(), "abalpha beta\nabsecond line\n");
+}

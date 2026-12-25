@@ -58,6 +58,11 @@ impl Editor {
             Mode::Normal => self.paste_in_normal_mode(text),
             Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
                 self.input_state.reset();
+                // `.` does not repeat this paste, and the keys that made the
+                // selection must not pass for the change.
+                let version = self.buffer().version();
+                self.dot_repeat
+                    .settle_before_paste(version, self.current_buffer_idx);
                 if !self.reject_read_only_edit() {
                     let charwise = self.mode == Mode::Visual;
                     let (start_line, start_col, _, _) = self.get_visual_range();

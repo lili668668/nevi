@@ -20,6 +20,7 @@ mod visual_cases;
 mod visual_prefix_cases;
 mod visual_put_cases;
 mod visual_register_cases;
+mod visual_repeat_cases;
 
 use char_argument_cases::CHAR_ARGUMENT_CASES;
 use editing_cases::EDITING_CASES;
@@ -36,6 +37,7 @@ use visual_cases::VISUAL_CASES;
 use visual_prefix_cases::VISUAL_PREFIX_CASES;
 use visual_put_cases::VISUAL_PUT_CASES;
 use visual_register_cases::VISUAL_REGISTER_CASES;
+use visual_repeat_cases::VISUAL_REPEAT_CASES;
 
 #[derive(Debug, Clone, Copy)]
 struct OracleCase {
@@ -1558,6 +1560,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "visual-put",
         cases: VISUAL_PUT_CASES,
+    },
+    OracleCategory {
+        name: "visual-repeat",
+        cases: VISUAL_REPEAT_CASES,
     },
 ];
 

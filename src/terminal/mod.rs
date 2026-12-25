@@ -7018,14 +7018,7 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     // change if it modified the buffer) and record this key as part of the
     // next candidate. Must read the PRE-key state, so it runs before mode
     // dispatch; overlay keys never get here because of the returns above.
-    {
-        let mode = editor.mode;
-        let pending = editor.input_state.has_pending_sequence();
-        let version = editor.buffer().version();
-        editor
-            .dot_repeat
-            .observe(mode, pending, version, editor.current_buffer_index(), key);
-    }
+    editor.observe_for_repeat(key);
 
     // `.` replays a recorded paste as text, never as the keys it contains.
     if key == crate::dot_repeat::PASTE_KEY {
@@ -11402,6 +11395,7 @@ mod tests {
     mod visual_keys;
     mod visual_put;
     mod visual_register;
+    mod visual_repeat;
     mod zero_size;
 
     use super::{

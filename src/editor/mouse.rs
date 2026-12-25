@@ -84,6 +84,9 @@ impl Editor {
             if matches!(self.mode, Mode::Insert | Mode::Replace) {
                 self.mouse.resume_mode = Some((drag.buffer, self.mode));
                 self.enter_normal_mode();
+                let version = self.buffer().version();
+                self.dot_repeat
+                    .end_session(version, self.current_buffer_idx);
             }
             self.pending_insert_normal_once = false;
             self.input_state.reset();
@@ -117,11 +120,18 @@ impl Editor {
         match self.mode {
             Mode::Normal => {
                 self.mouse.resume_mode = None;
-                if mode == Mode::Replace {
+                let start_key = if mode == Mode::Replace {
                     self.enter_replace_mode(1);
+                    'R'
                 } else {
                     self.enter_insert_mode();
-                }
+                    'i'
+                };
+                // What follows is a change of its own, not part of the
+                // operator on the selection.
+                let version = self.buffer().version();
+                self.dot_repeat
+                    .resume_session(version, self.current_buffer_idx, start_key);
             }
             Mode::Visual | Mode::VisualLine | Mode::VisualBlock | Mode::Command | Mode::Search => {}
             _ => self.mouse.resume_mode = None,

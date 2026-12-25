@@ -7,6 +7,7 @@
 
 use crossterm::event::KeyEvent;
 
+use crate::dot_repeat::{VisualRedo, VisualRepeat};
 use crate::editor::{Editor, Mode};
 use crate::terminal::handle_key;
 
@@ -38,20 +39,57 @@ pub(crate) fn repeat_last_change(editor: &mut Editor, count: Option<usize>) {
     // it must never become the recorded change itself.
     editor.dot_repeat.abandon_candidate();
 
+    let visual = editor.dot_repeat.visual_repeat();
+    // Vim ignores a count when it redoes a Visual change.
+    let count = count.filter(|_| visual.is_none());
     let Some(keys) = editor.dot_repeat.take_replay_keys(count) else {
         editor.set_status("No change to repeat");
         return;
     };
 
+    match visual {
+        Some(visual) => repeat_visual_change(editor, visual, &keys),
+        None => {
+            editor.dot_repeat.begin_replay();
+            replay_keys(editor, &keys, 1, None, |_| {});
+            editor.dot_repeat.end_replay();
+        }
+    }
+}
+
+fn repeat_visual_change(editor: &mut Editor, visual: VisualRepeat, keys: &[KeyEvent]) {
+    // With the operator refused, the keys after it would run as commands.
+    if editor.buffer().is_read_only() {
+        editor.set_status("Buffer is read-only");
+        return;
+    }
+    // `.` leaves `gv` and `'<` `'>` on what the user last selected.
+    let selection = editor.last_visual_selection.clone();
+    let keys = match visual.redo {
+        VisualRedo::Keys => keys,
+        VisualRedo::Delete(_) => &[],
+    };
+
     editor.dot_repeat.begin_replay();
-    replay_keys(editor, &keys, 1, None);
+    // Selected inside the undo group, so `u` returns to where `.` was typed.
+    replay_keys(editor, keys, 1, None, |editor| {
+        editor.select_visual_extent(visual.extent);
+        if let VisualRedo::Delete(register) = visual.redo {
+            editor.visual_delete(register);
+        }
+    });
     editor.dot_repeat.end_replay();
+
+    if editor.mode.is_visual() {
+        editor.exit_visual_mode();
+    }
+    editor.last_visual_selection = selection;
 }
 
 /// Play a macro from a register.
 pub(crate) fn play_macro(editor: &mut Editor, register: char, count: usize) {
     if let Some(keys) = take_macro(editor, register) {
-        replay_keys(editor, &keys, count, None);
+        replay_keys(editor, &keys, count, None, |_| {});
     }
 }
 
@@ -62,7 +100,7 @@ pub(crate) fn play_macro_on_lines(editor: &mut Editor, register: char, first: us
         // Where `u` returns to.
         editor.cursor.line = first;
         editor.cursor.col = 0;
-        replay_keys(editor, &keys, last - first + 1, Some(first));
+        replay_keys(editor, &keys, last - first + 1, Some(first), |_| {});
     }
 }
 
@@ -96,8 +134,14 @@ fn abandon_unfinished_command(editor: &mut Editor) {
 
 /// Run `keys` `count` times as one compound undo group, so a single `u`
 /// reverts the whole playback like Vim. With `first_line`, each run starts on
-/// the next line down from there.
-fn replay_keys(editor: &mut Editor, keys: &[KeyEvent], count: usize, first_line: Option<usize>) {
+/// the next line down from there. `prepare` runs first, in the same group.
+fn replay_keys(
+    editor: &mut Editor,
+    keys: &[KeyEvent],
+    count: usize,
+    first_line: Option<usize>,
+    prepare: impl FnOnce(&mut Editor),
+) {
     if editor.replay.depth == MAX_REPLAY_DEPTH {
         editor.replay.aborted = true;
         return;
@@ -109,6 +153,7 @@ fn replay_keys(editor: &mut Editor, keys: &[KeyEvent], count: usize, first_line:
     editor
         .undo_stack
         .begin_compound_group(editor.cursor.line, editor.cursor.col);
+    prepare(editor);
 
     'playback: for run in 0..count {
         if let Some(first) = first_line {

@@ -49,6 +49,10 @@ impl Editor {
             self.exit_visual_mode();
             return;
         }
+        // `.` deletes as much as was selected, and `P` keeps the registers.
+        let extent = self.visual_extent();
+        self.dot_repeat
+            .redo_as_delete(extent, put.keep_registers.then_some('_'));
         let content = match self.register_content_for_paste(register) {
             Some(content) => content,
             // The black hole puts an empty text, which keeps a line.
