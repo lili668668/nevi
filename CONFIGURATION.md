@@ -49,7 +49,7 @@ until you set it. Every key below is optional.
 | `scroll_off` | `8` | Lines kept visible above and below the cursor |
 | `ignore_case` | `false` | Vim's `ignorecase`: `/`, `?`, `n`, `N`, `*`, `#` and `:s` match letters in any case. `:set ignorecase` and `:set noignorecase` switch it for the session. |
 | `smart_case` | `false` | Vim's `smartcase`: with `ignore_case` on, a typed pattern that has an uppercase letter matches case. It does nothing on its own, and `*` and `#` are not affected. `:set smartcase` switches it for the session. |
-| `auto_indent` | `true` | Smart indentation on new lines |
+| `auto_indent` | `true` | Smart indentation on new lines, and keeping the indent when whole lines are changed |
 | `wrap` | `false` | Soft wrap |
 | `wrap_width` | `"window"` | Where soft wrap breaks lines. `"window"` (or `0`) wraps at the edge of each window, like nvim, and follows splits and resizes. A number such as `80` wraps at that column, or at the window edge when that is narrower. `:set wrapwidth=80` switches it for the session. |
 | `auto_pairs` | `true` | Auto-close brackets and quotes |

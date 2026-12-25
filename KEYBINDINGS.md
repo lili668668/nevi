@@ -474,8 +474,8 @@ View and edit recorded macros as readable key notation instead of re-recording.
 | `Backspace` | Delete character before cursor |
 | `Ctrl+w` | Delete word before cursor |
 | `Ctrl+u` | Delete to start of line |
-| `Ctrl+t` | Increase indent of current line |
-| `Ctrl+d` | Decrease indent of current line |
+| `Ctrl+t` | Increase indent of current line to the next multiple of the tab width |
+| `Ctrl+d` | Decrease indent of current line to the previous multiple of the tab width |
 | `Ctrl+a` | Insert previously inserted text |
 | `Ctrl+r {reg}` | Insert contents of register |
 | `Ctrl+o` | Run one normal-mode command, then return to insert |

@@ -169,24 +169,4 @@ impl Editor {
             && end_line == last_addressable_line(self.buffer())
             && self.buffer().line_len(end_line) == 0
     }
-
-    /// `{Visual}>` and `{Visual}<`.
-    pub fn shift_visual_lines(&mut self, indent: bool) {
-        let to_line_end = self.selection_runs_to_line_end();
-        let block_left =
-            (self.mode == Mode::VisualBlock).then(|| self.visual.anchor_col.min(self.cursor.col));
-        let (start_line, _, end_line, _) = self.get_visual_range();
-        if indent {
-            self.indent_lines(start_line, end_line);
-        } else {
-            self.dedent_lines(start_line, end_line);
-        }
-        self.enter_normal_mode();
-        // After `$`, Vim lands at the end of the first line, not on its first
-        // non-blank.
-        if to_line_end {
-            self.cursor.col = block_left.unwrap_or(usize::MAX);
-            self.clamp_cursor();
-        }
-    }
 }

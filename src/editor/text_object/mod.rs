@@ -10,6 +10,7 @@ mod word;
 
 use walker::{Pos, Walker, is_blank};
 
+use super::shift::Shift;
 use super::{CaseOperator, Editor, Mode, RegisterContent};
 use crate::input::{Operator, TextObject, TextObjectModifier, TextObjectType};
 
@@ -164,12 +165,14 @@ impl Editor {
         let lines = end.line - start.line + 1;
 
         match op {
-            Operator::Indent | Operator::Dedent | Operator::AutoIndent => {
-                match op {
-                    Operator::Indent => self.indent_lines(start.line, end.line),
-                    Operator::Dedent => self.dedent_lines(start.line, end.line),
-                    _ => self.auto_indent_lines(start.line, end.line),
-                }
+            Operator::Indent => {
+                self.shift_object_lines((start.line, start.col), end.line, Shift::Right)
+            }
+            Operator::Dedent => {
+                self.shift_object_lines((start.line, start.col), end.line, Shift::Left)
+            }
+            Operator::AutoIndent => {
+                self.auto_indent_lines(start.line, end.line);
                 self.cursor.line = start.line;
                 self.restore_curswant(curswant);
             }
@@ -186,8 +189,7 @@ impl Editor {
                 }
             }
             Operator::Change if linewise => {
-                self.cursor.line = start.line;
-                self.change_line(lines, register);
+                self.change_whole_lines(start.line, end.line, 0, register);
             }
             Operator::Yank if linewise => {
                 self.cursor.line = start.line;

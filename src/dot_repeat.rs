@@ -66,6 +66,11 @@ pub struct DotRepeat {
     candidate_pastes: Vec<String>,
     /// The pastes of the committed change, one per `PASTE_KEY` in it.
     redo_pastes: Vec<String>,
+    /// Where the candidate holds keys the parser read as a count, which a
+    /// register name, an `f` target or typed text are not.
+    candidate_count_keys: Vec<usize>,
+    /// The same for the committed change.
+    redo_count_keys: Vec<usize>,
     /// Next entry of `redo_pastes` to hand out during a replay.
     replay_paste_idx: usize,
 }
@@ -163,10 +168,12 @@ impl DotRepeat {
         if !self.candidate.is_empty() && changed && same_buffer && !self.poisoned {
             self.redo_keys = std::mem::take(&mut self.candidate);
             self.redo_pastes = std::mem::take(&mut self.candidate_pastes);
+            self.redo_count_keys = std::mem::take(&mut self.candidate_count_keys);
             self.redo_visual = self.candidate_visual.take();
         } else {
             self.candidate.clear();
             self.candidate_pastes.clear();
+            self.candidate_count_keys.clear();
             self.candidate_visual = None;
         }
         self.start_version = version;
@@ -176,22 +183,37 @@ impl DotRepeat {
         self.poisoned = false;
     }
 
-    /// The keys `.` should replay. A count replaces the change's original
-    /// leading count, as in Vim, and the rewritten sequence becomes the
-    /// remembered change so a following plain `.` reuses the new count.
+    /// The key just observed was part of a count.
+    pub fn mark_count_key(&mut self) {
+        if !self.replaying && !self.candidate.is_empty() {
+            self.candidate_count_keys.push(self.candidate.len() - 1);
+        }
+    }
+
+    /// The keys `.` should replay. A count replaces every count of the change,
+    /// before and after an operator (`2d3w`), as in Vim, and the rewritten
+    /// sequence becomes the remembered change so a following plain `.` reuses
+    /// the new count.
     pub fn take_replay_keys(&mut self, count: Option<usize>) -> Option<Vec<KeyEvent>> {
         if self.redo_keys.is_empty() {
             return None;
         }
         if let Some(count) = count {
-            let skip = leading_count_len(&self.redo_keys);
             let mut keys: Vec<KeyEvent> = count
                 .to_string()
                 .chars()
                 .map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
                 .collect();
-            keys.extend_from_slice(&self.redo_keys[skip..]);
+            let digits = keys.len();
+            keys.extend(
+                self.redo_keys
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| !self.redo_count_keys.contains(index))
+                    .map(|(_, key)| *key),
+            );
             self.redo_keys = keys;
+            self.redo_count_keys = (0..digits).collect();
         }
         Some(self.redo_keys.clone())
     }
@@ -265,6 +287,7 @@ impl DotRepeat {
     pub fn abandon_candidate(&mut self) {
         self.candidate.clear();
         self.candidate_pastes.clear();
+        self.candidate_count_keys.clear();
         self.candidate_visual = None;
         self.ran_insert_session = false;
         self.resumed_insert = false;
@@ -293,25 +316,6 @@ fn is_undo_redo(key: KeyEvent) -> bool {
         (key.modifiers, key.code),
         (KeyModifiers::NONE, KeyCode::Char('u')) | (KeyModifiers::CONTROL, KeyCode::Char('r'))
     )
-}
-
-/// Length of the count prefix in a recorded sequence (`3x` → 1). A leading
-/// `0` is a motion, never a count.
-fn leading_count_len(keys: &[KeyEvent]) -> usize {
-    let mut len = 0;
-    for key in keys {
-        match key.code {
-            KeyCode::Char(c)
-                if key.modifiers == KeyModifiers::NONE
-                    && c.is_ascii_digit()
-                    && !(len == 0 && c == '0') =>
-            {
-                len += 1;
-            }
-            _ => break,
-        }
-    }
-    len
 }
 
 #[cfg(test)]
@@ -454,20 +458,20 @@ mod tests {
     }
 
     #[test]
-    fn count_override_rewrites_the_leading_count() {
+    fn count_override_replaces_every_count_and_nothing_else() {
         let mut dot = DotRepeat::default();
-        dot.observe(Mode::Normal, false, 1, 0, key('2'));
-        dot.observe(Mode::Normal, true, 1, 0, key('x'));
+        // `2d3f4`: the 4 is the character to find.
+        for (index, c) in ['2', 'd', '3', 'f', '4'].into_iter().enumerate() {
+            dot.observe(Mode::Normal, index > 0, 1, 0, key(c));
+            if index == 0 || index == 2 {
+                dot.mark_count_key();
+            }
+        }
         dot.observe(Mode::Normal, false, 2, 0, key('j'));
-        assert_eq!(chars(&dot.take_replay_keys(Some(5)).unwrap()), "5x");
-        // The rewritten count is remembered for the next plain repeat.
-        assert_eq!(chars(&dot.take_replay_keys(None).unwrap()), "5x");
-    }
-
-    #[test]
-    fn zero_is_a_motion_not_a_count_prefix() {
-        assert_eq!(leading_count_len(&[key('0'), key('x')]), 0);
-        assert_eq!(leading_count_len(&[key('1'), key('0'), key('x')]), 2);
+        assert_eq!(chars(&dot.take_replay_keys(Some(5)).unwrap()), "5df4");
+        // The rewritten count is remembered, and can be replaced again.
+        assert_eq!(chars(&dot.take_replay_keys(None).unwrap()), "5df4");
+        assert_eq!(chars(&dot.take_replay_keys(Some(12)).unwrap()), "12df4");
     }
 
     /// `A`, type `a`, Ctrl-O (recorded as Esc), then the one-shot `keys`

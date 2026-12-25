@@ -18,6 +18,7 @@ fn change_line_preserves_existing_indentation() {
 fn undo_after_indented_change_line_restores_original_text() {
     let mut editor = Editor::default();
     editor.replace_buffer_content("  alpha beta\nsecond\n");
+    editor.cursor.col = 2;
     editor.change_line(1, None);
     for ch in "replacement".chars() {
         editor.insert_char(ch);
@@ -34,6 +35,7 @@ fn undo_after_indented_change_line_restores_original_text() {
 fn redo_after_indented_change_line_returns_to_indentation() {
     let mut editor = Editor::default();
     editor.replace_buffer_content("  alpha beta\nsecond\n");
+    editor.cursor.col = 2;
     editor.change_line(1, None);
     for ch in "replacement".chars() {
         editor.insert_char(ch);

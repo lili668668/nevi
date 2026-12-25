@@ -5,9 +5,12 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod autoindent_cases;
 mod char_argument_cases;
+mod dot_count_cases;
 mod editing_cases;
 mod increment_cases;
+mod indent_cases;
 mod insert_entry_cases;
 mod linewise_cases;
 mod mark_cases;
@@ -23,9 +26,12 @@ mod visual_put_cases;
 mod visual_register_cases;
 mod visual_repeat_cases;
 
+use autoindent_cases::AUTOINDENT_CASES;
 use char_argument_cases::CHAR_ARGUMENT_CASES;
+use dot_count_cases::DOT_COUNT_CASES;
 use editing_cases::EDITING_CASES;
 use increment_cases::INCREMENT_CASES;
+use indent_cases::INDENT_CASES;
 use insert_entry_cases::INSERT_ENTRY_CASES;
 use linewise_cases::LINEWISE_CASES;
 use mark_cases::MARK_CASES;
@@ -1500,12 +1506,24 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
         cases: MOTION_CASES,
     },
     OracleCategory {
+        name: "autoindent",
+        cases: AUTOINDENT_CASES,
+    },
+    OracleCategory {
+        name: "dot-count",
+        cases: DOT_COUNT_CASES,
+    },
+    OracleCategory {
         name: "editing",
         cases: EDITING_CASES,
     },
     OracleCategory {
         name: "increment",
         cases: INCREMENT_CASES,
+    },
+    OracleCategory {
+        name: "indent",
+        cases: INDENT_CASES,
     },
     OracleCategory {
         name: "insert-entry",
@@ -1875,6 +1893,8 @@ vim.o.preserveindent = true
 vim.o.copyindent = true
 vim.api.nvim_win_set_width(0, {})
 vim.api.nvim_win_set_height(0, {})
+-- Neovim opens a file on the first nonblank, Nevi on the first column.
+vim.api.nvim_win_set_cursor(0, {{1, 0}})
 vim.api.nvim_feedkeys(keys, "xt", false)
 -- nvim_win_get_cursor reports a byte column; Nevi columns count characters,
 -- so use charcol() or any case whose cursor ends after a multibyte character

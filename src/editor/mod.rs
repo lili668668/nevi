@@ -1,3 +1,4 @@
+mod autoindent;
 mod buffer;
 mod cursor;
 mod file_info;
@@ -20,6 +21,7 @@ mod replace;
 pub(crate) mod save_test_support;
 mod search_pattern;
 pub(crate) mod set_options;
+mod shift;
 mod text_object;
 mod topline;
 mod undo;
@@ -1442,8 +1444,8 @@ pub struct Editor {
     current_inserted_text: String,
     /// Number of times the active counted insertion is repeated on exit.
     insert_session_repeat_count: usize,
-    /// Inherited indentation when the active session was started by `o` or `O`.
-    insert_session_open_line_indent: Option<String>,
+    /// Indent added by the last new or changed line, until something is typed.
+    unused_autoindent: Option<autoindent::UnusedAutoindent>,
     /// State needed to reproduce Vim's interactive `R` replace semantics.
     replace_session: ReplaceSession,
     /// Insert mode is waiting for a register name after `<C-r>`.
@@ -2045,7 +2047,7 @@ impl Editor {
             last_inserted_text: None,
             current_inserted_text: String::new(),
             insert_session_repeat_count: 1,
-            insert_session_open_line_indent: None,
+            unused_autoindent: None,
             replace_session: ReplaceSession::default(),
             pending_insert_register: false,
             pending_insert_literal: false,
@@ -5525,8 +5527,12 @@ impl Editor {
             // A linewise motion is cc over the covered lines: they collapse
             // to one line that keeps the first line's indent.
             if Self::motion_is_linewise(motion) {
-                self.cursor.line = start_line;
-                self.change_line(end_line - start_line + 1, register);
+                // `-` lands on the first non-blank; the others keep the column.
+                let col = match motion {
+                    Motion::PrevLineFirstNonBlank => self.find_first_non_blank(start_line),
+                    _ => self.cursor.col,
+                };
+                self.change_whole_lines(start_line, end_line, col, register);
                 return;
             }
             self.change_span((start_line, start_col), (end_line, end_col), register);
@@ -5552,54 +5558,9 @@ impl Editor {
 
     /// Change count lines (cc operation)
     pub fn change_line(&mut self, count: usize, register: Option<char>) {
-        let indentation = self.buffers[self.current_buffer_idx]
-            .line(self.cursor.line)
-            .map(|line| {
-                line.chars()
-                    .take_while(|ch| ch.is_whitespace() && *ch != '\n')
-                    .collect::<String>()
-            })
-            .unwrap_or_default();
-        let indentation_len = indentation.chars().count();
-        let end_line = (self.cursor.line + count - 1).min(
-            self.buffers[self.current_buffer_idx]
-                .len_lines()
-                .saturating_sub(1),
-        );
-
-        // Replace the changed lines with one line containing the original
-        // indentation. Modeling the operation as one replacement keeps the
-        // retained newline and undo/redo history consistent.
-        let text = self.get_lines_text(self.cursor.line, end_line);
-        let replacement = if text.ends_with('\n') {
-            format!("{indentation}\n")
-        } else {
-            indentation.clone()
-        };
-
-        // Vim anchors both undo and redo for cc at the retained indentation.
-        self.cursor.col = indentation_len;
-        self.begin_change();
-        self.undo_stack
-            .prefer_current_cursor_after(self.cursor.line, indentation_len);
-        self.record_change(Change::new(
-            self.cursor.line,
-            0,
-            text.clone(),
-            replacement.clone(),
-        ));
-
-        self.buffers[self.current_buffer_idx].apply_change(
-            self.cursor.line,
-            0,
-            &text,
-            &replacement,
-        );
-        self.registers
-            .delete(register, RegisterContent::Lines(text), false);
-
-        // Enter insert mode (don't start new undo group, reuse the one from change)
-        self.enter_insert_mode_at_change(self.cursor.line, indentation_len);
+        let end_line =
+            (self.cursor.line + count - 1).min(self.buffer().len_lines().saturating_sub(1));
+        self.change_whole_lines(self.cursor.line, end_line, self.cursor.col, register);
     }
 
     /// Paste after cursor from a register
@@ -6076,25 +6037,13 @@ impl Editor {
         self.insert_session_start = (self.cursor.line, self.cursor.col);
         self.current_inserted_text.clear();
         self.insert_session_repeat_count = 1;
-        self.insert_session_open_line_indent = None;
     }
 
     fn finish_insert_session(&mut self) {
         let repeat_count = std::mem::replace(&mut self.insert_session_repeat_count, 1);
         if repeat_count > 1 && !self.current_inserted_text.is_empty() {
-            let repeated = if let Some(indent) = self.insert_session_open_line_indent.take() {
-                let structural_len = indent.len() + 1;
-                let typed_text = self
-                    .current_inserted_text
-                    .get(structural_len..)
-                    .unwrap_or_default();
-                format!("\n{indent}{typed_text}").repeat(repeat_count - 1)
-            } else {
-                self.current_inserted_text.repeat(repeat_count - 1)
-            };
+            let repeated = self.current_inserted_text.repeat(repeat_count - 1);
             self.insert_text_at_cursor(&repeated);
-        } else {
-            self.insert_session_open_line_indent = None;
         }
 
         if !self.current_inserted_text.is_empty() {
@@ -6320,6 +6269,7 @@ impl Editor {
     pub fn enter_normal_mode(&mut self) {
         let mut visual_block_exit_cursor = None;
         if self.mode == Mode::Insert {
+            self.remove_unused_autoindent();
             // Vim's `^` mark: where insert STOPPED, captured before the Esc
             // cursor shift so gi resumes typing at exactly that spot (the
             // column may be one past the last character).
@@ -6460,7 +6410,12 @@ impl Editor {
             return;
         }
         if ch == '\n' && self.settings.editor.auto_indent {
+            let unused = self.has_unused_autoindent();
             self.insert_newline_with_indent();
+            if unused {
+                self.empty_blank_line(self.cursor.line - 1);
+            }
+            self.note_autoindent();
         } else if matches!(ch, '}' | ']' | ')') && self.settings.editor.auto_indent {
             self.insert_closing_bracket(ch);
         } else {
@@ -6669,24 +6624,7 @@ impl Editor {
                         tab_width,
                     );
 
-                    if dedent_amount > 0 && self.cursor.col >= dedent_amount {
-                        let delete_start = self.cursor.col - dedent_amount;
-
-                        // Record the deletion for undo
-                        let deleted_text = " ".repeat(dedent_amount);
-                        self.record_change(Change::delete(
-                            self.cursor.line,
-                            delete_start,
-                            deleted_text,
-                        ));
-
-                        // Delete the indent
-                        for _ in 0..dedent_amount {
-                            self.cursor.col -= 1;
-                            self.buffers[self.current_buffer_idx]
-                                .delete_char(self.cursor.line, self.cursor.col);
-                        }
-                    }
+                    self.dedent_before_cursor(dedent_amount);
 
                     // Insert the bracket
                     self.record_change(Change::insert(
@@ -6710,20 +6648,9 @@ impl Editor {
         if bracket == '}' {
             let should_dedent = self.should_dedent_for_brace();
 
-            if should_dedent && self.cursor.col >= tab_width {
+            if should_dedent {
                 // Delete one level of indent before inserting }
-                let delete_start = self.cursor.col - tab_width;
-
-                // Record the deletion for undo
-                let deleted_text = " ".repeat(tab_width);
-                self.record_change(Change::delete(self.cursor.line, delete_start, deleted_text));
-
-                // Delete the indent
-                for _ in 0..tab_width {
-                    self.cursor.col -= 1;
-                    self.buffers[self.current_buffer_idx]
-                        .delete_char(self.cursor.line, self.cursor.col);
-                }
+                self.dedent_before_cursor(tab_width);
             }
         }
 
@@ -7011,8 +6938,8 @@ impl Editor {
         self.last_insert_position = Some((self.cursor.line, self.cursor.col));
         self.mode = Mode::Insert;
         self.begin_insert_session();
-        self.insert_session_open_line_indent = Some(indent);
         self.record_inserted_text(&insert_text);
+        self.note_autoindent();
         self.scroll_to_cursor();
     }
 
@@ -7040,8 +6967,9 @@ impl Editor {
         self.last_insert_position = Some((self.cursor.line, self.cursor.col));
         self.mode = Mode::Insert;
         self.begin_insert_session();
-        self.insert_session_open_line_indent = Some(indent);
-        self.record_inserted_text(&insert_text);
+        // A count repeats this line below the one typed, like `o`.
+        self.record_inserted_text(&format!("\n{indent}"));
+        self.note_autoindent();
         self.scroll_to_cursor();
     }
 
@@ -9199,34 +9127,19 @@ impl Editor {
             return;
         }
         let (start_line, _, end_line, _) = self.get_visual_range();
-        let text = self.get_lines_text(start_line, end_line);
-        let replacement = if text.ends_with('\n') {
-            "\n".to_string()
+        let col = if self.cursor.line < self.visual.anchor_line {
+            self.cursor.col
         } else {
-            String::new()
+            0
         };
 
         self.save_last_visual_selection();
-        // Record the undo group before moving to start_line so `u` restores
-        // the cursor to where C/R was invoked, matching Neovim.
-        self.begin_change();
-        self.cursor.line = start_line;
-        self.cursor.col = 0;
-        if !is_read_only_register(register) {
-            // Replace all selected lines with one empty line so undo restores
-            // the exact original newlines without leaving an extra blank line.
-            self.record_change(Change::new(
-                start_line,
-                0,
-                text.clone(),
-                replacement.clone(),
-            ));
-            self.buffers[self.current_buffer_idx].apply_change(start_line, 0, &text, &replacement);
-            self.registers
-                .delete(register, RegisterContent::Lines(text), false);
+        if is_read_only_register(register) {
+            self.begin_change();
+            self.enter_insert_mode_at_change(start_line, 0);
+        } else {
+            self.change_whole_lines(start_line, end_line, col, register);
         }
-
-        self.enter_insert_mode_at_change(start_line, 0);
     }
 
     /// Change from the left edge of a Visual Block to the end of each line (`{Visual}C`),
@@ -9982,113 +9895,6 @@ impl Editor {
     // Indent/Dedent operations
     // ============================================
 
-    /// Indent a range of lines by one level
-    pub fn indent_lines(&mut self, start_line: usize, end_line: usize) {
-        let indent_str = " ".repeat(self.get_effective_tab_width());
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let max_line = buffer.len_lines().saturating_sub(1);
-        let end_line = end_line.min(max_line);
-
-        self.begin_change();
-
-        for line_num in start_line..=end_line {
-            // Get current line content
-            if let Some(line) = self.buffers[self.current_buffer_idx].line(line_num) {
-                let line_str: String = line.chars().collect();
-                let line_str = line_str.trim_end_matches('\n');
-
-                // Skip empty lines
-                if line_str.is_empty() {
-                    continue;
-                }
-
-                // Record insertion for undo
-                self.record_change(Change::insert(line_num, 0, indent_str.clone()));
-
-                // Insert the indentation at the beginning
-                self.buffers[self.current_buffer_idx].insert_str(line_num, 0, &indent_str);
-            }
-        }
-
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
-        self.mark_buffer_modified(self.current_buffer_idx);
-
-        // Move cursor to first non-blank of first line
-        self.cursor.line = start_line;
-        self.cursor.col = self.find_first_non_blank(start_line);
-        self.clamp_cursor();
-    }
-
-    /// Dedent a range of lines by one level
-    pub fn dedent_lines(&mut self, start_line: usize, end_line: usize) {
-        let tab_width = self.get_effective_tab_width();
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let max_line = buffer.len_lines().saturating_sub(1);
-        let end_line = end_line.min(max_line);
-
-        self.begin_change();
-
-        for line_num in start_line..=end_line {
-            // Get current line content
-            if let Some(line) = self.buffers[self.current_buffer_idx].line(line_num) {
-                let line_str: String = line.chars().collect();
-
-                // Count leading whitespace
-                let mut spaces_to_remove = 0;
-                for ch in line_str.chars() {
-                    if ch == ' ' && spaces_to_remove < tab_width {
-                        spaces_to_remove += 1;
-                    } else if ch == '\t' && spaces_to_remove < tab_width {
-                        // Treat tab as filling to tab_width
-                        spaces_to_remove = tab_width;
-                        break;
-                    } else {
-                        break;
-                    }
-                }
-
-                if spaces_to_remove == 0 {
-                    continue;
-                }
-
-                // Record deletion for undo
-                let deleted_text: String = line_str.chars().take(spaces_to_remove).collect();
-                self.record_change(Change::delete(line_num, 0, deleted_text));
-
-                // Delete the leading whitespace
-                for _ in 0..spaces_to_remove {
-                    self.buffers[self.current_buffer_idx].delete_char(line_num, 0);
-                }
-            }
-        }
-
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
-        self.mark_buffer_modified(self.current_buffer_idx);
-
-        // Move cursor to first non-blank of first line
-        self.cursor.line = start_line;
-        self.cursor.col = self.find_first_non_blank(start_line);
-        self.clamp_cursor();
-    }
-
-    /// Indent with motion (>{motion})
-    pub fn indent_motion(&mut self, motion: Motion, count: usize) {
-        // Get the line range affected by the motion
-        if let Some((start_line, _, end_line, _)) = self.motion_range(motion, count) {
-            self.indent_lines(start_line, end_line);
-        }
-    }
-
-    /// Dedent with motion (<{motion})
-    pub fn dedent_motion(&mut self, motion: Motion, count: usize) {
-        // Get the line range affected by the motion
-        if let Some((start_line, _, end_line, _)) = self.motion_range(motion, count) {
-            self.dedent_lines(start_line, end_line);
-        }
-    }
-
     /// Auto-indent a range of lines based on surrounding delimiters and syntax when available.
     pub fn auto_indent_lines(&mut self, start_line: usize, end_line: usize) {
         let buffer = &self.buffers[self.current_buffer_idx];
@@ -10273,91 +10079,11 @@ impl Editor {
         }
     }
 
-    /// Indent current line and count-1 lines below (>> operation)
-    pub fn indent_line(&mut self, count: usize) {
-        let start_line = self.cursor.line;
-        let end_line = start_line + count.saturating_sub(1);
-        self.indent_lines(start_line, end_line);
-    }
-
     /// Auto-indent current line and count-1 lines below (== operation).
     pub fn auto_indent_line(&mut self, count: usize) {
         let start_line = self.cursor.line;
         let end_line = start_line + count.saturating_sub(1);
         self.auto_indent_lines(start_line, end_line);
-    }
-
-    /// Increase indentation of the current line while preserving insert position.
-    pub fn indent_current_line_in_insert_mode(&mut self) {
-        let tab_width = self.get_effective_tab_width();
-        if tab_width == 0 {
-            return;
-        }
-
-        let line = self.cursor.line;
-        if line >= self.buffers[self.current_buffer_idx].len_lines() {
-            return;
-        }
-
-        let indent = " ".repeat(tab_width);
-        self.record_change(Change::insert(line, 0, indent.clone()));
-        self.buffers[self.current_buffer_idx].insert_str(line, 0, &indent);
-        self.cursor.col += tab_width;
-        self.scroll_to_cursor();
-    }
-
-    /// Dedent current line and count-1 lines below (<< operation)
-    pub fn dedent_line(&mut self, count: usize) {
-        let start_line = self.cursor.line;
-        let end_line = start_line + count.saturating_sub(1);
-        self.dedent_lines(start_line, end_line);
-    }
-
-    /// Decrease indentation of the current line while preserving insert position.
-    pub fn dedent_current_line_in_insert_mode(&mut self) {
-        let tab_width = self.get_effective_tab_width();
-        if tab_width == 0 {
-            return;
-        }
-
-        let line = self.cursor.line;
-        let Some(line_text) = self.buffers[self.current_buffer_idx].line(line) else {
-            return;
-        };
-
-        let mut chars_to_remove = 0;
-        let mut indent_width = 0;
-        for ch in line_text.chars() {
-            if indent_width >= tab_width {
-                break;
-            }
-
-            match ch {
-                ' ' => {
-                    chars_to_remove += 1;
-                    indent_width += 1;
-                }
-                '\t' => {
-                    chars_to_remove += 1;
-                    break;
-                }
-                _ => break,
-            }
-        }
-
-        if chars_to_remove == 0 {
-            return;
-        }
-
-        let deleted_text: String = line_text.chars().take(chars_to_remove).collect();
-        self.record_change(Change::delete(line, 0, deleted_text));
-
-        for _ in 0..chars_to_remove {
-            self.buffers[self.current_buffer_idx].delete_char(line, 0);
-        }
-
-        self.cursor.col = self.cursor.col.saturating_sub(chars_to_remove);
-        self.scroll_to_cursor();
     }
 
     // ============================================
@@ -12646,6 +12372,7 @@ fn project_replace_display_path(root: &std::path::Path, path: &std::path::Path) 
 mod tests {
     mod editing_operators;
     mod file_lifecycle;
+    mod indent;
     mod insert_entry;
     mod large_file_edit;
     mod linewise_operators;

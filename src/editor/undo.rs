@@ -330,6 +330,14 @@ impl UndoStack {
         }
     }
 
+    /// Vim's undo returns to where the first change of a step was saved, even
+    /// when `.` or a macro opened the step somewhere else.
+    pub fn anchor_first_change_at(&mut self, line: usize, col: usize) {
+        if let Some(entry) = self.current_entry.as_mut().filter(|entry| entry.is_empty()) {
+            entry.cursor_before = (line, col);
+        }
+    }
+
     /// Pop an entry from the undo stack
     pub fn pop_undo(&mut self) -> Option<UndoEntry> {
         // Reset timing - undo operation breaks the edit sequence

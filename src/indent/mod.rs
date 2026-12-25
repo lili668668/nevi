@@ -4,6 +4,7 @@
 //! JavaScript, TypeScript, TSX, and JSX files.
 
 use tree_sitter::Tree;
+use unicode_width::UnicodeWidthChar;
 
 /// Node types that increase indentation for their children
 const INDENT_NODES: &[&str] = &[
@@ -231,7 +232,7 @@ pub fn get_dedent_amount(
         return 0;
     }
 
-    let current_indent = line_before.len();
+    let current_indent = indent_width(line_before, tab_width);
 
     if let Some(expected_indent) =
         calculate_closing_bracket_indent(tree, source, cursor_byte, bracket)
@@ -324,13 +325,41 @@ fn is_jsx_opening_tag_line(source: &str, cursor_byte: usize) -> bool {
         && trimmed.ends_with('>')
 }
 
-/// Width in columns of a line's leading whitespace. A tab counts
-/// `tab_width` columns, which is exact at the start of a line.
+/// The screen column after `ch` when it starts in `column`: a tab reaches the
+/// next tab stop.
+pub(crate) fn advance_column(column: usize, ch: char, tab_width: usize) -> usize {
+    if ch == '\t' {
+        let tab_width = tab_width.max(1);
+        column + tab_width - column % tab_width
+    } else if ch.is_control() {
+        column + 1
+    } else {
+        column + UnicodeWidthChar::width(ch).unwrap_or(0)
+    }
+}
+
+/// Width in columns of a line's leading whitespace.
 pub fn indent_width(line: &str, tab_width: usize) -> usize {
     line.chars()
         .take_while(|c| *c == ' ' || *c == '\t')
-        .map(|c| if c == '\t' { tab_width.max(1) } else { 1 })
-        .sum()
+        .fold(0, |column, ch| advance_column(column, ch, tab_width))
+}
+
+/// `indent` changed to `width` columns under 'preserveindent': as many of its
+/// blanks as fit, then spaces.
+pub(crate) fn indent_of_width(indent: &str, width: usize, tab_width: usize) -> String {
+    let mut kept = String::new();
+    let mut column = 0;
+    for ch in indent.chars() {
+        let next = advance_column(column, ch, tab_width);
+        if next > width {
+            break;
+        }
+        kept.push(ch);
+        column = next;
+    }
+    kept.extend(std::iter::repeat_n(' ', width - column));
+    kept
 }
 
 /// Vim's `]p` indent fix (do_put with PUT_FIXINDENT): shift the lines of a

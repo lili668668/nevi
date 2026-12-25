@@ -135,12 +135,12 @@ pub(super) const EDITING_CASES: &[OracleCase] = &[
     OracleCase {
         name: "undo indented line change",
         initial_text: "  alpha beta\nsecond\n",
-        keys: "ccreplacement<Esc>u",
+        keys: "^ccreplacement<Esc>u",
     },
     OracleCase {
         name: "redo indented line change",
         initial_text: "  alpha beta\nsecond\n",
-        keys: "ccreplacement<Esc>u<C-r>",
+        keys: "^ccreplacement<Esc>u<C-r>",
     },
     OracleCase {
         name: "change to line end",

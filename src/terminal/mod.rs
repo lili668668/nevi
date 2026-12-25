@@ -7237,7 +7237,14 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
     }
 
     let register_before_action = editor.input_state.selected_register;
+    let count_before = editor.input_state.count;
     let action = editor.input_state.process_normal_key(key);
+    if editor.input_state.count != count_before
+        && matches!(action, KeyAction::Pending)
+        && matches!(key.code, KeyCode::Char('0'..='9') | KeyCode::Delete)
+    {
+        editor.dot_repeat.mark_count_key();
+    }
     run_normal_action(editor, action, register_before_action);
 }
 
@@ -8515,6 +8522,8 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
             scroll_page_key_while_typing(editor, Motion::PageDown)
         }
 
+        (_, KeyCode::Home | KeyCode::End) => editor.keep_autoindent(),
+
         _ => {}
     }
 
@@ -8571,6 +8580,7 @@ fn finish_cursor_key_while_typing(editor: &mut Editor, previous: Cursor) {
         editor.dot_repeat.replace_last_key(&[]);
         return;
     }
+    editor.leave_autoindented_line(previous);
     editor
         .undo_stack
         .end_undo_group(previous.line, previous.col);
@@ -20590,9 +20600,9 @@ mod tests {
 
         handle_insert_mode(&mut editor, ctrl_key('t'));
 
-        assert_eq!(editor.buffer().content(), "      alpha\nbeta\n");
+        assert_eq!(editor.buffer().content(), "    alpha\nbeta\n");
         assert_eq!(editor.mode, Mode::Insert);
-        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 11));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 9));
     }
 
     #[test]
@@ -20605,9 +20615,9 @@ mod tests {
 
         handle_insert_mode(&mut editor, ctrl_key('d'));
 
-        assert_eq!(editor.buffer().content(), "  alpha\nbeta\n");
+        assert_eq!(editor.buffer().content(), "    alpha\nbeta\n");
         assert_eq!(editor.mode, Mode::Insert);
-        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 7));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, 9));
     }
 
     #[test]
@@ -22990,8 +23000,9 @@ mod tests {
 
     #[test]
     fn visual_uppercase_change_keys_handle_linewise_blockwise_and_undo() {
-        // C in v/V and R in v/V/Ctrl-v change whole lines and undo in 1 step
-        // back to the pre-operator cursor without leaving an extra blank line.
+        // C in v/V and R in v/V/Ctrl-v change whole lines and undo in 1 step,
+        // to the first column of the second line as in Neovim, without
+        // leaving an extra blank line.
         for (enter, op) in [
             (key('v'), shift_key('C')),
             (shift_key('V'), shift_key('C')),
@@ -23022,7 +23033,7 @@ mod tests {
 
             handle_key(&mut editor, key('u'));
             assert_eq!(editor.buffer().content(), "alpha\nbeta\ngamma\n");
-            assert_eq!((editor.cursor.line, editor.cursor.col), (1, 2));
+            assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
         }
 
         // Linewise V starting at col 0 restores cursor to (1, 0) on undo.

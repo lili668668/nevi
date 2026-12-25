@@ -14,7 +14,7 @@ the test suite enforces, so it cannot drift from what is actually verified.
   - 308 verified against real Neovim (v0.11.3) by the Vim oracle
   - 50 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **1570 oracle cases**: motions (231), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-prefix (111), visual-register (72), char-argument (42), visual-put (50), visual-repeat (76)
+- **1682 oracle cases**: motions (231), autoindent (42), dot-count (25), editing (307), increment (31), indent (45), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-prefix (111), visual-register (72), char-argument (42), visual-put (50), visual-repeat (76)
 - **0 tracked coverage gaps**
 - **312 of 557 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
@@ -448,7 +448,7 @@ rows may already be covered compositionally.)
 | `:MacroEdit {a-z}` | Edit one register's notation in a `[macro-{register}]` scratch buffer; `:w` applies it back to the register (empty content clears it) |
 | `PageDown` / `Shift+Down` | Scroll a page down and stay in Insert mode; with the completion popup open, move down a page in the popup instead |
 | `PageUp` / `Shift+Up` | Scroll a page up and stay in Insert mode; with the completion popup open, move up a page in the popup instead |
-| `Ctrl+t` | Increase indent of current line |
+| `Ctrl+t` | Increase indent of current line to the next multiple of the tab width |
 | `Ctrl+v {key}` or `Ctrl+q {key}` | Insert the next key literally (e.g. `Ctrl+v` `Ctrl+y` inserts the `0x19` control character, `Ctrl+v` `Tab` a real tab) |
 | `Ctrl+l` | Accept visible Copilot suggestion |
 | `Alt+]` | Next visible Copilot suggestion |
