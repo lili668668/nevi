@@ -24,6 +24,7 @@ mod text_object;
 mod topline;
 mod undo;
 mod visual_eol;
+mod visual_put;
 mod visual_replace;
 mod visual_select;
 mod workspace_edit;
@@ -36,6 +37,7 @@ pub use reference_rows::ReferenceRow;
 pub use register::{RegisterContent, Registers};
 use register::{is_black_hole_register, is_read_only_register};
 pub use undo::{Change, UndoEntry, UndoStack};
+pub use visual_put::VisualPut;
 pub use workspace_edit::WorkspaceEditOutcome;
 
 use replace::ReplaceSession;
@@ -9280,93 +9282,13 @@ impl Editor {
         self.enter_insert_mode_at_change(primary_line, primary_col);
     }
 
-    /// Paste over the current visual selection (`{Visual}p`), storing the
-    /// replaced text in the unnamed register.
-    pub fn visual_paste(&mut self, register: Option<char>) {
-        self.visual_paste_with_register_policy(register, true);
-    }
-
-    /// Paste over the current visual selection without changing any register
-    /// (`{Visual}P`, :h v_P).
-    pub fn visual_paste_keep_register(&mut self, register: Option<char>) {
-        self.visual_paste_with_register_policy(register, false);
-    }
-
-    fn visual_paste_with_register_policy(
-        &mut self,
-        register: Option<char>,
-        save_replaced_to_unnamed: bool,
-    ) {
-        if self.reject_read_only_edit() {
-            self.exit_visual_mode();
-            return;
-        }
-        let content = match self.register_content_for_paste(register) {
-            Some(content) => content,
-            // The black hole puts an empty text, which keeps a line.
-            None if is_black_hole_register(register) => RegisterContent::Chars(String::new()),
-            None => {
-                if let Some(err) = self.registers.take_clipboard_error() {
-                    self.set_status(err);
-                    self.exit_visual_mode();
-                } else {
-                    // Nothing to put: the selection is only deleted.
-                    let linewise = self.mode == Mode::VisualLine;
-                    self.visual_delete((!save_replaced_to_unnamed).then_some('_'));
-                    if linewise {
-                        self.cursor.col = self.find_first_non_blank(self.cursor.line);
-                        self.clamp_cursor();
-                    }
-                }
-                return;
-            }
-        };
-        self.check_clipboard_error();
-
-        let mode = self.mode;
-        let charwise = mode == Mode::Visual;
-        let (start_line, start_col, _, _) = self.get_visual_range();
-        self.save_last_visual_selection();
-        let text = content.as_str().to_string();
-        let Some((deleted, is_small)) = self.replace_visual_selection_with(text.clone()) else {
-            return;
-        };
-
-        match mode {
-            Mode::Visual if !text.contains('\n') => {
-                let pasted_len = text.chars().count();
-                self.cursor.line = start_line;
-                self.cursor.col = start_col + pasted_len.saturating_sub(1);
-                self.clamp_cursor();
-                self.scroll_to_cursor();
-            }
-            Mode::VisualLine => {
-                self.cursor.line = start_line.min(
-                    self.buffers[self.current_buffer_idx]
-                        .addressable_line_count()
-                        .saturating_sub(1),
-                );
-                self.cursor.col = self.find_first_non_blank(self.cursor.line);
-                self.clamp_cursor();
-                self.scroll_to_cursor();
-            }
-            _ => {}
-        }
-
-        // Nothing was replaced, so there is nothing to keep.
-        if save_replaced_to_unnamed && !(mode == Mode::Visual && deleted.as_str().is_empty()) {
-            self.registers.delete(None, deleted, is_small);
-            if charwise {
-                self.registers.keep_unnamed_charwise(None);
-            }
-        }
-    }
-
     /// Replace the visual selection with `replacement` and return to Normal
     /// mode. Returns the replaced text for the caller to put in a register.
+    /// `skip_short_lines` leaves alone the lines that end before a block.
     fn replace_visual_selection_with(
         &mut self,
         replacement: String,
+        skip_short_lines: bool,
     ) -> Option<(RegisterContent, bool)> {
         let mode = self.mode;
         let (start_line, start_col, end_line, end_col) = self.get_visual_range();
@@ -9446,6 +9368,10 @@ impl Editor {
                 self.begin_change();
                 for line_idx in (top..=bottom).rev() {
                     let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
+                    if skip_short_lines && line_len < left {
+                        deleted_lines.push(String::new());
+                        continue;
+                    }
                     let insert_col = left.min(line_len);
                     let replacement_line = if replacement_lines.len() > 1 {
                         replacement_lines.get(line_idx - top).copied().unwrap_or("")

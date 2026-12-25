@@ -740,6 +740,41 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "visual uppercase P charwise keeps unnamed register",
     ),
     visual_oracle(
+        "p",
+        "Paste over selection",
+        "lines into the middle of a line split it",
+    ),
+    visual_oracle(
+        "gp",
+        "Paste over selection, cursor after pasted text",
+        "visual gp leaves the cursor after put lines",
+    ),
+    visual_oracle(
+        "gP",
+        "Paste over selection, cursor after pasted text",
+        "visual gP leaves the cursor after put lines",
+    ),
+    visual_oracle(
+        "]p",
+        "Paste over selection, matching the indent",
+        "visual bracket put shifts lines to the indent of the split line",
+    ),
+    visual_oracle(
+        "[p",
+        "Paste over selection, matching the indent",
+        "visual bracket put above behaves like below inside a line",
+    ),
+    visual_oracle(
+        "]P",
+        "Paste over selection, matching the indent",
+        "visual bracket put over lines takes the next line's indent",
+    ),
+    visual_oracle(
+        "[P",
+        "Paste over selection, matching the indent",
+        "visual bracket put of characters spanning lines over lines",
+    ),
+    visual_oracle(
         "*",
         "Search forward for the selected text",
         "visual star searches forward for the selection",

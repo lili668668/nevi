@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **500 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **352 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 301 verified against real Neovim (v0.11.3) by the Vim oracle
+- **506 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **359 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 308 verified against real Neovim (v0.11.3) by the Vim oracle
   - 50 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **1440 oracle cases**: motions (231), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (86), undo-redo (2), viewport (23), visual (261), visual-prefix (111), visual-register (72), char-argument (42)
+- **1490 oracle cases**: motions (231), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (86), undo-redo (2), viewport (23), visual (261), visual-prefix (111), visual-register (72), char-argument (42), visual-put (50)
 - **0 tracked coverage gaps**
-- **310 of 555 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **312 of 557 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -198,6 +198,13 @@ claim protection.
 | `C` | Change the selected lines (or to line end in block mode) | `visual block C changes from left edge to line end across block` |
 | `R` | Change the selected lines | `visual block R changes whole lines` |
 | `P` | Paste over selection without changing the register | `visual uppercase P charwise keeps unnamed register` |
+| `p` | Paste over selection | `lines into the middle of a line split it` |
+| `gp` | Paste over selection, cursor after pasted text | `visual gp leaves the cursor after put lines` |
+| `gP` | Paste over selection, cursor after pasted text | `visual gP leaves the cursor after put lines` |
+| `]p` | Paste over selection, matching the indent | `visual bracket put shifts lines to the indent of the split line` |
+| `[p` | Paste over selection, matching the indent | `visual bracket put above behaves like below inside a line` |
+| `]P` | Paste over selection, matching the indent | `visual bracket put over lines takes the next line's indent` |
+| `[P` | Paste over selection, matching the indent | `visual bracket put of characters spanning lines over lines` |
 | `*` | Search forward for the selected text | `visual star searches forward for the selection` |
 | `#` | Search backward for the selected text | `visual hash searches backward for the selection` |
 | `$` | Extend to end of line, including the line break | `visual dollar takes the line break` |

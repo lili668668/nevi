@@ -2477,6 +2477,48 @@ status = "implemented"
 vim_default = true
 
 [[visual.editing]]
+key = "gp"
+action = "paste_over_selection_move"
+desc = "Paste over selection and move cursor after text"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "gP"
+action = "paste_over_selection_before_move"
+desc = "Paste over selection and move cursor after text"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "]p"
+action = "paste_over_selection_adjust_indent"
+desc = "Paste over selection, matching the indent"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "[p"
+action = "paste_over_selection_before_adjust_indent"
+desc = "Paste over selection, matching the indent"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "]P"
+action = "paste_over_selection_before_adjust_indent"
+desc = "Paste over selection, matching the indent"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "[P"
+action = "paste_over_selection_before_adjust_indent"
+desc = "Paste over selection, matching the indent"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
 key = "*"
 action = "search_selection_forward"
 desc = "Search forward for the selected text"

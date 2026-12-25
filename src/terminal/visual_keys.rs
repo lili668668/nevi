@@ -5,7 +5,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::run_normal_action;
-use crate::editor::{Editor, Mode};
+use crate::editor::{Editor, Mode, VisualPut};
 use crate::input::{KeyAction, Motion};
 use crate::replay::play_macro_on_lines;
 
@@ -42,6 +42,8 @@ pub(super) fn handle_pending_prefix(editor: &mut Editor, key: KeyEvent) {
 
 pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
     let window_command = editor.input_state.pending_window_cmd;
+    // The parser drops the register as it finishes `gp` or `]p`.
+    let register = editor.input_state.selected_register;
     let action = editor.input_state.process_normal_key(key);
 
     if let KeyAction::Pending = action {
@@ -68,6 +70,10 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
         KeyAction::Motion(motion, count) => editor.apply_motion(motion, count.min(max_count)),
         KeyAction::JoinLinesNoSpace(_) => editor.join_visual(false),
         KeyAction::ReselectVisual => editor.swap_visual_selection(),
+        KeyAction::PasteAfterMove(_)
+        | KeyAction::PasteBeforeMove(_)
+        | KeyAction::PasteAfterAdjustIndent(_)
+        | KeyAction::PasteBeforeAdjustIndent(_) => put(editor, register, &action),
 
         KeyAction::ScrollCenter(..)
         | KeyAction::ScrollTop(..)
@@ -153,6 +159,26 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
 
         _ => {}
     }
+}
+
+/// `gp`, `gP`, `]p`, `[p` and the rest. Only plain `P` keeps the registers.
+fn put(editor: &mut Editor, register: Option<char>, action: &KeyAction) {
+    let put = VisualPut {
+        before: matches!(
+            action,
+            KeyAction::PasteBeforeMove(_) | KeyAction::PasteBeforeAdjustIndent(_)
+        ),
+        cursor_after: matches!(
+            action,
+            KeyAction::PasteAfterMove(_) | KeyAction::PasteBeforeMove(_)
+        ),
+        adjust_indent: matches!(
+            action,
+            KeyAction::PasteAfterAdjustIndent(_) | KeyAction::PasteBeforeAdjustIndent(_)
+        ),
+        keep_registers: false,
+    };
+    editor.visual_put(register, put);
 }
 
 fn play_on_selected_lines(editor: &mut Editor, register: Option<char>) {

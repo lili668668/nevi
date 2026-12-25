@@ -18,6 +18,7 @@ mod text_object_cases;
 mod viewport_cases;
 mod visual_cases;
 mod visual_prefix_cases;
+mod visual_put_cases;
 mod visual_register_cases;
 
 use char_argument_cases::CHAR_ARGUMENT_CASES;
@@ -33,6 +34,7 @@ use text_object_cases::TEXT_OBJECT_CASES;
 use viewport_cases::VIEWPORT_CASES;
 use visual_cases::VISUAL_CASES;
 use visual_prefix_cases::VISUAL_PREFIX_CASES;
+use visual_put_cases::VISUAL_PUT_CASES;
 use visual_register_cases::VISUAL_REGISTER_CASES;
 
 #[derive(Debug, Clone, Copy)]
@@ -1552,6 +1554,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "char-argument",
         cases: CHAR_ARGUMENT_CASES,
+    },
+    OracleCategory {
+        name: "visual-put",
+        cases: VISUAL_PUT_CASES,
     },
 ];
 

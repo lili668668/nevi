@@ -62,7 +62,7 @@ impl Editor {
                     let charwise = self.mode == Mode::Visual;
                     let (start_line, start_col, _, _) = self.get_visual_range();
                     // The replaced text is dropped: a paste never fills a register.
-                    let replaced = self.replace_visual_selection_with(text.to_string());
+                    let replaced = self.replace_visual_selection_with(text.to_string(), false);
                     // `V` and block Visual keep the cursor where the
                     // replacement puts it. Neovim joins a `V` paste with the
                     // next line, which Nevi does not copy.

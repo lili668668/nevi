@@ -9565,6 +9565,8 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
         _ if visual_keys::is_parsed_key(key) => {
             editor.input_state.count = typed_count;
+            // For the `p` of `gp` or `]p`.
+            editor.input_state.selected_register = register;
             visual_keys::handle_parsed_key(editor, key);
         }
 
@@ -11398,6 +11400,7 @@ mod tests {
     mod visual_eol;
     mod visual_find;
     mod visual_keys;
+    mod visual_put;
     mod visual_register;
     mod zero_size;
 

@@ -563,8 +563,10 @@ Moving the cursor cancels that restoration and counted replay history.
 | `R` | Change selected lines |
 | `y` | Yank selection |
 | `Y` | Yank selected lines (or block in block mode) |
-| `p` | Paste over selection; an empty register just deletes it |
+| `p` | Paste over selection; an empty register just deletes it. Whole lines pasted over part of a line split it |
 | `P` | Paste over selection without changing the register |
+| `gp` / `gP` | Paste over selection and leave the cursor after the pasted text |
+| `]p` / `[p` / `]P` / `[P` | Paste over selection, shifting pasted lines to the indent of where they land |
 | `~` | Toggle case of selection |
 | `u` / `U` | Lowercase / uppercase selection |
 | `gu` / `gU` / `g~` | Lowercase / uppercase / toggle case of selection |
