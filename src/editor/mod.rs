@@ -11120,7 +11120,7 @@ impl Editor {
         if self.mode.is_visual() && self.apply_visual_line_motion(motion, count) {
             return;
         }
-        let curswant = self.curswant_kept_through(motion);
+        let kept = self.curswant_kept_through(motion);
 
         // Handle screen-relative motions specially
         match motion {
@@ -11237,8 +11237,8 @@ impl Editor {
                 }
             }
         }
-        if let Some(curswant) = curswant {
-            self.restore_curswant(curswant);
+        if let Some(kept) = kept {
+            self.keep_curswant(kept);
         }
     }
 
@@ -11268,7 +11268,7 @@ impl Editor {
     }
 
     pub fn apply_page_motion(&mut self, motion: Motion, explicit_count: Option<usize>) {
-        let curswant = self.curswant_kept_through(motion);
+        let kept = self.curswant_kept_through(motion);
         match motion {
             Motion::PageDown | Motion::PageUp => {
                 let count = explicit_count.unwrap_or(1);
@@ -11303,8 +11303,8 @@ impl Editor {
             }
             _ => self.apply_motion(motion, explicit_count.unwrap_or(1)),
         }
-        if let Some(curswant) = curswant {
-            self.restore_curswant(curswant);
+        if let Some(kept) = kept {
+            self.keep_curswant(kept);
         }
     }
 

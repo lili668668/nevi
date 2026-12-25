@@ -85,6 +85,8 @@ impl Editor {
                 true
             }
             Motion::Left => self.cursor.col == 0,
+            Motion::Up => self.cursor.line == 0,
+            Motion::Down => self.cursor.line == last_addressable_line(self.buffer()),
             Motion::ToColumn => {
                 let line_len = self.buffer().line_len(self.cursor.line);
                 self.restore_curswant(count.saturating_sub(1).min(line_len));
@@ -127,15 +129,25 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
-    /// The column to go back to after a Visual page motion, which keeps Vim's
-    /// curswant (:h 'startofline'): at or past the line's length it lands
-    /// after the last character.
-    pub(super) fn curswant_kept_through(&self, motion: Motion) -> Option<usize> {
+    /// The cursor and curswant before a Visual page motion, which keeps the
+    /// latter (:h 'startofline').
+    pub(super) fn curswant_kept_through(&self, motion: Motion) -> Option<(Cursor, usize)> {
         let pages = matches!(
             motion,
             Motion::HalfPageDown | Motion::HalfPageUp | Motion::PageDown | Motion::PageUp
         );
-        (pages && self.mode.is_visual()).then(|| self.curswant())
+        (pages && self.mode.is_visual()).then(|| (self.cursor, self.curswant()))
+    }
+
+    /// Go back to `curswant` after a page motion: at or past the line's length
+    /// it lands after the last character. A motion that stayed on its line
+    /// failed in Vim, which leaves the column alone.
+    pub(super) fn keep_curswant(&mut self, (from, curswant): (Cursor, usize)) {
+        self.restore_curswant(curswant);
+        if self.cursor.line == from.line {
+            self.cursor.col = from.col;
+            self.desired_col = Some(self.desired_col_record(curswant));
+        }
     }
 
     /// Put the cursor on `curswant`, as far as its line reaches.

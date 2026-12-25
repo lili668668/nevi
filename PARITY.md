@@ -14,7 +14,7 @@ the test suite enforces, so it cannot drift from what is actually verified.
   - 308 verified against real Neovim (v0.11.3) by the Vim oracle
   - 50 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **1566 oracle cases**: motions (231), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (86), undo-redo (2), viewport (23), visual (261), visual-prefix (111), visual-register (72), char-argument (42), visual-put (50), visual-repeat (76)
+- **1570 oracle cases**: motions (231), editing (307), increment (31), insert-entry (22), linewise-operators (67), marks (45), open-line (20), replace (31), search (89), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-prefix (111), visual-register (72), char-argument (42), visual-put (50), visual-repeat (76)
 - **0 tracked coverage gaps**
 - **312 of 557 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 

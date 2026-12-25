@@ -1303,6 +1303,26 @@ pub(super) const VISUAL_CASES: &[OracleCase] = &[
         keys: "lllllvjMd",
     },
     OracleCase {
+        name: "visual k on the first line after dollar selects nothing more",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "$vkd",
+    },
+    OracleCase {
+        name: "visual gk on the first line after dollar selects nothing more",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "$vgkd",
+    },
+    OracleCase {
+        name: "visual ctrl-u on the first line after dollar selects nothing more",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "$v<C-u>d",
+    },
+    OracleCase {
+        name: "visual failed k keeps dollar in effect for the next j",
+        initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
+        keys: "$vkjd",
+    },
+    OracleCase {
         name: "visual dollar delete into a named register puts characterwise",
         initial_text: "abcdefgh\nabc\nxyz wq\nlonger last line\n",
         keys: "v$\"ad\"ap",
