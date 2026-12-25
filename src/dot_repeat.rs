@@ -172,6 +172,17 @@ impl DotRepeat {
         }
     }
 
+    /// The change in progress is redone as these keys and what follows.
+    pub(crate) fn redo_as_typed(&mut self, keys: &[KeyEvent]) {
+        if !self.replaying {
+            self.candidate = keys.to_vec();
+            self.candidate_pastes.clear();
+            self.candidate_count_keys.clear();
+            self.candidate_visual = None;
+            self.ran_operator = true;
+        }
+    }
+
     /// The mouse ended an insert session that no key closed.
     pub fn end_session(&mut self, version: u64, buffer_idx: usize) {
         if self.replaying {
@@ -207,6 +218,14 @@ impl DotRepeat {
         );
         self.candidate
             .push(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+
+    /// The keys typed so far are a whole change or none, as at the end of a
+    /// `:normal`.
+    pub(crate) fn finish_candidate(&mut self, version: u64, buffer_idx: usize) {
+        if !self.replaying {
+            self.settle(version, buffer_idx);
+        }
     }
 
     /// Commit or discard the finished candidate and start a fresh one.

@@ -490,6 +490,48 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
     ),
     vim_oracle("@@", "Replay last executed macro", "replay last macro"),
     vim_oracle(
+        "!{motion}",
+        "Filter the lines of a motion through a command",
+        "filter: what 2Gl!jsort<CR> does",
+    ),
+    vim_oracle(
+        "!!",
+        "Filter the current line, or {n} lines, through a command",
+        "filter: what 2Glj!!cat<CR> does",
+    ),
+    vim_oracle(
+        "{n}:",
+        "Command line with a range of n lines",
+        "range: count colon, 2G3:d<CR>",
+    ),
+    KeybindCoverage {
+        mode: KeybindMode::Visual,
+        key: ":",
+        description: "Command line with the range of the selected lines",
+        kind: CoverageKind::VimOracle,
+        state: CoverageState::Protected {
+            test_id: "range: visual colon s, jvj:s/a/X/<CR>",
+        },
+    },
+    KeybindCoverage {
+        mode: KeybindMode::Visual,
+        key: "!",
+        description: "Filter the selected lines through a command",
+        kind: CoverageKind::VimOracle,
+        state: CoverageState::Protected {
+            test_id: "filter: visual, jVj!sort<CR>",
+        },
+    },
+    KeybindCoverage {
+        mode: KeybindMode::Visual,
+        key: "@:",
+        description: "Run the last Ex command on the selected lines",
+        kind: CoverageKind::VimOracle,
+        state: CoverageState::Protected {
+            test_id: "colon from Visual mode: at colon charwise, :s/a/b/<CR>jvj@:",
+        },
+    },
+    vim_oracle(
         "@:",
         "Repeat the last Ex command",
         "at colon repeats the last ex command",

@@ -177,8 +177,8 @@ fn recording_stops_in_the_mode_it_is_in_and_not_on_a_target_q() {
 }
 
 #[test]
-fn ex_command_repeat_and_unknown_macro_registers_keep_the_selection() {
-    for keys in ["@:", "@@", "@1", "@<Esc>"] {
+fn unknown_macro_registers_keep_the_selection() {
+    for keys in ["@@", "@1", "@<Esc>"] {
         let mut editor = after(":1<CR>wvl");
         let before = selection(&editor);
 

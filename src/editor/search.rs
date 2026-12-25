@@ -10,6 +10,7 @@ use super::{
     Buffer, CaseOperator, Editor, MAX_VISIBLE_SEARCH_MATCHES, Mode, SearchDirection, SearchOrigin,
     SearchStepStart, VisualSelection,
 };
+use crate::ex::ExError;
 use crate::input::{Motion, Operator};
 use crate::vim_regex::{
     self, Case, Found, MatchContext, Matcher, Pattern, PatternError, SearchText, VisualArea,
@@ -363,7 +364,7 @@ fn search_from(
 
 impl Editor {
     /// What the position atoms of a pattern refer to.
-    fn match_context(&self) -> MatchContext {
+    pub(super) fn match_context(&self) -> MatchContext {
         let buffer = self.buffer();
         let cursor = (self.cursor.line, self.cursor.col);
         let marks = {
@@ -585,6 +586,85 @@ impl Editor {
         }
     }
 
+    /// The pattern a command names: `typed`, or the last one searched for when
+    /// it is empty. It becomes the search pattern.
+    pub(crate) fn ex_pattern(&mut self, typed: Option<&str>) -> Result<String, ExError> {
+        match typed.filter(|typed| !typed.is_empty()) {
+            Some(typed) => {
+                self.set_search_pattern(typed);
+                Ok(typed.to_string())
+            }
+            None => self
+                .search
+                .last_pattern
+                .clone()
+                .ok_or_else(|| ExError::new("E35: No previous regular expression")),
+        }
+    }
+
+    /// Compile the pattern of an Ex command. `ignore_case` is a flag that
+    /// decides over the options, and `replacement` what `~` stands for when
+    /// it is not that of the last substitute.
+    pub(crate) fn compile_ex_pattern(
+        &self,
+        source: &str,
+        ignore_case: Option<bool>,
+        replacement: Option<&str>,
+    ) -> Result<Pattern, ExError> {
+        let case = match ignore_case {
+            Some(ignore) => Case {
+                ignore,
+                smart: false,
+            },
+            None => Case {
+                ignore: self.settings.editor.ignore_case,
+                smart: self.settings.editor.smart_case,
+            },
+        };
+        let replacement = replacement.or_else(|| {
+            self.last_substitute
+                .as_ref()
+                .map(|last| last.replacement.as_str())
+        });
+        Pattern::compile(source, case, replacement).map_err(|error| ExError::new(error.to_string()))
+    }
+
+    /// Remember a pattern typed in a command, so that `n` goes on with it.
+    pub(crate) fn set_search_pattern(&mut self, pattern: &str) {
+        self.search.last_pattern = Some(pattern.to_string());
+        self.search.no_smartcase = false;
+        self.search.record_history(pattern.to_string());
+    }
+
+    /// The first line after `from`, or before it, that `pattern` matches on,
+    /// going round the buffer. No `from` stands for above the first line.
+    pub(crate) fn find_address_line(
+        &self,
+        pattern: &str,
+        from: Option<usize>,
+        forward: bool,
+    ) -> Result<Option<usize>, PatternError> {
+        let pattern = self.compiled_search(pattern)?;
+        let context = self.match_context();
+        let mut matcher = Matcher::new(&pattern, self.buffer(), &context, SEARCH_TIME_LIMIT);
+        let flags = SearchFlags {
+            end: false,
+            accept_start: false,
+            wrap: true,
+        };
+        let start = match from {
+            None => Start::Top,
+            Some(line) if forward => Start::At(line, self.buffer().line_len(line)),
+            Some(line) => Start::At(line, 0),
+        };
+        let direction = if forward {
+            SearchDirection::Forward
+        } else {
+            SearchDirection::Backward
+        };
+        Ok(search_from(&mut matcher, start, direction, 1, flags)?.map(|hit| hit.start.0))
+    }
+
     fn pattern_not_found(&mut self) {
         let pattern = self.search.last_pattern.clone().unwrap_or_default();
         self.search_matches.clear();
@@ -627,6 +707,7 @@ impl Editor {
             SearchOperand::Operator(Operator::Indent) => self.indent_motion(motion, 1),
             SearchOperand::Operator(Operator::Dedent) => self.dedent_motion(motion, 1),
             SearchOperand::Operator(Operator::AutoIndent) => self.auto_indent_motion(motion, 1),
+            SearchOperand::Operator(Operator::Filter) => self.filter_motion(motion, 1),
             SearchOperand::Case(op) => self.case_motion(op, motion, 1),
             SearchOperand::Comment => self.toggle_comment_motion(motion, 1),
         }
@@ -1364,6 +1445,8 @@ impl Editor {
             SearchOperand::Operator(Operator::Indent) => self.shift_visual_lines(true, 1),
             SearchOperand::Operator(Operator::Dedent) => self.shift_visual_lines(false, 1),
             SearchOperand::Operator(Operator::AutoIndent) => self.auto_indent_visual(),
+            // Visual `!` opens the command line itself.
+            SearchOperand::Operator(Operator::Filter) => {}
             SearchOperand::Case(op) => self.case_visual(op),
             SearchOperand::Comment => {
                 let (first, col, last, _) = self.get_visual_range();

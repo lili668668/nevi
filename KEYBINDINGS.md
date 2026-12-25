@@ -28,6 +28,7 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
   - [Indent](#indent)
   - [Case](#case)
   - [Join Lines](#join-lines)
+  - [Filters](#filters)
 - [Search](#search)
 - [Marks](#marks)
 - [Macros](#macros)
@@ -272,6 +273,7 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `>` | Indent right |
 | `<` | Indent left |
 | `=` | Auto-indent |
+| `!` | [Filter through an external command](#filters) |
 | `gu` | Lowercase |
 | `gU` | Uppercase |
 | `g~` | Toggle case |
@@ -354,6 +356,17 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `J` / `{n}J` | Join lines with spaces |
 | `gJ` / `{n}gJ` | Join lines without adding spaces |
 
+### Filters
+
+A filter sends whole lines to an external command and puts what the command prints in their place. The keys below open the command line with the range and `!` filled in, so only the command is left to type.
+
+| Keys | Action |
+|------|--------|
+| `!{motion}` | Filter the lines the motion covers, as `!ip`, `!G` or `!}` |
+| `!!` / `{n}!!` | Filter the current line, or n lines from it |
+
+The command runs in the shell `:!` uses and is given the lines on its standard input. What it prints on standard error is put in the buffer with the rest, an exit status other than 0 is reported, and one `u` takes the filter back. `Ctrl+C` stops a command that does not end and leaves the lines as they were. `.` runs the same command again on as many lines.
+
 ---
 
 ## Search
@@ -414,7 +427,7 @@ A pattern that cannot be run shows an error instead of matching something else:
 - `\@<=` or `\@<!` looking back over more than one line break, or with a byte count that would cut a repeated item short.
 - A pattern that takes too long to match, for example one with nested repeats on a very long line.
 
-`\Z`, `\%C` and `\%#=` are accepted and change nothing. `:s` still takes its pattern as text, apart from `\<` and `\>`, and so do `:ProjectReplace`, the live grep, the explorer search and the floating terminal search.
+`\Z`, `\%C` and `\%#=` are accepted and change nothing. The same patterns work in `:s`, `:g`, `:sort` and in [ranges](#ranges). `:ProjectReplace`, the live grep, the explorer search and the floating terminal search take their pattern as text.
 
 ### Search Prompt Editing
 
@@ -636,6 +649,9 @@ Moving the cursor cancels that restoration and counted replay history.
 | `@{a-z}` / `@@` / `Q` | Replay a macro, extending the selection; in linewise Visual mode the macro runs once on each selected line instead |
 | `Ctrl+w {key}` | Window commands. Moving to a window on the same buffer keeps the selection; splitting, closing, or reaching another buffer ends Visual mode |
 | `gv` | Reselect the last selection; in Visual mode, swap the current selection with it |
+| `:` | Leave Visual mode and open the command line with the range `'<,'>`, the selected lines |
+| `!` | [Filter](#filters) the selected lines through an external command |
+| `@:` | Run the last Ex command on `'<,'>`; in linewise Visual mode, run it once on each selected line |
 
 Any other key after `g`, `z`, `Z`, `[`, `]` or another two-key prefix does nothing, and Visual mode stays active.
 
@@ -1041,6 +1057,67 @@ While typing an Ex command after `:`.
 | `Shift+Tab` | Accept previous completion |
 | `Ctrl+n` / `Ctrl+p` | Select next / previous popup item |
 
+### Ranges
+
+A range in front of a command says which lines it works on, as in `:2,5d` or `:%s/a/b/`. A range on its own goes to its last line, as `:12`, `:$`, `:+3` or `:/fn main/`.
+
+| Keys | Action |
+|------|--------|
+| `{n}:` | Open the command line with a range of n lines from the cursor line: `.`, or `.,.+{n-1}` |
+
+An address is one of:
+
+- `12`: line 12
+- `.`: the cursor line, which is also what a left out address means
+- `$`: the last line
+- `'a`, `'A`, `'<`, `'>`: the line of a mark in this file
+- `/pat/`, `?pat?`: the next or previous line that matches
+- `\/`, `\?`, `\&`: the next or previous match of the last search pattern, or the next one of the last `:s` pattern
+
+Any of these can be followed by `+n`, `-n`, `+` or `-`. Addresses are separated by `,`, or by `;` to move the cursor to the first before the second is read. `%` stands for `1,$` and `*` for `'<,'>`.
+
+A command that takes no range refuses one with an error and does nothing. `:w`, `:wq` and `:update` accept a range that covers the whole buffer; writing part of a buffer is not supported. A range that goes backwards is an error (Neovim asks whether to swap it).
+
+`|` separates commands on one line, as in `:s/a/b/|d`. `:g`, `:v`, `:normal`, `:!`, `:r !` and the project replace and terminal rename commands take the rest of the line, `|` included. Write `\|` for a `|` in a file name.
+
+### Substitute
+
+| Command | Action |
+|---------|--------|
+| `:s/{pattern}/{replacement}/[flags] [count]` | Substitute in the current line, or in a range |
+| `:%s/{pattern}/{replacement}/[flags]` | Substitute in the entire file |
+| `:s [flags] [count]` / `:&` | Repeat the last substitute, without its flags |
+| `:&&` | Repeat the last substitute with its flags |
+| `:~` | Repeat the last substitute with the last search pattern |
+
+Another punctuation character can stand in for `/`, as in `:s#/api#/v2#`. In the replacement, `&` or `\0` is the match, `\1` to `\9` its groups, `~` the previous replacement, `\r` a new line, `\t` a tab, and `\u` `\U` `\l` `\L` `\e` `\E` change case. `\=` expressions are not supported.
+
+Flags: `g` every match in a line, `c` confirm each one, `i` and `I` ignore or keep case, `n` only count, `e` no error when nothing matches, `p` `#` `l` show the last changed line, `&` first keeps the flags of the last substitute, `r` uses the last search pattern when repeating.
+
+The `c` flag highlights each match and waits for a key: `y` replace, `n` skip, `a` replace this and all the rest, `l` replace this and stop, `q` or `Esc` stop, `Ctrl+e` and `Ctrl+y` scroll. One `u` takes back everything replaced.
+
+### Line Commands
+
+Each takes a range and, without one, works on the cursor line. Names can be cut short as in Vim, and each command is one undo step.
+
+| Command | Action |
+|---------|--------|
+| `:d[elete] [x] [count]` | Delete lines, into register `x` |
+| `:y[ank] [x] [count]` | Yank lines, into register `x` |
+| `:m[ove] {address}` | Move lines below the address; `:m0` moves them to the top |
+| `:t {address}` / `:co[py] {address}` | Copy lines below the address |
+| `:j[oin][!] [count]` | Join lines; with `!` without adding spaces |
+| `:>` / `:<` | Indent or dedent lines; repeat the sign for more levels |
+| `:norm[al][!] {keys}` | Type Normal mode keys, once from the start of each line of the range |
+| `:g/{pattern}/{command}` | Run the command on each line that matches (the whole file without a range) |
+| `:g!/{pattern}/{command}` / `:v/{pattern}/{command}` | Run the command on each line that does not match |
+| `:sor[t][!] [flags] [/pattern/]` | Sort lines (the whole file without a range): `!` reverse, `n` `f` `x` `o` `b` numbers, `i` ignore case, `u` drop repeats, `r` sort on the match |
+| `:r[ead] [file]` | Put the lines of a file below the line; `:0r` puts them at the top |
+| `:r[ead] !{command}` | Put what the command prints below the line |
+| `:{range}!{command}` | [Filter](#filters) the lines through the command |
+
+`Ctrl+C` stops a `:g` or `:normal` that runs long; one `u` takes back what it did.
+
 ### File Operations
 
 `Ctrl-S` uses the same format/save policy as `:w`. Explicit-path writes (`:w path` / `:w! path`) and autosave skip formatting. Formatting requires `format_on_save = true`; formatter failure still saves. Write-and-quit commands never request or wait for LSP formatting.
@@ -1064,8 +1141,8 @@ While typing an Ex command after `:`.
 | `:pw` / `:pwd` | Show the current working directory |
 | `:e!` / `:edit!` | Reload current file and discard changes |
 | `:new {path}` / `:touch {path}` | Create a file, or open it if it already exists |
-| `:delete` / `:rm` | Delete current file with confirmation |
-| `:delete!` / `:rm!` | Force delete current file |
+| `:rm` | Delete current file with confirmation (`:delete` deletes lines, as in Vim) |
+| `:rm!` | Force delete current file |
 | `:rename {path}` / `:mv {path}` | Rename current file |
 | `:mkdir {path}` | Create directory |
 
@@ -1073,7 +1150,7 @@ While typing an Ex command after `:`.
 
 | Command | Action |
 |---------|--------|
-| `:{n}` | Go to line n |
+| `:{range}` | Go to the last line of a [range](#ranges), as `:{n}` |
 | `:FindFiles` / `:ff` / `:files` | Open file finder |
 | `:LiveGrep` / `:grep` / `:rg` | Search in files |
 | `:BufferSearch` / `:FindLines` / `:Lines` / `:bl` | Find lines in current buffer |
@@ -1115,8 +1192,6 @@ While typing an Ex command after `:`.
 | Command | Action |
 |---------|--------|
 | `:noh` / `:nohlsearch` | Clear search highlights |
-| `:s/{pattern}/{replacement}/` | Substitute on current line |
-| `:%s/{pattern}/{replacement}/` | Substitute in entire file |
 | `:ProjectReplace/{pattern}/{replacement}/[g]` / `:PReplace/{pattern}/{replacement}/[g]` | Preview project-wide literal replace in a read-only `[project-replace]` buffer |
 | `:ProjectReplaceApply` / `:PReplaceApply` | Apply the last project replace preview |
 

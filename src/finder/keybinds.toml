@@ -942,6 +942,20 @@ desc = "Dedent with motion"
 status = "implemented"
 vim_default = true
 
+[[normal.editing]]
+key = "!{motion}"
+action = "filter_motion"
+desc = "Filter the lines of a motion through a command"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
+key = "!!"
+action = "filter_line"
+desc = "Filter the current line, or {n} lines, through a command"
+status = "implemented"
+vim_default = true
+
 [[normal.indent]]
 key = "={motion}"
 action = "auto_indent"
@@ -1505,6 +1519,13 @@ locked = true
 key = "R"
 action = "enter_replace"
 desc = "Replace mode; a count repeats straight-line input"
+status = "implemented"
+vim_default = true
+
+[[normal.mode]]
+key = "{n}:"
+action = "enter_command_with_range"
+desc = "Command line with a range of n lines"
 status = "implemented"
 vim_default = true
 
@@ -2480,6 +2501,27 @@ vim_default = true
 key = "gJ"
 action = "join_selection_no_space"
 desc = "Join the selected lines without spaces"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = ":"
+action = "enter_command_on_selection"
+desc = "Command line with the range of the selected lines"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "!"
+action = "filter_selection"
+desc = "Filter the selected lines through a command"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "@:"
+action = "repeat_last_ex_command_on_selection"
+desc = "Run the last Ex command on the selected lines"
 status = "implemented"
 vim_default = true
 

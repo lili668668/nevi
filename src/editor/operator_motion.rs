@@ -252,7 +252,7 @@ impl Editor {
                 self.move_to(start.line, start.col);
                 self.expire_curswant();
             }
-            Operator::Indent | Operator::Dedent | Operator::AutoIndent => {}
+            Operator::Indent | Operator::Dedent | Operator::AutoIndent | Operator::Filter => {}
         }
     }
 

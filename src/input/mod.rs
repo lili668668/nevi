@@ -127,6 +127,7 @@ pub enum Operator {
     Indent,     // >
     Dedent,     // <
     AutoIndent, // =
+    Filter,     // !
 }
 
 /// Case transformation operators
@@ -252,8 +253,8 @@ pub enum KeyAction {
     Undo,
     /// Redo
     Redo,
-    /// Enter command mode
-    EnterCommand,
+    /// Enter command mode; a count types the range of that many lines.
+    EnterCommand(Option<usize>),
     /// Enter search mode (forward)
     EnterSearchForward(usize),
     /// Enter search mode (backward)
@@ -1121,6 +1122,19 @@ impl InputState {
                     KeyAction::Pending
                 }
             }
+            // Filter operator
+            (KeyModifiers::NONE, KeyCode::Char('!'))
+            | (KeyModifiers::SHIFT, KeyCode::Char('!')) => {
+                if self.pending_operator == Some(Operator::Filter) {
+                    // !! - filter lines
+                    let final_count = self.combined_count();
+                    self.reset();
+                    KeyAction::OperatorLine(Operator::Filter, final_count)
+                } else {
+                    self.set_operator(Operator::Filter);
+                    KeyAction::Pending
+                }
+            }
             // Auto-indent operator
             (KeyModifiers::NONE, KeyCode::Char('=')) => {
                 if self.pending_operator == Some(Operator::AutoIndent) {
@@ -1492,8 +1506,9 @@ impl InputState {
 
             // Command mode
             (_, KeyCode::Char(':')) => {
+                let count = self.count;
                 self.reset();
-                KeyAction::EnterCommand
+                KeyAction::EnterCommand(count)
             }
 
             // Search
@@ -1591,6 +1606,7 @@ impl InputState {
             KeyCode::Char('>') => operator != Operator::Indent,
             KeyCode::Char('<') => operator != Operator::Dedent,
             KeyCode::Char('=') => operator != Operator::AutoIndent,
+            KeyCode::Char('!') => operator != Operator::Filter,
             KeyCode::Char(c) => "rm@\"ZxXpPJuU.~&CDYSoOIAKRQ:".contains(c),
             _ => false,
         }

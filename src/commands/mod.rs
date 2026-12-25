@@ -52,8 +52,6 @@ pub enum Command {
     BufferDelete(bool),
     /// :set with its arguments (`nu`, `nonu`, `ts=4 so=3`, `wrap?`)
     Set(String),
-    /// :[number] - Go to line number
-    GotoLine(usize),
     /// :LazyGit - Open lazygit
     LazyGit,
     /// :! command - Run shell command
@@ -84,19 +82,6 @@ pub enum Command {
     MarkdownPreview,
     /// :noh or :nohlsearch - Clear search highlights
     NoHighlight,
-    /// :s/pattern/replacement/flags or :%s/pattern/replacement/flags - Search and replace
-    Substitute {
-        /// Range: None for current line, Some(true) for entire file (%)
-        entire_file: bool,
-        /// Search pattern
-        pattern: String,
-        /// Replacement string
-        replacement: String,
-        /// Global flag (replace all on line vs first only)
-        global: bool,
-        /// `e` flag: finding nothing is not a failure (`:h :s_e`)
-        ignore_missing: bool,
-    },
     /// :ProjectReplace/pattern/replacement/flags - Preview project-wide replace
     ProjectReplace {
         /// Search pattern
@@ -110,9 +95,9 @@ pub enum Command {
     ProjectReplaceApply,
     /// :new or :touch - Create a new file
     NewFile(PathBuf),
-    /// :delete or :rm - Delete current file (requires confirmation)
+    /// :rm - Delete current file (requires confirmation)
     DeleteFile,
-    /// :delete! or :rm! - Delete current file (force, no confirmation)
+    /// :rm! - Delete current file (force, no confirmation)
     DeleteFileForce,
     /// :rename or :mv - Rename current file
     RenameFile(PathBuf),
@@ -211,7 +196,7 @@ pub enum CommandResult {
     Quit,
     /// Run an external process (requires terminal to handle)
     RunExternal(String),
-    /// Request confirmation for delete (shows prompt, user must type :delete! to confirm)
+    /// Request confirmation for delete (shows prompt, user must type :rm! to confirm)
     ConfirmDelete(PathBuf),
 }
 
@@ -473,14 +458,68 @@ const COMMAND_SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         command: "s",
-        aliases: &[],
-        description: "Substitute on current line",
+        aliases: &["substitute"],
+        description: "Substitute in the line or range",
         takes_args: true,
     },
     CommandSpec {
-        command: "%s",
-        aliases: &[],
-        description: "Substitute in entire file",
+        command: "d",
+        aliases: &["delete"],
+        description: "Delete lines into a register",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "y",
+        aliases: &["yank"],
+        description: "Yank lines into a register",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "m",
+        aliases: &["move"],
+        description: "Move lines below an address",
+        takes_args: true,
+    },
+    CommandSpec {
+        command: "t",
+        aliases: &["co", "copy"],
+        description: "Copy lines below an address",
+        takes_args: true,
+    },
+    CommandSpec {
+        command: "j",
+        aliases: &["join"],
+        description: "Join lines",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "normal",
+        aliases: &["norm"],
+        description: "Type Normal mode keys",
+        takes_args: true,
+    },
+    CommandSpec {
+        command: "g",
+        aliases: &["global"],
+        description: "Run a command on matching lines",
+        takes_args: true,
+    },
+    CommandSpec {
+        command: "v",
+        aliases: &["vglobal"],
+        description: "Run a command on other lines",
+        takes_args: true,
+    },
+    CommandSpec {
+        command: "sort",
+        aliases: &["sor"],
+        description: "Sort lines",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "read",
+        aliases: &["r"],
+        description: "Read a file or command output",
         takes_args: true,
     },
     CommandSpec {
@@ -502,14 +541,14 @@ const COMMAND_SPECS: &[CommandSpec] = &[
         takes_args: true,
     },
     CommandSpec {
-        command: "delete",
-        aliases: &["rm"],
+        command: "rm",
+        aliases: &[],
         description: "Delete current file (confirm)",
         takes_args: false,
     },
     CommandSpec {
-        command: "delete!",
-        aliases: &["rm!"],
+        command: "rm!",
+        aliases: &[],
         description: "Delete current file (force)",
         takes_args: false,
     },
@@ -996,7 +1035,11 @@ fn split_input_segments(input: &str) -> (&str, &str, &str) {
 /// name in the last argument, without a `no`/`inv` prefix or a `=value`, `?`
 /// or `!` tail, so accepting a completion keeps those.
 fn completion_segments(input: &str) -> (CompletionKind, &str, &str, &str) {
-    let (prefix, token, suffix) = split_input_segments(input);
+    // A range in front of the command stays as it is.
+    let command_at =
+        crate::ex::range::parse_range(input).map_or(0, |(_, rest)| input.len() - rest.len());
+    let (blanks, token, suffix) = split_input_segments(&input[command_at..]);
+    let prefix = &input[..command_at + blanks.len()];
     if token != "set" || !suffix.starts_with(char::is_whitespace) {
         return (CompletionKind::Command, prefix, token, suffix);
     }
@@ -1139,16 +1182,6 @@ pub fn parse_command(input: &str) -> Command {
         return Command::Shell(shell_cmd);
     }
 
-    // Handle line number
-    if let Ok(line_num) = input.parse::<usize>() {
-        return Command::GotoLine(line_num);
-    }
-
-    // Handle substitute command: %s/pattern/replacement/flags or s/pattern/replacement/flags
-    if let Some(sub_cmd) = parse_substitute_command(input) {
-        return sub_cmd;
-    }
-
     // Handle project replace command: ProjectReplace/pattern/replacement/flags
     if let Some(replace_cmd) = parse_project_replace_command(input) {
         return replace_cmd;
@@ -1248,8 +1281,8 @@ pub fn parse_command(input: &str) -> Command {
                 Command::Unknown("new: missing file path".to_string())
             }
         }
-        "delete" | "rm" => Command::DeleteFile,
-        "delete!" | "rm!" => Command::DeleteFileForce,
+        "rm" => Command::DeleteFile,
+        "rm!" => Command::DeleteFileForce,
         "rename" | "mv" => {
             if let Some(path) = args.filter(|s| !s.is_empty()) {
                 Command::RenameFile(PathBuf::from(path))
@@ -1397,51 +1430,6 @@ fn parse_terminal_rename_args(args: Option<&str>) -> Command {
     }
 }
 
-/// Parse a substitute command: %s/pattern/replacement/flags or s/pattern/replacement/flags
-fn parse_substitute_command(input: &str) -> Option<Command> {
-    // Check for %s or s prefix
-    let (entire_file, rest) = if input.starts_with("%s") {
-        (true, &input[2..])
-    } else if input.starts_with('s')
-        && input.len() > 1
-        && !input.chars().nth(1).unwrap().is_alphanumeric()
-    {
-        (false, &input[1..])
-    } else {
-        return None;
-    };
-
-    // Must have a delimiter after s or %s
-    if rest.is_empty() {
-        return None;
-    }
-
-    // The delimiter is the first character (usually /)
-    let delimiter = rest.chars().next()?;
-    let rest = &rest[delimiter.len_utf8()..];
-
-    // Split by delimiter, handling escaped delimiters
-    let parts = split_by_delimiter(rest, delimiter);
-    if parts.len() < 2 {
-        return None;
-    }
-
-    let pattern = unescape_delimiter(&parts[0], delimiter);
-    let replacement = unescape_delimiter(&parts[1], delimiter);
-    let flags = if parts.len() > 2 { &parts[2] } else { "" };
-
-    let global = flags.contains('g');
-    let ignore_missing = flags.contains('e');
-
-    Some(Command::Substitute {
-        entire_file,
-        pattern,
-        replacement,
-        global,
-        ignore_missing,
-    })
-}
-
 /// Parse a project replace command: ProjectReplace/pattern/replacement/flags
 fn parse_project_replace_command(input: &str) -> Option<Command> {
     let rest = ["ProjectReplace", "projectreplace", "PReplace", "preplace"]
@@ -1533,6 +1521,8 @@ pub struct CommandLine {
     pub pending_register: bool,
     /// Waiting to insert the next key literally after command-line Ctrl+v/Ctrl+q
     pub pending_literal: bool,
+    /// `!{motion}` opened the prompt, so what is typed belongs to that change.
+    pub filter_prompt: bool,
     /// Waiting for one or two digraph characters after command-line Ctrl+k
     pub pending_digraph: PendingDigraph,
 }
@@ -1579,6 +1569,7 @@ impl CommandLine {
         self.history_popup_index = 0;
         self.pending_register = false;
         self.pending_literal = false;
+        self.filter_prompt = false;
         self.pending_digraph = PendingDigraph::None;
     }
 
@@ -1986,27 +1977,29 @@ impl CommandLine {
         true
     }
 
-    /// Add current input to history and execute
-    pub fn execute(&mut self) -> Command {
-        let input = trim_command(&self.input).to_string();
+    /// Add the typed line to the history and take it.
+    pub fn execute(&mut self) -> String {
+        let input = self.input.trim_start().to_string();
+        let remembered = trim_command(&input).to_string();
 
         // Add to history if non-empty, keeping it deduplicated and bounded.
-        if !input.is_empty() {
-            if let Some(existing_idx) = self.history.iter().position(|s| s == &input) {
+        if !remembered.is_empty() {
+            if let Some(existing_idx) = self.history.iter().position(|s| s == &remembered) {
                 self.history.remove(existing_idx);
             }
-            self.history.push(input.clone());
+            self.history.push(remembered);
             if self.history.len() > MAX_HISTORY_ENTRIES {
                 let extra = self.history.len().saturating_sub(MAX_HISTORY_ENTRIES);
                 self.history.drain(0..extra);
             }
             self.save_history();
+            // `@:` repeats the line as typed: blanks can end a replacement or
+            // the keys of a `:normal`.
             self.last_executed = Some(input.clone());
         }
 
-        let cmd = parse_command(&input);
         self.clear();
-        cmd
+        input
     }
 
     /// Get display string (with ':' prefix)

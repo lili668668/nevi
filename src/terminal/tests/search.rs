@@ -162,12 +162,12 @@ fn a_carriage_return_is_not_part_of_the_line() {
 }
 
 #[test]
-fn substitute_still_takes_its_pattern_as_text() {
+fn substitute_reads_its_pattern_as_a_search_does() {
     let mut editor = editor_with("abc a.c\n");
 
     feed(&mut editor, ":%s/a.c/x/g<CR>");
 
-    assert_eq!(editor.buffer().content(), "abc x\n");
+    assert_eq!(editor.buffer().content(), "x x\n");
 }
 
 #[test]

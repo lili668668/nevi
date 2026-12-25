@@ -4,7 +4,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::run_normal_action;
+use super::{ex_commands, leave_visual_for_command, run_normal_action};
 use crate::editor::{Editor, Mode, VisualPut};
 use crate::input::{KeyAction, Motion};
 use crate::replay::{play_macro_on_lines, refuse_record_key};
@@ -102,11 +102,13 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
         KeyAction::ReplayLastRecordedMacro(_) if editor.mode == Mode::VisualLine => {
             play_on_selected_lines(editor, editor.macros.last_recorded());
         }
-        KeyAction::PlayMacro(..) | KeyAction::ReplayLastRecordedMacro(_) => {
-            run_normal_action(editor, action, None);
+        KeyAction::RepeatLastExCommand(count) => repeat_ex_command(editor, count),
+        KeyAction::ReplayLastMacro(count) if editor.macros.last_executed() == Some(':') => {
+            repeat_ex_command(editor, count);
         }
-        // `@:` needs a range, which Nevi does not have.
-        KeyAction::ReplayLastMacro(_) if editor.macros.last_executed() != Some(':') => {
+        KeyAction::PlayMacro(..)
+        | KeyAction::ReplayLastMacro(_)
+        | KeyAction::ReplayLastRecordedMacro(_) => {
             run_normal_action(editor, action, None);
         }
 
@@ -190,9 +192,30 @@ fn put(editor: &mut Editor, register: Option<char>, action: &KeyAction) {
     editor.visual_put(register, put);
 }
 
+/// `@:` in Visual mode. Linewise runs it on each line, as any `@` does;
+/// otherwise the `:` it types brings `'<,'>` along.
+fn repeat_ex_command(editor: &mut Editor, count: usize) {
+    let linewise = editor.mode == Mode::VisualLine;
+    let Some(command) = editor.command_line.last_executed.clone() else {
+        if linewise {
+            editor.exit_visual_mode();
+        }
+        run_normal_action(editor, KeyAction::RepeatLastExCommand(count), None);
+        return;
+    };
+    editor.macros.set_last_executed(':');
+    editor.dot_repeat.abandon_candidate();
+    leave_visual_for_command(editor);
+    if linewise {
+        ex_commands::run_command_line(editor, "'<,'>normal! @:");
+    } else {
+        ex_commands::repeat_on_selection(editor, &command, count);
+    }
+}
+
 fn play_on_selected_lines(editor: &mut Editor, register: Option<char>) {
-    // `@:` again needs a range, which Nevi does not have.
     if register == Some(':') {
+        repeat_ex_command(editor, 1);
         return;
     }
     let (first, _, last, _) = editor.get_visual_range();

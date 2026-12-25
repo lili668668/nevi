@@ -33,6 +33,25 @@ impl<T: AsRef<str>, const N: usize> SearchText for [T; N] {
     }
 }
 
+/// Some lines of a text, so that a pattern across lines need not be searched
+/// for in all of it.
+pub struct Window<'a> {
+    pub text: &'a dyn SearchText,
+    pub first: usize,
+    pub len: usize,
+}
+
+impl SearchText for Window<'_> {
+    fn line_count(&self) -> usize {
+        self.len
+            .min(self.text.line_count().saturating_sub(self.first))
+    }
+
+    fn line(&self, index: usize) -> Cow<'_, str> {
+        self.text.line(self.first + index)
+    }
+}
+
 /// What the position atoms of a pattern refer to. Columns count characters.
 #[derive(Debug, Clone, Default)]
 pub struct MatchContext {
@@ -168,17 +187,21 @@ impl Pattern {
         Ok(pattern)
     }
 
-    /// `text` matched as it is, with no atoms: the pattern of `:s`.
-    pub fn plain(text: &str, case: Case) -> Result<Self, PatternError> {
-        let ignore_case = case.ignore && !(case.smart && text.chars().any(char::is_uppercase));
-        Ok(Pattern {
-            source: text.to_string(),
-            engine: Engine::literal(text.to_string(), false, false, ignore_case)?,
-        })
-    }
-
     pub fn source(&self) -> &str {
         &self.source
+    }
+
+    /// How many line breaks a match and what it looks around at can cover,
+    /// when the pattern sets a bound and means the same in a part of a text.
+    pub fn max_line_breaks(&self) -> Option<usize> {
+        match &self.engine {
+            Engine::Regex {
+                tree,
+                multiline: true,
+                ..
+            } => translate::max_line_breaks(tree),
+            _ => Some(0),
+        }
     }
 
     /// Whether a match can hold a line break.

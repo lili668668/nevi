@@ -130,7 +130,7 @@ impl Editor {
     /// in screen column `column`, which becomes curswant. Empty lines stay
     /// empty. Undo returns to where the operator started: `start_col`, or
     /// `column` on a line the cursor was not on.
-    fn shift_lines(
+    pub(super) fn shift_lines(
         &mut self,
         start_line: usize,
         end_line: usize,

@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 508 keybinds implemented, 112 planned Vim/Neovim parity defaults.**
+**Status: 526 keybinds implemented, 94 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -40,15 +40,12 @@ Neovim itself promotes to a default, plugin popularity like vim-unimpaired) and
 on what Nevi users actually ask for in issues — user reports move a key up
 immediately. The ones most hands reach for first:
 
-1. Ranges on the command line, starting with `:` from visual mode
-   (`:'<,'>s/a/b/`) and `:{range}s`. One range parser unlocks most of the
-   [line commands](#ranges-and-line-commands) below.
-2. The named keys: `Home`, `End` and `Del` in insert mode, and `Backspace` in
+1. The named keys: `Home`, `End` and `Del` in insert mode, and `Backspace` in
    normal mode. People who are new to Vim press these first.
-3. `gq` / `gw`.
-4. The small keys that are still missing. Each is a small, self-contained
+2. `gq` / `gw`.
+3. The small keys that are still missing. Each is a small, self-contained
    change.
-5. Among the larger areas, folds and quickfix before tabs and tags.
+4. Among the larger areas, folds and quickfix before tabs and tags.
 
 ### Editor
 
@@ -73,8 +70,6 @@ immediately. The ones most hands reach for first:
 | `gqq` | Format the current line |
 | `gw{motion}` | Format like `gq` but keep the cursor position |
 | `gww` | Format the current line, keeping the cursor position |
-| `!{motion}` | Filter the lines the motion moves over through a shell command |
-| `!!` | Filter the current line through a shell command |
 
 #### Insert Mode
 
@@ -91,8 +86,6 @@ immediately. The ones most hands reach for first:
 
 | Keybind | Planned behavior |
 |---------|------------------|
-| `:` | Open the command line with the `'<,'>` range filled in |
-| `!` | Filter the selected lines through a shell command |
 | `Ctrl+a` / `Ctrl+x` | Add to or subtract from the number on each selected line |
 | `g Ctrl+a` / `g Ctrl+x` | The same, but each line gets one more than the line above (1, 2, 3) |
 | `Home` / `End` | Same as `0` / `$` |
@@ -119,27 +112,6 @@ server, are tracked as issues under the
 | `q:` | Open command-line history in the command-line window |
 | `q/` | Open `/` search history in the command-line window |
 | `q?` | Open `?` search history in the command-line window |
-
-#### Ranges and Line Commands
-
-Today only `:s` (current line) and `:%s` (whole file) take a range. Most of
-this table needs the range parser first.
-
-| Command | Planned behavior |
-|---------|------------------|
-| `:{range}` | Line ranges before a command: `:5,10`, `:.,$`, `:%`, `:'<,'>`, `:'a,'b`, and `+` / `-` offsets |
-| `:{range}s/{pattern}/{replacement}/` | Substitute in the given lines |
-| `:{range}d` | Delete lines. `:delete` is used by the file command today (see [Deliberate Deviations](#deliberate-deviations)), so that has to be settled first |
-| `:{range}y` | Yank lines |
-| `:{range}m {address}` | Move lines |
-| `:{range}t {address}` / `:copy` | Copy lines |
-| `:{range}j` | Join lines |
-| `:{range}>` / `:{range}<` | Indent / dedent lines (counted as two) |
-| `:{range}normal {keys}` | Run normal-mode keys on each line |
-| `:{range}g/{pattern}/{command}` | Run a command on every matching line |
-| `:{range}v/{pattern}/{command}` | Run a command on every line that does not match |
-| `:{range}sort` | Sort lines |
-| `:r {file}` / `:r !{command}` | Insert a file or a command's output below the cursor |
 
 #### Files and Directories
 
@@ -203,7 +175,6 @@ Some Ex command names are also taken by a Nevi command:
 
 | Command | Nevi behavior | Stock Vim behavior |
 |---------|---------------|--------------------|
-| `:delete` / `:rm` | Delete the current file, after a confirmation | `:d[elete]` deletes lines |
 | `:new {path}` | Create a file, or open it if it exists | Open a new window with an empty buffer |
 | `:n` / `:next`, `:N` / `:prev` | Next / previous buffer | Next / previous file in the argument list |
 | `:changes` | Open the changed Git files picker | Show the change list |

@@ -81,6 +81,9 @@ impl Editor {
                     self.yank_line(last - first + 1, register);
                 }
             },
+            ClickOperator::Edit(Operator::Filter) => {
+                self.begin_filter((first, self.cursor.col), last);
+            }
             ClickOperator::Edit(
                 indent @ (Operator::Indent | Operator::Dedent | Operator::AutoIndent),
             ) => {

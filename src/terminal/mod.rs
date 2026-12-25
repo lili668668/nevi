@@ -13,6 +13,7 @@ use std::time::Instant;
 use unicode_width::UnicodeWidthChar;
 
 mod chrome_writer;
+mod ex_commands;
 mod explorer_keys;
 mod explorer_prompt;
 mod hover;
@@ -23,6 +24,7 @@ mod save_commands;
 mod session;
 mod visual_keys;
 mod visual_register;
+pub(crate) use ex_commands::stop_substitute_confirm;
 pub use hover::scroll_hover;
 pub(crate) use mouse_press::{PendingPress, interrupt_pending_command};
 use session::{HangupProbe, ScreenTarget};
@@ -96,7 +98,7 @@ fn finder_severity_color(display: &str) -> Option<Color> {
     }
 }
 
-use crate::commands::{Command, CommandPopupMode, CommandResult, PendingDigraph, parse_command};
+use crate::commands::{Command, CommandPopupMode, CommandResult, PendingDigraph};
 use crate::config::{CommandModeAction, LeaderAction};
 use crate::editor::{
     Block, Cursor, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, Pane,
@@ -3800,6 +3802,7 @@ impl Terminal {
                 Operator::Indent => '>',
                 Operator::Dedent => '<',
                 Operator::AutoIndent => '=',
+                Operator::Filter => '!',
             });
         }
 
@@ -7046,19 +7049,6 @@ impl ContentRowDamageCandidate {
     }
 }
 
-/// Status for `&` / `g&`, matching what `:s` itself reports.
-fn report_repeat_substitute(editor: &mut Editor, result: Result<usize, &'static str>) {
-    let message = match result {
-        Err(reason) => reason.to_string(),
-        Ok(0) => "Pattern not found".to_string(),
-        Ok(count) => format!("{count} substitution(s)"),
-    };
-    if !matches!(result, Ok(1..)) {
-        editor.fail_command();
-    }
-    editor.set_status(message);
-}
-
 /// Handle a key event and update editor state. The active pane's mirror is
 /// synced afterwards whatever path the key took, because the renderer
 /// draws the active window from the pane struct (see
@@ -7171,6 +7161,7 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     if editor.mode != Mode::Command
         && editor.mode != Mode::Search
         && !editor.mode.is_visual()
+        && editor.substitute_confirm.is_none()
         && editor.input_state.pending_operator.is_none()
         && editor.input_state.count.is_none()
     {
@@ -7200,6 +7191,12 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
         }
         // Record the key (we record before processing so all keys including motions are captured)
         editor.macros.record_key(key);
+    }
+
+    // The answers to `:s///c` are no commands, though a macro records them.
+    if editor.substitute_confirm.is_some() {
+        ex_commands::handle_substitute_confirm_key(editor, key);
+        return;
     }
 
     // Dot repeat: settle the previous key sequence (commit it as the last
@@ -7268,6 +7265,7 @@ fn q_stops_recording(editor: &Editor, key: KeyEvent) -> bool {
     let command_mode = editor.mode == Mode::Normal
         || editor.mode.is_visual() && editor.keymap.get_visual_mapping(key).is_none();
     command_mode
+        && editor.substitute_confirm.is_none()
         && editor.leader_sequence.is_none()
         && !editor.input_state.is_awaiting_key()
         && editor.input_state.pending_operator.is_none()
@@ -7483,6 +7481,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 Operator::Indent => editor.indent_motion(motion, count),
                 Operator::Dedent => editor.dedent_motion(motion, count),
                 Operator::AutoIndent => editor.auto_indent_motion(motion, count),
+                Operator::Filter => editor.filter_motion(motion, count),
             }
         }
 
@@ -7495,7 +7494,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 editor.fail_command();
                 return;
             }
-            if op != Operator::Yank {
+            if !matches!(op, Operator::Yank | Operator::Filter) {
                 editor.dot_repeat.mark_operator();
             }
             match op {
@@ -7505,6 +7504,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 Operator::Indent => editor.indent_line(count),
                 Operator::Dedent => editor.dedent_line(count),
                 Operator::AutoIndent => editor.auto_indent_line(count),
+                Operator::Filter => editor.filter_line(count),
             }
         }
 
@@ -7710,14 +7710,16 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         // Both run an Ex command underneath (`:&&`, `:%s//~/&`), which `.`
         // never repeats in Vim, so keep them out of the dot-repeat change.
         KeyAction::RepeatSubstitute(count) => {
-            let result = editor.repeat_substitute(count);
-            report_repeat_substitute(editor, result);
+            let line = match count {
+                0 | 1 => "&&".to_string(),
+                count => format!(".,.+{}&&", count - 1),
+            };
+            ex_commands::run_command_line(editor, &line);
             editor.dot_repeat.abandon_candidate();
         }
 
         KeyAction::RepeatSubstituteAll => {
-            let result = editor.repeat_substitute_all();
-            report_repeat_substitute(editor, result);
+            ex_commands::run_command_line(editor, "%s//~/&");
             editor.dot_repeat.abandon_candidate();
         }
 
@@ -7793,9 +7795,11 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             repeat_last_change(editor, count);
         }
 
-        KeyAction::EnterCommand => {
-            editor.enter_command_mode();
-        }
+        KeyAction::EnterCommand(count) => match count {
+            None => editor.enter_command_mode(),
+            Some(1) => editor.enter_command_mode_with_input("."),
+            Some(count) => editor.enter_command_mode_with_input(format!(".,.+{}", count - 1)),
+        },
 
         KeyAction::EnterSearchForward(count) => {
             editor.enter_search_prompt(SearchDirection::Forward, count);
@@ -9035,9 +9039,9 @@ fn handle_command_mode(editor: &mut Editor, key: KeyEvent) {
             if editor.command_line.popup_mode == CommandPopupMode::History {
                 editor.command_line.accept_history_popup_selection();
             } else {
-                let cmd = editor.command_line.execute();
+                let line = editor.command_line.execute();
                 editor.mode = Mode::Normal;
-                execute_command(editor, cmd);
+                ex_commands::run_command_line(editor, &line);
             }
         }
 
@@ -9768,16 +9772,49 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
         (KeyModifiers::CONTROL, KeyCode::Char('e' | 'y' | 'g')) => {}
 
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(':')) => {
+            enter_command_mode_on_selection(editor, "'<,'>");
+        }
+
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('!')) => {
+            enter_command_mode_on_selection(editor, "'<,'>!");
+            editor.command_line.filter_prompt = true;
+            // `.` types the command line again, on the same `'<` `'>`.
+            editor
+                .dot_repeat
+                .redo_as_typed(&crate::replay::keys_of_text(":'<,'>!"));
+        }
+
         _ => editor.fail_command(),
     }
+}
+
+/// `:` and `!` leave Visual mode at the start of the area and take its lines
+/// as the range of the command being typed.
+fn enter_command_mode_on_selection(editor: &mut Editor, input: &str) {
+    leave_visual_for_command(editor);
+    editor.enter_command_mode_with_input(input);
+}
+
+/// `:` leaves Visual mode with the cursor where the selection starts.
+fn leave_visual_for_command(editor: &mut Editor) {
+    let anchor = (editor.visual.anchor_line, editor.visual.anchor_col);
+    let (line, mut col) = anchor.min((editor.cursor.line, editor.cursor.col));
+    if editor.mode == Mode::VisualLine {
+        col = 0;
+    }
+    editor.exit_visual_mode();
+    editor.cursor.line = line;
+    editor.cursor.col = col;
+    editor.clamp_cursor();
+    editor.scroll_to_cursor();
 }
 
 fn execute_visual_keymap_action(editor: &mut Editor, action: &LeaderAction) {
     match action {
         LeaderAction::Command(cmd_str) => {
             visual_register::forget(&mut editor.input_state);
-            let cmd = parse_command(cmd_str);
-            execute_command(editor, cmd);
+            ex_commands::run_command_line(editor, cmd_str);
         }
         LeaderAction::Keys(keys) => {
             if !crate::remap::begin(editor) {
@@ -10860,27 +10897,14 @@ fn repeat_last_ex_command(editor: &mut Editor, count: usize) {
         editor.fail_command();
         return;
     };
-    editor.replay.forget_failure();
-
     // `:` is not a macro register. @@ checks for it before playing a register.
     editor.macros.set_last_executed(':');
     // `.` repeats the last normal-mode change, not the command: drop what
     // `@:` would otherwise leave as the candidate.
     editor.dot_repeat.abandon_candidate();
     // The command is already in the history, so skip execute() and its save.
-    editor
-        .undo_stack
-        .begin_compound_group(editor.cursor.line, editor.cursor.col);
-    for _ in 0..count.max(1) {
-        if editor.should_quit || editor.replay.failed() {
-            break;
-        }
-        editor.mode = Mode::Normal;
-        execute_command(editor, parse_command(&command));
-    }
-    editor
-        .undo_stack
-        .end_compound_group(editor.cursor.line, editor.cursor.col);
+    editor.mode = Mode::Normal;
+    ex_commands::run_command_line_times(editor, &command, count);
 }
 
 fn execute_command(editor: &mut Editor, cmd: Command) {
@@ -10984,11 +11008,6 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
             Ok(()) => CommandResult::Ok,
             Err(e) => CommandResult::Error(format!("Error reloading: {}", e)),
         },
-
-        Command::GotoLine(line) => {
-            editor.goto_line(line);
-            CommandResult::Ok
-        }
 
         Command::Next => {
             if editor.buffer_count() > 1 {
@@ -11131,24 +11150,6 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         Command::NoHighlight => {
             editor.search_matches.clear();
             CommandResult::Ok
-        }
-
-        Command::Substitute {
-            entire_file,
-            pattern,
-            replacement,
-            global,
-            ignore_missing,
-        } => {
-            let count = editor.substitute(&pattern, &replacement, entire_file, global);
-            if count == 0 && !ignore_missing {
-                editor.fail_command();
-            }
-            if count > 0 {
-                CommandResult::Message(format!("{} substitution(s)", count))
-            } else {
-                CommandResult::Message(format!("Pattern not found: {}", pattern))
-            }
         }
 
         Command::ProjectReplace {
@@ -11526,10 +11527,7 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
             editor.pending_external_command = Some(cmd);
         }
         CommandResult::ConfirmDelete(path) => {
-            editor.set_status(format!(
-                "Delete {}? Use :delete! to confirm",
-                path.display()
-            ));
+            editor.set_status(format!("Delete {}? Use :rm! to confirm", path.display()));
         }
     }
 }
@@ -11542,9 +11540,7 @@ pub fn execute_leader_action(editor: &mut Editor, action: &LeaderAction) {
 
     match action {
         LeaderAction::Command(cmd_str) => {
-            // Parse and execute the command
-            let cmd = parse_command(cmd_str);
-            execute_command(editor, cmd);
+            ex_commands::run_command_line(editor, cmd_str);
         }
         LeaderAction::Keys(keys) => {
             // Execute each key in the sequence
@@ -11582,6 +11578,7 @@ pub fn execute_timed_out_leader_action(editor: &mut Editor, action: &LeaderActio
 mod tests {
     mod char_argument;
     mod control_chars;
+    mod ex_commands;
     mod file_openers;
     mod final_newline;
     mod finder;
@@ -17238,7 +17235,7 @@ mod tests {
         handle_key(&mut editor, key('&'));
         assert_eq!(
             editor.status_message.as_deref(),
-            Some("No previous substitute")
+            Some("E33: No previous substitute regular expression")
         );
 
         type_command(&mut editor, ":s/a/b/");
@@ -17246,18 +17243,22 @@ mod tests {
 
         handle_key(&mut editor, key('&'));
         assert_eq!(editor.buffer().content(), "b b\nx\n");
-        assert_eq!(editor.status_message.as_deref(), Some("1 substitution(s)"));
+        // Vim counts only past two substitutions.
+        assert_eq!(editor.status_message, None);
 
         handle_key(&mut editor, key('j'));
         handle_key(&mut editor, key('&'));
         assert_eq!(editor.buffer().content(), "b b\nx\n");
-        assert_eq!(editor.status_message.as_deref(), Some("Pattern not found"));
+        assert_eq!(
+            editor.status_message.as_deref(),
+            Some("E486: Pattern not found: a")
+        );
 
         // A count past the last line is Vim's E16, not a clamp.
         handle_key(&mut editor, key('5'));
         handle_key(&mut editor, key('&'));
         assert_eq!(editor.buffer().content(), "b b\nx\n");
-        assert_eq!(editor.status_message.as_deref(), Some("Invalid range"));
+        assert_eq!(editor.status_message.as_deref(), Some("E16: Invalid range"));
     }
 
     #[test]

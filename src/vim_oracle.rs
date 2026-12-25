@@ -11,9 +11,12 @@ mod block_register_cases;
 mod char_argument_cases;
 mod dot_count_cases;
 mod editing_cases;
+mod ex_range_cases;
+mod filter_cases;
 mod increment_cases;
 mod indent_cases;
 mod insert_entry_cases;
+mod line_command_cases;
 mod linewise_cases;
 mod mark_adjust_cases;
 mod mark_cases;
@@ -27,6 +30,7 @@ mod search_cases;
 mod search_command_cases;
 mod search_pattern_cases;
 mod side_scroll_cases;
+mod substitute_cases;
 mod text_object_cases;
 mod viewport_cases;
 mod visual_cases;
@@ -43,9 +47,12 @@ use block_register_cases::BLOCK_REGISTER_CASES;
 use char_argument_cases::CHAR_ARGUMENT_CASES;
 use dot_count_cases::DOT_COUNT_CASES;
 use editing_cases::EDITING_CASES;
+use ex_range_cases::EX_RANGE_CASES;
+use filter_cases::FILTER_CASES;
 use increment_cases::INCREMENT_CASES;
 use indent_cases::INDENT_CASES;
 use insert_entry_cases::INSERT_ENTRY_CASES;
+use line_command_cases::LINE_COMMAND_CASES;
 use linewise_cases::LINEWISE_CASES;
 use mark_adjust_cases::MARK_ADJUST_CASES;
 use mark_cases::MARK_CASES;
@@ -59,6 +66,7 @@ use search_cases::SEARCH_CASES;
 use search_command_cases::SEARCH_COMMAND_CASES;
 use search_pattern_cases::SEARCH_PATTERN_CASES;
 use side_scroll_cases::SIDE_SCROLL_CASES;
+use substitute_cases::SUBSTITUTE_CASES;
 use text_object_cases::TEXT_OBJECT_CASES;
 use viewport_cases::VIEWPORT_CASES;
 use visual_cases::VISUAL_CASES;
@@ -1523,6 +1531,18 @@ const UNDO_REDO_CASES: &[OracleCase] = &[
 
 const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
+        name: "ex-ranges",
+        cases: EX_RANGE_CASES,
+    },
+    OracleCategory {
+        name: "filters",
+        cases: FILTER_CASES,
+    },
+    OracleCategory {
+        name: "line-commands",
+        cases: LINE_COMMAND_CASES,
+    },
+    OracleCategory {
         name: "motions",
         cases: MOTION_CASES,
     },
@@ -1597,6 +1617,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "search-patterns",
         cases: SEARCH_PATTERN_CASES,
+    },
+    OracleCategory {
+        name: "substitute",
+        cases: SUBSTITUTE_CASES,
     },
     OracleCategory {
         name: "text-objects",

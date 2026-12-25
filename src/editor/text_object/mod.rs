@@ -97,7 +97,7 @@ impl Editor {
         let Some(region) = self.text_object_region(object, count) else {
             return;
         };
-        if op != Operator::Yank {
+        if !matches!(op, Operator::Yank | Operator::Filter) {
             self.dot_repeat.mark_operator();
         }
         let Region { start, end, .. } = region;
@@ -114,6 +114,7 @@ impl Editor {
                 self.cursor.line = start.line;
                 self.move_to_curswant(curswant);
             }
+            Operator::Filter => self.begin_filter((start.line, start.col), end.line),
             Operator::Delete | Operator::Change | Operator::Yank => {
                 self.delete_change_or_yank(op, region, register, curswant)
             }

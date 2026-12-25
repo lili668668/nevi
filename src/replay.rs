@@ -152,6 +152,21 @@ impl Editor {
         self.replay.failed = true;
     }
 
+    /// Whether Ctrl+C has been typed, for a command that runs long outside a
+    /// playback.
+    pub(crate) fn interrupt_typed(&mut self) -> bool {
+        let typed = self
+            .replay
+            .interrupt_check
+            .as_mut()
+            .is_some_and(|check| (check.0)());
+        if typed {
+            self.replay.interrupted |= self.replay.playing();
+            self.replay.failed = true;
+        }
+        typed
+    }
+
     /// `check` is asked during a playback whether Ctrl+C has been typed.
     pub fn set_interrupt_check(&mut self, check: impl FnMut() -> bool + 'static) {
         self.replay.interrupt_check = Some(InterruptCheck(Box::new(check)));
@@ -292,6 +307,80 @@ pub(crate) fn play_macro_on_lines(editor: &mut Editor, register: char, first: us
     });
 }
 
+/// The keys a terminal would send for the characters of `text`.
+pub(crate) fn keys_of_text(text: &str) -> Rc<[KeyEvent]> {
+    text.chars()
+        .map(|ch| {
+            let (code, modifiers) = match ch {
+                '\u{1b}' => (KeyCode::Esc, KeyModifiers::NONE),
+                '\r' | '\n' => (KeyCode::Enter, KeyModifiers::NONE),
+                '\t' => (KeyCode::Tab, KeyModifiers::NONE),
+                '\u{8}' | '\u{7f}' => (KeyCode::Backspace, KeyModifiers::NONE),
+                '\u{1}'..='\u{1a}' => (
+                    KeyCode::Char(char::from(b'a' + ch as u8 - 1)),
+                    KeyModifiers::CONTROL,
+                ),
+                ch if ch.is_uppercase() => (KeyCode::Char(ch), KeyModifiers::SHIFT),
+                ch => (KeyCode::Char(ch), KeyModifiers::NONE),
+            };
+            KeyEvent::new(code, modifiers)
+        })
+        .collect()
+}
+
+/// `:normal`: type `text` where the cursor is, or once from column 0 of each
+/// of `lines`. It runs to its end at once, a failure ends that run only, and
+/// a command left half typed is dropped. False when Ctrl+C stopped it.
+pub(crate) fn play_normal(editor: &mut Editor, text: &str, lines: Option<(usize, usize)>) -> bool {
+    if editor.replay.nesting == MAX_NESTED_PLAYBACKS {
+        editor.set_error("E132: Command nesting is too deep");
+        return true;
+    }
+    if editor.replay.nesting == 0 {
+        editor.replay.start_watching();
+    }
+    let keys = keys_of_text(text);
+    let floor = editor.replay.queue.len();
+    let (first, last) = lines.unwrap_or((editor.cursor.line, editor.cursor.line));
+    editor.replay.nesting += 1;
+    for line in first..=last {
+        if editor.replay.interrupted || editor.should_quit {
+            break;
+        }
+        if lines.is_some() {
+            // Lines deleted meanwhile leave the cursor on the last one.
+            let end = editor.buffer().addressable_line_count().saturating_sub(1);
+            editor.cursor.line = line.min(end);
+            editor.cursor.col = 0;
+        }
+        editor.undo_stack.anchor_next_change();
+        if !enqueue(editor, Rc::clone(&keys), 1) {
+            break;
+        }
+        play_queued(editor, floor);
+        // Left typing, it gets a real Esc, which `.` repeats with the rest.
+        if matches!(editor.mode, Mode::Insert | Mode::Replace) {
+            type_key(editor, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        }
+        // Visual mode stays, as after Vim's `:normal v`.
+        if editor.mode.is_visual() {
+            editor.input_state.reset();
+        } else {
+            abandon_unfinished_command(editor);
+        }
+        let version = editor.buffer().version();
+        let buffer = editor.current_buffer_index();
+        editor.dot_repeat.finish_candidate(version, buffer);
+    }
+    editor.replay.nesting -= 1;
+    let interrupted = editor.replay.interrupted;
+    if editor.replay.nesting == 0 {
+        editor.replay.interrupted = false;
+    }
+    editor.replay.failed = interrupted;
+    !interrupted
+}
+
 /// The keys of a macro about to be played, which `@@` then repeats.
 fn take_macro(editor: &mut Editor, register: char) -> Option<Rc<[KeyEvent]>> {
     let keys: Rc<[KeyEvent]> = match editor.macros.get_macro(register) {
@@ -408,6 +497,10 @@ fn abandon_unfinished_command(editor: &mut Editor) {
     editor.leader_sequence_start = None;
     editor.leader_pending_action = None;
     editor.labeled_jump = None;
+    // The `c` flag of `:s` gets Esc.
+    if editor.substitute_confirm.is_some() {
+        crate::terminal::stop_substitute_confirm(editor);
+    }
     match editor.mode {
         Mode::Insert | Mode::Replace => editor.enter_normal_mode(),
         Mode::Visual | Mode::VisualLine | Mode::VisualBlock => editor.exit_visual_mode(),

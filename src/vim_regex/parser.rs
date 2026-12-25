@@ -176,6 +176,8 @@ struct Parser<'a> {
     magic: Magic,
     /// At the start of a branch, where `*` is literal and `^` an anchor.
     at_start: bool,
+    /// Just after `\n`, where `^` is an anchor again but `*` still repeats.
+    after_break: bool,
     groups: usize,
     closed: [bool; MAX_GROUPS + 1],
     forced_case: Option<bool>,
@@ -193,6 +195,7 @@ pub(super) fn parse(pattern: &str, last_substitute: Option<&str>) -> Result<Pars
         pos: 0,
         magic: Magic::Yes,
         at_start: true,
+        after_break: false,
         groups: 0,
         closed: [false; MAX_GROUPS + 1],
         forced_case: None,
@@ -258,7 +261,7 @@ impl Parser<'_> {
             '(' | ')' | '{' | '%' | '+' | '=' | '?' | '@' | '!' | '&' | '|' | '<' | '>' => {
                 self.magic == Magic::Very
             }
-            '*' => self.magic >= Magic::Yes && (escaped || !self.at_start),
+            '*' => self.magic >= Magic::Yes && (escaped || !self.at_start || self.after_break),
             '^' => self.magic >= Magic::No && (self.at_start || self.magic == Magic::Very),
             '$' => {
                 self.magic >= Magic::No && (self.magic == Magic::Very || self.ends_branch(at + 1))
@@ -290,6 +293,7 @@ impl Parser<'_> {
     fn bump(&mut self, token: Token) {
         self.pos += token.len;
         self.at_start = false;
+        self.after_break = false;
     }
 
     fn take(&mut self) -> Option<Token> {
@@ -482,6 +486,7 @@ impl Parser<'_> {
             '.' => Node::AnyChar { newline: false },
             'n' => {
                 self.at_start = true;
+                self.after_break = true;
                 Node::Newline
             }
             '_' => self.underscore()?,

@@ -184,6 +184,9 @@ pub struct UndoStack {
     /// grouping can merge consecutive commands into one undo entry, but
     /// the marks still belong to the last command alone.
     op_marks_fresh: bool,
+    /// Undo is to return to where the next change begins.
+    anchor_next_change: bool,
+    redo_cursor: Option<(usize, usize)>,
 }
 
 impl Default for UndoStack {
@@ -198,6 +201,8 @@ impl Default for UndoStack {
             group_interval: DEFAULT_GROUP_INTERVAL,
             op_marks: None,
             op_marks_fresh: true,
+            anchor_next_change: false,
+            redo_cursor: None,
         }
     }
 }
@@ -211,6 +216,9 @@ impl UndoStack {
     /// If the last edit was within the group_interval, the existing group is continued
     /// Returns true if a new group was started, false if continuing existing group
     pub fn begin_undo_group(&mut self, cursor_line: usize, cursor_col: usize) -> bool {
+        if std::mem::take(&mut self.anchor_next_change) {
+            self.anchor_first_change_at(cursor_line, cursor_col);
+        }
         if self.compound_group_depth > 0 && self.current_entry.is_some() {
             return false;
         }
@@ -288,6 +296,7 @@ impl UndoStack {
 
     /// End a compound undo group, finalizing it when the outermost group closes.
     pub fn end_compound_group(&mut self, cursor_line: usize, cursor_col: usize) {
+        self.anchor_next_change = false;
         if self.compound_group_depth == 0 {
             self.end_undo_group(cursor_line, cursor_col);
             return;
@@ -387,6 +396,27 @@ impl UndoStack {
         if let Some(entry) = self.current_entry.as_mut() {
             entry.prefer_cursor_after(line, col);
         }
+    }
+
+    /// Vim redoes a command line to the cursor it undoes it to, unless the
+    /// command says otherwise.
+    pub(crate) fn redo_returns_to_start(&mut self) {
+        let said = self.redo_cursor.take();
+        if let Some(entry) = self.current_entry.as_mut() {
+            let (line, col) = said.unwrap_or(entry.cursor_before);
+            entry.prefer_cursor_after(line, col);
+        }
+    }
+
+    /// The first change of a command line says where.
+    pub(crate) fn redo_to(&mut self, cursor: (usize, usize)) {
+        self.redo_cursor.get_or_insert(cursor);
+    }
+
+    /// Anchor the step where the next change begins, as for the keys of a
+    /// `:normal`, which move before they change anything.
+    pub(crate) fn anchor_next_change(&mut self) {
+        self.anchor_next_change = true;
     }
 
     /// Vim's undo returns to where the first change of a step was saved, even

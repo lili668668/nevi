@@ -3,7 +3,7 @@
 
 use super::marks::Marks;
 use super::undo::Change;
-use super::{ChangeList, Editor, JumpList, LastVisualSelection, Mode};
+use super::{ChangeList, Editor, JumpList, LastVisualSelection, MarkedLines, Mode};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -26,6 +26,14 @@ pub enum MarkEffect {
     Rewrite,
     /// `J`: the next line lost `trimmed` columns of indent, net of the space.
     Joined { trimmed: isize },
+    /// `:s`: the first line keeps its marks; the lines a match took in lose
+    /// theirs.
+    Substituted,
+    /// `:m`, on the removal: these lines and their marks go to line `to`,
+    /// counted once they are gone.
+    Moved { to: usize },
+    /// `:m`, on putting the lines back in: [`MarkEffect::Moved`] did it all.
+    Placed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +45,12 @@ pub(super) enum Adjustment {
         removed: usize,
         added: usize,
         kept: usize,
+    },
+    /// `count` lines from `first` go to line `to`, counted without them.
+    Move {
+        first: usize,
+        count: usize,
+        to: usize,
     },
     /// The line below `line` joins it, its text starting at column `col`.
     Join {
@@ -69,6 +83,20 @@ impl Adjustment {
                     Moved::To(line - removed + added, col)
                 }
             }
+            Self::Move { first, count, to } => {
+                if (first..first + count).contains(&line) {
+                    return Moved::To(line - first + to, col);
+                }
+                let without = if line < first { line } else { line - count };
+                Moved::To(
+                    if without < to {
+                        without
+                    } else {
+                        without + count
+                    },
+                    col,
+                )
+            }
             Self::Join {
                 line: onto,
                 col: start,
@@ -86,10 +114,27 @@ impl Adjustment {
         }
     }
 
+    fn follow_marked(self, marked: &mut MarkedLines) {
+        match self {
+            Self::Lines {
+                first,
+                removed,
+                added,
+                kept,
+            } => marked.replace(first, removed, added, kept),
+            Self::Move { first, count, to } => {
+                marked.replace(first, count, 0, 0);
+                marked.replace(to, 0, count, 0);
+            }
+            Self::Join { line, .. } => marked.replace(line + 1, 1, 0, 0),
+        }
+    }
+
     fn removes_lines(self) -> bool {
         match self {
             Self::Lines { removed, kept, .. } => removed > kept,
             Self::Join { .. } => true,
+            Self::Move { .. } => false,
         }
     }
 }
@@ -168,6 +213,13 @@ fn edit_adjustments(change: &Change) -> Vec<Adjustment> {
         trimmed,
     };
     match change.mark_effect {
+        MarkEffect::Substituted => vec![lines(line + 1, removed, added, 0)],
+        MarkEffect::Moved { to } => vec![Adjustment::Move {
+            first: line,
+            count: removed,
+            to,
+        }],
+        MarkEffect::Placed => Vec::new(),
         MarkEffect::Linewise => vec![lines(line, removed, added, removed.min(added))],
         MarkEffect::Appended => vec![lines(line + 1, removed, added, removed.min(added))],
         MarkEffect::Replaced => vec![lines(line, removed, added, 0)],
@@ -188,6 +240,19 @@ fn edit_adjustments(change: &Change) -> Vec<Adjustment> {
 /// What undoing or redoing `change` does. Vim swaps blocks of lines then, and
 /// every position in a block that changes size loses its line.
 fn replay_adjustment(change: &Change, undo: bool) -> Option<Adjustment> {
+    match change.mark_effect {
+        MarkEffect::Moved { to } => {
+            let count = line_breaks(&change.old_text);
+            let (first, to) = if undo {
+                (to, change.start_line)
+            } else {
+                (change.start_line, to)
+            };
+            return Some(Adjustment::Move { first, count, to });
+        }
+        MarkEffect::Placed => return None,
+        _ => {}
+    }
     let (mut first, mut removed, mut added) = match change.mark_effect {
         MarkEffect::Rewrite => rewritten_lines(change),
         _ => (
@@ -204,11 +269,12 @@ fn replay_adjustment(change: &Change, undo: bool) -> Option<Adjustment> {
     }
     match change.mark_effect {
         MarkEffect::Linewise | MarkEffect::Replaced | MarkEffect::Rewrite => {}
-        MarkEffect::Appended => first += 1,
+        MarkEffect::Appended | MarkEffect::Substituted => first += 1,
         MarkEffect::Auto | MarkEffect::Charwise | MarkEffect::Joined { .. } => {
             removed += 1;
             added += 1;
         }
+        MarkEffect::Moved { .. } | MarkEffect::Placed => {}
     }
     Some(Adjustment::Lines {
         first,
@@ -323,6 +389,11 @@ impl Editor {
         change.mark_effect = resolved_effect(change, typing);
         let adjustments = edit_adjustments(change);
         if !adjustments.is_empty() {
+            if let Some(marked) = &mut self.global_lines {
+                adjustments
+                    .iter()
+                    .for_each(|adjustment| adjustment.follow_marked(marked));
+            }
             self.move_remembered_positions(&adjustments, true);
             self.follow_op_marks(&adjustments);
         }

@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **508 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **363 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 312 verified against real Neovim (v0.11.3) by the Vim oracle
+- **526 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **94 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **369 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 318 verified against real Neovim (v0.11.3) by the Vim oracle
   - 50 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **2950 oracle cases**: motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-prefix (111), visual-register (72), char-argument (42), block-register (139), visual-put (50), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
+- **3806 oracle cases**: ex-ranges (110), filters (68), line-commands (415), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-prefix (111), visual-register (72), char-argument (42), block-register (139), visual-put (50), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
 - **0 tracked coverage gaps**
-- **314 of 567 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **321 of 590 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -139,6 +139,12 @@ claim protection.
 | `q` | Stop recording | `record and play macro` |
 | `@{a-z}` | Play macro from register | `record and play macro` |
 | `@@` | Replay last executed macro | `replay last macro` |
+| `!{motion}` | Filter the lines of a motion through a command | `filter: what 2Gl!jsort<CR> does` |
+| `!!` | Filter the current line, or {n} lines, through a command | `filter: what 2Glj!!cat<CR> does` |
+| `{n}:` | Command line with a range of n lines | `range: count colon, 2G3:d<CR>` |
+| `:` | Command line with the range of the selected lines | `range: visual colon s, jvj:s/a/X/<CR>` |
+| `!` | Filter the selected lines through a command | `filter: visual, jVj!sort<CR>` |
+| `@:` | Run the last Ex command on the selected lines | `colon from Visual mode: at colon charwise, :s/a/b/<CR>jvj@:` |
 | `@:` | Repeat the last Ex command | `at colon repeats the last ex command` |
 | `{n}@:` | Repeat the last Ex command n times | `counted at colon repeats the last ex command` |
 | `{n}@{a-z}` | Play macro n times | `counted macro play` |
@@ -426,7 +432,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>253 untracked rows</summary>
+<summary>269 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -589,6 +595,24 @@ rows may already be covered compositionally.)
 | `Tab` | Accept the selected completion: a command name, or an option name after `:set` |
 | `Shift+Tab` | Accept previous completion |
 | `Ctrl+n` / `Ctrl+p` | Select next / previous popup item |
+| `:s/{pattern}/{replacement}/[flags] [count]` | Substitute in the current line, or in a range |
+| `:%s/{pattern}/{replacement}/[flags]` | Substitute in the entire file |
+| `:s [flags] [count]` / `:&` | Repeat the last substitute, without its flags |
+| `:&&` | Repeat the last substitute with its flags |
+| `:~` | Repeat the last substitute with the last search pattern |
+| `:d[elete] [x] [count]` | Delete lines, into register `x` |
+| `:y[ank] [x] [count]` | Yank lines, into register `x` |
+| `:m[ove] {address}` | Move lines below the address; `:m0` moves them to the top |
+| `:t {address}` / `:co[py] {address}` | Copy lines below the address |
+| `:j[oin][!] [count]` | Join lines; with `!` without adding spaces |
+| `:>` / `:<` | Indent or dedent lines; repeat the sign for more levels |
+| `:norm[al][!] {keys}` | Type Normal mode keys, once from the start of each line of the range |
+| `:g/{pattern}/{command}` | Run the command on each line that matches (the whole file without a range) |
+| `:g!/{pattern}/{command}` / `:v/{pattern}/{command}` | Run the command on each line that does not match |
+| `:sor[t][!] [flags] [/pattern/]` | Sort lines (the whole file without a range): `!` reverse, `n` `f` `x` `o` `b` numbers, `i` ignore case, `u` drop repeats, `r` sort on the match |
+| `:r[ead] [file]` | Put the lines of a file below the line; `:0r` puts them at the top |
+| `:r[ead] !{command}` | Put what the command prints below the line |
+| `:{range}!{command}` | [Filter](#filters) the lines through the command |
 | `:w` / `:write` | Format if enabled, then save; refuse external disk changes |
 | `:w!` / `:write!` | Format if enabled, then overwrite external disk changes |
 | `:wa` / `:wall` | Format if enabled and save each modified named buffer |
@@ -603,11 +627,11 @@ rows may already be covered compositionally.)
 | `:pw` / `:pwd` | Show the current working directory |
 | `:e!` / `:edit!` | Reload current file and discard changes |
 | `:new {path}` / `:touch {path}` | Create a file, or open it if it already exists |
-| `:delete` / `:rm` | Delete current file with confirmation |
-| `:delete!` / `:rm!` | Force delete current file |
+| `:rm` | Delete current file with confirmation (`:delete` deletes lines, as in Vim) |
+| `:rm!` | Force delete current file |
 | `:rename {path}` / `:mv {path}` | Rename current file |
 | `:mkdir {path}` | Create directory |
-| `:{n}` | Go to line n |
+| `:{range}` | Go to the last line of a [range](#ranges), as `:{n}` |
 | `:FindFiles` / `:ff` / `:files` | Open file finder |
 | `:LiveGrep` / `:grep` / `:rg` | Search in files |
 | `:BufferSearch` / `:FindLines` / `:Lines` / `:bl` | Find lines in current buffer |
@@ -629,8 +653,6 @@ rows may already be covered compositionally.)
 | `:sp` / `:split` | Horizontal split |
 | `:only` / `:on` | Close all other panes |
 | `:noh` / `:nohlsearch` | Clear search highlights |
-| `:s/{pattern}/{replacement}/` | Substitute on current line |
-| `:%s/{pattern}/{replacement}/` | Substitute in entire file |
 | `:ProjectReplace/{pattern}/{replacement}/[g]` / `:PReplace/{pattern}/{replacement}/[g]` | Preview project-wide literal replace in a read-only `[project-replace]` buffer |
 | `:ProjectReplaceApply` / `:PReplaceApply` | Apply the last project replace preview |
 | `:Format` / `:format` | Format current document |

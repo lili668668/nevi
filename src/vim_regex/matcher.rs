@@ -432,35 +432,50 @@ impl<'a> Matcher<'a> {
     /// The text of the match and of `\(` `\)` 1 to 9 in it.
     pub fn captures(&mut self, found: Found) -> Result<[Option<String>; 10], PatternError> {
         let (line, col) = found.raw;
-        let across = self.pattern.spans_lines();
-        let (hay, from) = if across {
+        // The text is taken out rather than copied: there may be many matches.
+        if self.pattern.spans_lines() {
             let joined = self.joined();
             let from = joined.starts[line] + col;
-            let text = joined.text.clone();
+            let groups = self.groups_at(&joined.text, None, from, found);
             self.joined = Some(joined);
-            (text, from)
-        } else {
-            (self.cached(line).text.to_string(), col)
+            return groups;
+        }
+        self.cached(line);
+        let Some(cached) = self.line.take() else {
+            return Ok(Default::default());
         };
+        let groups = self.groups_at(&cached.text, Some(line), col, found);
+        self.line = Some(cached);
+        groups
+    }
+
+    /// `hay` is line `line`, or all lines joined without one.
+    fn groups_at(
+        &self,
+        hay: &str,
+        line: Option<usize>,
+        from: usize,
+        found: Found,
+    ) -> Result<[Option<String>; 10], PatternError> {
         let mut groups: [Option<String>; 10] = Default::default();
         match &self.pattern.engine {
             Engine::Literal { .. } => {
                 groups[0] = hay.get(from..found.end.1).map(str::to_string);
             }
             Engine::Regex { .. } => {
-                let context = (!across).then(|| Line {
-                    index: line,
+                let context = line.map(|index| Line {
+                    index,
                     count: self.text.line_count(),
-                    text: &hay,
+                    text: hay,
                 });
                 let compiled = self.pattern.compiled(self.context, context, hay.len())?;
                 let captures = compiled
                     .regex
-                    .captures_from_pos(hay.as_str(), from)
+                    .captures_from_pos(hay, from)
                     .map_err(|error| self.runtime_error(error))?;
                 if let Some(captures) = captures {
                     let text = |group| captures.get(group).map(|found| found.as_str().to_string());
-                    let span = self.run(&compiled, &hay, from)?;
+                    let span = self.run(&compiled, hay, from)?;
                     groups[0] = span.map(|span| hay[span.start..span.end].to_string());
                     for (index, group) in compiled.translation.groups.iter().enumerate().skip(1) {
                         groups[index] = group.and_then(text);

@@ -159,6 +159,39 @@ pub(super) fn spans_lines(alternatives: &Alternatives) -> bool {
     })
 }
 
+/// The most line breaks a match and its lookarounds can cover. `None` when
+/// that has no bound or the pattern depends on where in the buffer it is.
+pub(super) fn max_line_breaks(alternatives: &Alternatives) -> Option<usize> {
+    let mut most = 0;
+    for branch in &alternatives.0 {
+        let mut total: usize = 0;
+        for node in branch.iter().flatten() {
+            total = total.checked_add(node_line_breaks(node)?)?;
+        }
+        most = most.max(total);
+    }
+    Some(most)
+}
+
+fn node_line_breaks(node: &Node) -> Option<usize> {
+    match node {
+        Node::Newline => Some(1),
+        Node::AnyChar { newline } | Node::Class { newline, .. } => Some(usize::from(*newline)),
+        Node::Collection(collection) => Some(usize::from(collection.newline)),
+        Node::Group { body, .. } => max_line_breaks(body),
+        Node::Optional(nodes) => nodes.iter().try_fold(0usize, |total, node| {
+            total.checked_add(node_line_breaks(node)?)
+        }),
+        Node::Repeat { node, max, .. } => match node_line_breaks(node)? {
+            0 => Some(0),
+            each => each.checked_mul((*max)? as usize),
+        },
+        Node::Look { node, .. } | Node::Atomic(node) => node_line_breaks(node),
+        Node::BackRef(_) | Node::FileStart | Node::FileEnd | Node::Position(_) => None,
+        _ => Some(0),
+    }
+}
+
 /// Whether the pattern depends on where in the buffer it is tried.
 pub(super) fn is_positional(alternatives: &Alternatives) -> bool {
     any_node(alternatives, &|node| {

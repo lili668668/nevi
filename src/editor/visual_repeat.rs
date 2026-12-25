@@ -27,7 +27,8 @@ impl Editor {
     /// Tell `.` about a key before it runs.
     pub(crate) fn observe_for_repeat(&mut self, key: KeyEvent) {
         // A prompt that an operator waits for is part of the change.
-        let operator_search = self.mode == Mode::Search && self.search.operand.is_some();
+        let operator_search = self.mode == Mode::Search && self.search.operand.is_some()
+            || self.mode == Mode::Command && self.command_line.filter_prompt;
         let mode = if operator_search {
             Mode::Normal
         } else {
