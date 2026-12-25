@@ -37,9 +37,9 @@ impl Mark {
 pub struct Marks {
     /// Local marks per buffer (keyed by buffer path or index)
     /// HashMap<buffer_key, HashMap<mark_char, Mark>>
-    local: HashMap<String, HashMap<char, Mark>>,
+    pub(super) local: HashMap<String, HashMap<char, Mark>>,
     /// Global marks (A-Z) - shared across all buffers
-    global: HashMap<char, Mark>,
+    pub(super) global: HashMap<char, Mark>,
 }
 
 impl Marks {

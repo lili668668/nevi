@@ -246,10 +246,10 @@ impl Editor {
         self.save_current_undo_stack();
         let current_idx = std::mem::replace(&mut self.current_buffer_idx, idx);
         let cursor = std::mem::replace(&mut self.cursor, target_cursor);
-        // The change list holds positions without a buffer, so an entry for
-        // the other buffer would send g; to a wrong place in this one. The
-        // edit timestamp drives the current buffer's syntax debounce.
-        let change_list = std::mem::take(&mut self.change_list);
+        // g; does not look at which buffer an entry is for, so one for the
+        // other buffer would send it to a wrong place in this one. The edit
+        // timestamp drives the current buffer's syntax debounce.
+        self.change_list.muted = true;
         let last_edit_at = self.last_edit_at;
         self.restore_current_undo_stack();
 
@@ -258,7 +258,7 @@ impl Editor {
         self.save_current_undo_stack();
         self.current_buffer_idx = current_idx;
         self.cursor = cursor;
-        self.change_list = change_list;
+        self.change_list.muted = false;
         self.last_edit_at = last_edit_at;
         self.restore_current_undo_stack();
     }

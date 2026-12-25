@@ -10,7 +10,7 @@
 //! last pasted character, or at the start of the line after the paste when
 //! the text ends in a newline.
 
-use super::{Change, Editor, Mode};
+use super::{Change, Editor, MarkEffect, Mode};
 use crate::commands::PendingDigraph;
 use crate::explorer::ExplorerAction;
 
@@ -146,7 +146,9 @@ impl Editor {
             let line = self.cursor.line;
             let col = (self.cursor.col + 1).min(self.buffer().line_len(line));
             self.begin_change();
-            self.record_change(Change::insert(line, col, text.to_string()));
+            self.record_change(
+                Change::insert(line, col, text.to_string()).with_mark_effect(MarkEffect::Charwise),
+            );
             self.buffers[self.current_buffer_idx].insert_str(line, col, text);
             self.move_cursor_to_paste_end(line, col, text);
             self.undo_stack

@@ -408,6 +408,8 @@ Marks let you save positions and jump back to them later.
 | `'{A-Z}` | Jump to line of global mark |
 | `` `{A-Z} `` | Jump to exact position of global mark |
 
+Marks follow the text when lines are added or removed. Deleting the line of a lowercase mark removes the mark, and `u` brings it back. An uppercase mark stays, on the line that took its place.
+
 **Commands:**
 - `:marks` - Show all marks in interactive picker
 - `:delmarks a` - Delete mark `a`

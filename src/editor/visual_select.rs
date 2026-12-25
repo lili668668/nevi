@@ -18,6 +18,7 @@ impl Editor {
             cursor_line: self.cursor.line,
             cursor_col: self.cursor.col,
             curswant: self.curswant(),
+            buffer: self.buffer_key(),
         }
     }
 
@@ -37,9 +38,17 @@ impl Editor {
         self.render_damage.mark_full();
     }
 
+    /// The selection `gv` brings back. Vim refuses one whose start is past the
+    /// end of the buffer, where deleted lines can leave it.
+    pub(super) fn selection_to_reselect(&self) -> Option<LastVisualSelection> {
+        self.last_visual_selection
+            .clone()
+            .filter(|selection| selection.anchor_line < self.buffer().addressable_line_count())
+    }
+
     /// `gv` in Visual mode swaps the selection with the previous one.
     pub(crate) fn swap_visual_selection(&mut self) {
-        let Some(previous) = self.last_visual_selection.clone() else {
+        let Some(previous) = self.selection_to_reselect() else {
             self.fail_command();
             return;
         };

@@ -1,3 +1,4 @@
+use super::mark_adjust::{MarkEffect, SavedPositions};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,8 @@ pub struct Change {
     pub old_text: String,
     /// The text that was inserted (empty for pure deletions)
     pub new_text: String,
+    /// How remembered positions follow the lines this change moves.
+    pub mark_effect: MarkEffect,
 }
 
 impl Change {
@@ -23,7 +26,14 @@ impl Change {
             start_col,
             old_text,
             new_text,
+            mark_effect: MarkEffect::Auto,
         }
+    }
+
+    /// Say how marks follow a change whose text alone does not tell.
+    pub fn with_mark_effect(mut self, mark_effect: MarkEffect) -> Self {
+        self.mark_effect = mark_effect;
+        self
     }
 
     /// Create a change for inserting text
@@ -48,6 +58,7 @@ impl Change {
             start_col: self.start_col,
             old_text: self.new_text.clone(),
             new_text: self.old_text.clone(),
+            mark_effect: self.mark_effect,
         }
     }
 
@@ -90,6 +101,8 @@ pub struct UndoEntry {
     pub cursor_after: (usize, usize),
     /// Optional semantic cursor anchor used by Vim-compatible redo behavior.
     preferred_cursor_after: Option<(usize, usize)>,
+    /// What undoing or redoing this entry brings back.
+    pub(super) positions: Option<SavedPositions>,
 }
 
 impl UndoEntry {
@@ -99,6 +112,7 @@ impl UndoEntry {
             cursor_before: (cursor_line, cursor_col),
             cursor_after: (cursor_line, cursor_col),
             preferred_cursor_after: None,
+            positions: None,
         }
     }
 
@@ -314,6 +328,45 @@ impl UndoStack {
             self.undo_stack.push_back(entry);
             self.redo_stack.clear();
         }
+    }
+
+    /// Whether the entry the next change joins has no positions to bring back.
+    pub(super) fn needs_positions(&self) -> bool {
+        self.current_entry
+            .as_ref()
+            .is_none_or(|entry| entry.positions.is_none())
+    }
+
+    /// Store what the entry of the change just recorded has to bring back.
+    pub(super) fn keep_positions(&mut self, positions: SavedPositions) {
+        if let Some(entry) = self
+            .current_entry
+            .as_mut()
+            .or_else(|| self.undo_stack.back_mut())
+        {
+            entry.positions = Some(positions);
+        }
+    }
+
+    /// After an undo, what the redo of that entry has to bring back.
+    pub(super) fn exchange_redo_positions(&mut self, now: SavedPositions) {
+        Self::exchange_positions(self.redo_stack.back_mut(), now);
+    }
+
+    /// After a redo, what the undo of that entry has to bring back.
+    pub(super) fn exchange_undo_positions(&mut self, now: SavedPositions) {
+        Self::exchange_positions(self.undo_stack.back_mut(), now);
+    }
+
+    fn exchange_positions(entry: Option<&mut UndoEntry>, now: SavedPositions) {
+        if let Some(positions) = entry.and_then(|entry| entry.positions.as_mut()) {
+            *positions = positions.exchanged_for(now);
+        }
+    }
+
+    /// Move `'[` and `']` along with their text.
+    pub(super) fn move_op_marks(&mut self, start: (usize, usize), end: (usize, usize)) {
+        self.op_marks = Some((start, end));
     }
 
     /// Start and last character of the most recent change or yank (`'[`, `']`).

@@ -1,6 +1,6 @@
 //! `{Visual}r{char}` with what a typed key can stand for (:h v_r, v_b_r).
 
-use super::{Change, Editor, Mode};
+use super::{Change, Editor, MarkEffect, Mode};
 
 impl Editor {
     /// `ch` is `\r` or `\n` for Enter and Ctrl+J. In a block they break the
@@ -35,7 +35,9 @@ impl Editor {
             let removed = self.get_range_text(line, left, line, end - 1);
             self.record_change(Change::delete(line, left, removed));
             self.buffers[buffer_idx].delete_range(line, left, line, end);
-            self.record_change(Change::insert(line, left, "\n".to_string()));
+            self.record_change(
+                Change::insert(line, left, "\n".to_string()).with_mark_effect(MarkEffect::Charwise),
+            );
             self.buffers[buffer_idx].insert_str(line, left, "\n");
             changed = true;
         }

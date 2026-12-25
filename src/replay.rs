@@ -213,7 +213,10 @@ fn repeat_visual_change(editor: &mut Editor, visual: VisualRepeat, keys: &[KeyEv
         return;
     }
     // `.` leaves `gv` and `'<` `'>` on what the user last selected.
-    let selection = editor.last_visual_selection.clone();
+    let outer = std::mem::replace(
+        &mut editor.kept_visual_selection,
+        editor.last_visual_selection.clone(),
+    );
     let keys = match visual.redo {
         VisualRedo::Keys | VisualRedo::Insert(_) => keys,
         VisualRedo::Delete(_) => &[],
@@ -237,7 +240,7 @@ fn repeat_visual_change(editor: &mut Editor, visual: VisualRepeat, keys: &[KeyEv
     if editor.mode.is_visual() {
         editor.exit_visual_mode();
     }
-    editor.last_visual_selection = selection;
+    editor.last_visual_selection = std::mem::replace(&mut editor.kept_visual_selection, outer);
 }
 
 /// Play a macro from a register. After `i_CTRL-O` the whole register runs in

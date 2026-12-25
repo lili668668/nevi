@@ -91,7 +91,10 @@ impl Editor {
             self.replace_buffer_content_with_undo(content);
         } else {
             let dirty = self.buffers[idx].dirty;
+            let old = self.buffers[idx].content();
             self.buffers[idx].set_content(content);
+            let new = self.buffers[idx].content();
+            self.follow_rewrite_of_buffer(idx, old, new);
             self.reset_undo_stack_for_buffer(idx);
             self.mark_bufferline_if_dirty_changed(idx, dirty);
         }

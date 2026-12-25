@@ -1,4 +1,4 @@
-use super::{Change, Editor, Mode};
+use super::{Change, Editor, MarkEffect, Mode};
 
 #[derive(Debug)]
 enum ReplaceEdit {
@@ -102,7 +102,9 @@ impl Editor {
         let line = self.cursor.line;
         let col = self.cursor.col;
 
-        self.record_change(Change::insert(line, col, "\n".to_string()));
+        self.record_change(
+            Change::insert(line, col, "\n".to_string()).with_mark_effect(MarkEffect::Charwise),
+        );
         self.buffers[self.current_buffer_idx].insert_char(line, col, '\n');
 
         if track_session {
@@ -243,7 +245,10 @@ impl Editor {
         self.begin_change();
         self.undo_stack.prefer_current_cursor_after(line, start_col);
         self.record_change(Change::delete(line, start_col, removed));
-        self.record_change(Change::insert(line, start_col, replacement.clone()));
+        self.record_change(
+            Change::insert(line, start_col, replacement.clone())
+                .with_mark_effect(MarkEffect::Charwise),
+        );
 
         self.buffers[self.current_buffer_idx].delete_range(
             line,

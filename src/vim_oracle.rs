@@ -14,6 +14,7 @@ mod increment_cases;
 mod indent_cases;
 mod insert_entry_cases;
 mod linewise_cases;
+mod mark_adjust_cases;
 mod mark_cases;
 mod motion_boundary_cases;
 mod neovim_process;
@@ -40,6 +41,7 @@ use increment_cases::INCREMENT_CASES;
 use indent_cases::INDENT_CASES;
 use insert_entry_cases::INSERT_ENTRY_CASES;
 use linewise_cases::LINEWISE_CASES;
+use mark_adjust_cases::MARK_ADJUST_CASES;
 use mark_cases::MARK_CASES;
 use motion_boundary_cases::MOTION_BOUNDARY_CASES;
 pub(crate) use neovim_process::run_neovim;
@@ -1545,6 +1547,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "marks",
         cases: MARK_CASES,
+    },
+    OracleCategory {
+        name: "mark-adjust",
+        cases: MARK_ADJUST_CASES,
     },
     OracleCategory {
         name: "motion-boundaries",

@@ -116,6 +116,7 @@ impl Editor {
     fn mark_put(&mut self, mode: Mode, start: Position, end: Position, curswant: usize) {
         self.undo_stack.set_op_marks(start, end);
         self.last_visual_selection = Some(LastVisualSelection {
+            buffer: self.buffer_key(),
             mode,
             anchor_line: start.0,
             anchor_col: start.1,

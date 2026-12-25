@@ -1,0 +1,460 @@
+//! Vim's `mark_adjust()` and `mark_col_adjust()`: remembered positions follow
+//! their text when lines are added or removed (`:h mark-motions`).
+
+use super::marks::Marks;
+use super::undo::Change;
+use super::{ChangeList, Editor, JumpList, LastVisualSelection, Mode};
+use std::collections::HashSet;
+use std::path::Path;
+
+/// How the lines of a change move the positions around it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MarkEffect {
+    /// Typed text is [`MarkEffect::Charwise`]; otherwise whole lines are
+    /// [`MarkEffect::Linewise`].
+    #[default]
+    Auto,
+    /// Text that splits or joins lines. The first line keeps its marks.
+    Charwise,
+    /// Whole lines were inserted, deleted or changed where the change starts.
+    Linewise,
+    /// Whole lines were put below the line the change starts on.
+    Appended,
+    /// Lines were deleted and others put in their place, as Visual `p` does.
+    Replaced,
+    /// An edit made by a program: lines it leaves as they were keep their marks.
+    Rewrite,
+    /// `J`: the next line lost `trimmed` columns of indent, net of the space.
+    Joined { trimmed: isize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Adjustment {
+    /// Lines `first..first + removed` make way for `added` lines. Positions on
+    /// the first `kept` of them stay, the others lose their line.
+    Lines {
+        first: usize,
+        removed: usize,
+        added: usize,
+        kept: usize,
+    },
+    /// The line below `line` joins it, its text starting at column `col`.
+    Join {
+        line: usize,
+        col: usize,
+        trimmed: isize,
+    },
+}
+
+enum Moved {
+    To(usize, usize),
+    /// The line is gone; this is where Vim leaves a mark that survives that.
+    LineGone(usize),
+}
+
+impl Adjustment {
+    fn apply(self, line: usize, col: usize) -> Moved {
+        match self {
+            Self::Lines {
+                first,
+                removed,
+                added,
+                kept,
+            } => {
+                if line < first || (line < first + removed && line - first < kept) {
+                    Moved::To(line, col)
+                } else if line < first + removed {
+                    Moved::LineGone(first + kept)
+                } else {
+                    Moved::To(line - removed + added, col)
+                }
+            }
+            Self::Join {
+                line: onto,
+                col: start,
+                trimmed,
+            } => {
+                if line <= onto {
+                    Moved::To(line, col)
+                } else if line == onto + 1 {
+                    let col = col.saturating_add_signed(-trimmed);
+                    Moved::To(onto, start.saturating_add(col))
+                } else {
+                    Moved::To(line - 1, col)
+                }
+            }
+        }
+    }
+
+    fn removes_lines(self) -> bool {
+        match self {
+            Self::Lines { removed, kept, .. } => removed > kept,
+            Self::Join { .. } => true,
+        }
+    }
+}
+
+/// Moves a position that outlives its line, and says whether the line is gone.
+fn follow(adjustments: &[Adjustment], line: &mut usize, col: &mut usize) -> bool {
+    let mut gone = false;
+    for adjustment in adjustments {
+        match adjustment.apply(*line, *col) {
+            Moved::To(new_line, new_col) => (*line, *col) = (new_line, new_col),
+            Moved::LineGone(new_line) => {
+                *line = new_line;
+                gone = true;
+            }
+        }
+    }
+    gone
+}
+
+fn line_breaks(text: &str) -> usize {
+    text.matches('\n').count()
+}
+
+fn holds_whole_lines(change: &Change) -> bool {
+    let whole = |text: &str| text.is_empty() || text.ends_with('\n');
+    change.start_col == 0 && whole(&change.old_text) && whole(&change.new_text)
+}
+
+/// The first line, and how many lines went and came, leaving out the lines
+/// both texts start or end with.
+fn rewritten_lines(change: &Change) -> (usize, usize, usize) {
+    let old: Vec<&str> = change.old_text.split_inclusive('\n').collect();
+    let new: Vec<&str> = change.new_text.split_inclusive('\n').collect();
+    let same_start = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let same_end = old[same_start..]
+        .iter()
+        .rev()
+        .zip(new[same_start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    (
+        change.start_line + same_start,
+        old.len() - same_start - same_end,
+        new.len() - same_start - same_end,
+    )
+}
+
+fn resolved_effect(change: &Change, typing: bool) -> MarkEffect {
+    match change.mark_effect {
+        MarkEffect::Auto | MarkEffect::Rewrite if !holds_whole_lines(change) => {
+            MarkEffect::Charwise
+        }
+        MarkEffect::Auto if typing => MarkEffect::Charwise,
+        MarkEffect::Auto => MarkEffect::Linewise,
+        effect => effect,
+    }
+}
+
+/// What making `change` does to the positions.
+fn edit_adjustments(change: &Change) -> Vec<Adjustment> {
+    let line = change.start_line;
+    let removed = line_breaks(&change.old_text);
+    let added = line_breaks(&change.new_text);
+    if removed == 0 && added == 0 {
+        return Vec::new();
+    }
+    let lines = |first, removed: usize, added: usize, kept| Adjustment::Lines {
+        first,
+        removed,
+        added,
+        kept,
+    };
+    let join = |trimmed| Adjustment::Join {
+        line,
+        col: change.start_col,
+        trimmed,
+    };
+    match change.mark_effect {
+        MarkEffect::Linewise => vec![lines(line, removed, added, removed.min(added))],
+        MarkEffect::Appended => vec![lines(line + 1, removed, added, removed.min(added))],
+        MarkEffect::Replaced => vec![lines(line, removed, added, 0)],
+        MarkEffect::Rewrite => {
+            let (first, removed, added) = rewritten_lines(change);
+            vec![lines(first, removed, added, removed.min(added))]
+        }
+        MarkEffect::Joined { trimmed } => vec![join(trimmed)],
+        MarkEffect::Auto | MarkEffect::Charwise if added == 0 => {
+            vec![lines(line + 1, removed - 1, 0, 0), join(0)]
+        }
+        MarkEffect::Auto | MarkEffect::Charwise => {
+            vec![lines(line + 1, removed, added, removed.min(added))]
+        }
+    }
+}
+
+/// What undoing or redoing `change` does. Vim swaps blocks of lines then, and
+/// every position in a block that changes size loses its line.
+fn replay_adjustment(change: &Change, undo: bool) -> Option<Adjustment> {
+    let (mut first, mut removed, mut added) = match change.mark_effect {
+        MarkEffect::Rewrite => rewritten_lines(change),
+        _ => (
+            change.start_line,
+            line_breaks(&change.old_text),
+            line_breaks(&change.new_text),
+        ),
+    };
+    if undo {
+        std::mem::swap(&mut removed, &mut added);
+    }
+    if removed == added {
+        return None;
+    }
+    match change.mark_effect {
+        MarkEffect::Linewise | MarkEffect::Replaced | MarkEffect::Rewrite => {}
+        MarkEffect::Appended => first += 1,
+        MarkEffect::Auto | MarkEffect::Charwise | MarkEffect::Joined { .. } => {
+            removed += 1;
+            added += 1;
+        }
+    }
+    Some(Adjustment::Lines {
+        first,
+        removed,
+        added,
+        kept: 0,
+    })
+}
+
+/// The `a`-`z` marks and Visual area an undo step brings back, which Vim
+/// keeps in the undo header.
+#[derive(Debug, Clone, Default)]
+pub struct SavedPositions {
+    marks: Vec<(char, usize, usize)>,
+    visual: Option<LastVisualSelection>,
+}
+
+impl SavedPositions {
+    /// What the opposite step is left to bring back, given what there is now.
+    /// Vim only swaps a Visual area the header already had.
+    pub(super) fn exchanged_for(&self, now: SavedPositions) -> SavedPositions {
+        SavedPositions {
+            marks: now.marks,
+            visual: self.visual.as_ref().and(now.visual),
+        }
+    }
+}
+
+impl Marks {
+    fn follow(&mut self, buffer_key: &str, path: Option<&Path>, adjustments: &[Adjustment]) {
+        if let Some(local) = self.local.get_mut(buffer_key) {
+            local.retain(|_, mark| !follow(adjustments, &mut mark.line, &mut mark.col));
+        }
+        let Some(path) = path else {
+            return;
+        };
+        for mark in self.global.values_mut() {
+            if mark.path.as_deref() == Some(path) {
+                follow(adjustments, &mut mark.line, &mut mark.col);
+            }
+        }
+    }
+}
+
+impl ChangeList {
+    /// While a change is being listed, the newest entry is where it started,
+    /// so lines it inserts right there do not push that entry down.
+    fn follow(&mut self, buffer_key: &str, adjustments: &[Adjustment], editing: bool) {
+        let listing = editing && !self.muted;
+        let newest = self.changes.len().saturating_sub(1);
+        for (idx, change) in self.changes.iter_mut().enumerate() {
+            if change
+                .buffer
+                .as_deref()
+                .is_some_and(|key| key != buffer_key)
+            {
+                continue;
+            }
+            for &adjustment in adjustments {
+                let inserted_here = matches!(
+                    adjustment,
+                    Adjustment::Lines { first, removed: 0, .. } if first == change.line
+                );
+                if !(listing && idx == newest && inserted_here) {
+                    follow(&[adjustment], &mut change.line, &mut change.col);
+                }
+            }
+        }
+    }
+}
+
+impl JumpList {
+    fn follow(&mut self, path: Option<&Path>, adjustments: &[Adjustment]) {
+        for jump in &mut self.jumps {
+            if jump.path.as_deref() == path {
+                follow(adjustments, &mut jump.line, &mut jump.col);
+            }
+        }
+        if adjustments
+            .iter()
+            .any(|adjustment| adjustment.removes_lines())
+        {
+            self.drop_older_duplicates(path);
+        }
+    }
+
+    /// Vim keeps only the newest of the jumps that share a line.
+    fn drop_older_duplicates(&mut self, path: Option<&Path>) {
+        let mut lines = HashSet::new();
+        let mut keep = vec![true; self.jumps.len()];
+        for (idx, jump) in self.jumps.iter().enumerate().rev() {
+            if jump.path.as_deref() == path {
+                keep[idx] = lines.insert(jump.line);
+            }
+        }
+        let dropped_before_position = keep.iter().take(self.position).filter(|kept| !**kept);
+        self.position -= dropped_before_position.count();
+        let mut keep = keep.into_iter();
+        self.jumps.retain(|_| keep.next().unwrap_or(true));
+    }
+}
+
+impl Editor {
+    /// Move the remembered positions for a change about to be recorded, and
+    /// return what its undo step has to bring back if it has nothing yet.
+    pub(super) fn follow_change(&mut self, change: &mut Change) -> Option<SavedPositions> {
+        let saved = self
+            .undo_stack
+            .needs_positions()
+            .then(|| self.positions_to_save());
+        let typing = matches!(self.mode, Mode::Insert | Mode::Replace);
+        change.mark_effect = resolved_effect(change, typing);
+        let adjustments = edit_adjustments(change);
+        if !adjustments.is_empty() {
+            self.move_remembered_positions(&adjustments, true);
+            self.follow_op_marks(&adjustments);
+        }
+        saved
+    }
+
+    /// Move the remembered positions as `change` is undone or redone.
+    pub(super) fn follow_replayed_change(&mut self, change: &Change, undo: bool) {
+        if let Some(adjustment) = replay_adjustment(change, undo) {
+            self.move_remembered_positions(&[adjustment], false);
+        }
+    }
+
+    /// Move the positions of another buffer whose whole text was rewritten.
+    pub(super) fn follow_rewrite_of_buffer(&mut self, idx: usize, old: String, new: String) {
+        let mut change = Change::new(0, 0, old, new).with_mark_effect(MarkEffect::Rewrite);
+        change.mark_effect = resolved_effect(&change, false);
+        let current = std::mem::replace(&mut self.current_buffer_idx, idx);
+        self.move_remembered_positions(&edit_adjustments(&change), true);
+        self.current_buffer_idx = current;
+    }
+
+    pub(super) fn positions_to_save(&self) -> SavedPositions {
+        let buffer_key = self.buffer_key();
+        let visual = self
+            .kept_visual_selection
+            .as_ref()
+            .or(self.last_visual_selection.as_ref());
+        SavedPositions {
+            marks: self
+                .marks
+                .get_local_marks(&buffer_key)
+                .into_iter()
+                .map(|(name, mark)| (name, mark.line, mark.col))
+                .collect(),
+            visual: visual
+                .filter(|selection| selection.buffer == buffer_key)
+                .cloned(),
+        }
+    }
+
+    pub(super) fn restore_saved_positions(&mut self, saved: &SavedPositions) {
+        let buffer_key = self.buffer_key();
+        for &(name, line, col) in &saved.marks {
+            self.marks.set_local(&buffer_key, name, line, col);
+        }
+        if let Some(selection) = &saved.visual
+            && self
+                .last_visual_selection
+                .as_ref()
+                .is_none_or(|current| current.buffer == selection.buffer)
+        {
+            self.last_visual_selection = Some(selection.clone());
+        }
+    }
+
+    fn follow_op_marks(&mut self, adjustments: &[Adjustment]) {
+        if let Some((mut start, mut end)) = self.undo_stack.op_marks() {
+            follow(adjustments, &mut start.0, &mut start.1);
+            follow(adjustments, &mut end.0, &mut end.1);
+            self.undo_stack.move_op_marks(start, end);
+        }
+    }
+
+    fn move_remembered_positions(&mut self, adjustments: &[Adjustment], editing: bool) {
+        let buffer_key = self.buffer_key();
+        let path = self.buffers[self.current_buffer_idx].path.clone();
+        self.marks.follow(&buffer_key, path.as_deref(), adjustments);
+        self.change_list.follow(&buffer_key, adjustments, editing);
+        self.jump_list.follow(path.as_deref(), adjustments);
+
+        if let Some((jump_path, line, col)) = &mut self.previous_jump_position
+            && *jump_path == path
+            && follow(adjustments, line, col)
+        {
+            self.previous_jump_position = None;
+            self.previous_jump_deleted = true;
+        }
+
+        if self
+            .last_insert_buffer
+            .as_ref()
+            .is_none_or(|key| *key == buffer_key)
+            && let Some((line, col)) = &mut self.last_insert_position
+            && follow(adjustments, line, col)
+        {
+            self.last_insert_position = None;
+        }
+
+        for selection in [
+            &mut self.last_visual_selection,
+            &mut self.kept_visual_selection,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|selection| selection.buffer == buffer_key)
+        {
+            follow(
+                adjustments,
+                &mut selection.anchor_line,
+                &mut selection.anchor_col,
+            );
+            follow(
+                adjustments,
+                &mut selection.cursor_line,
+                &mut selection.cursor_col,
+            );
+        }
+
+        self.follow_in_other_windows(adjustments);
+    }
+
+    /// Other windows on this buffer keep their cursor and top line on the same
+    /// text. When that line goes, Vim moves them to the line above.
+    fn follow_in_other_windows(&mut self, adjustments: &[Adjustment]) {
+        for (idx, pane) in self.panes.iter_mut().enumerate() {
+            if idx == self.active_pane || pane.buffer_idx != self.current_buffer_idx {
+                continue;
+            }
+            for &adjustment in adjustments {
+                match adjustment.apply(pane.cursor.line, pane.cursor.col) {
+                    Moved::To(line, col) => (pane.cursor.line, pane.cursor.col) = (line, col),
+                    Moved::LineGone(line) => {
+                        pane.cursor.line = line.saturating_sub(1);
+                        pane.cursor.col = 0;
+                    }
+                }
+                pane.viewport_offset = match adjustment.apply(pane.viewport_offset, 0) {
+                    Moved::To(line, _) => line,
+                    Moved::LineGone(line) => line.saturating_sub(1),
+                };
+            }
+        }
+    }
+}
