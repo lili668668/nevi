@@ -1,4 +1,7 @@
 mod autoindent;
+mod block_insert;
+use block_insert::BlockInsert;
+pub use block_insert::VisualBlockEdit;
 mod buffer;
 mod cursor;
 mod file_info;
@@ -27,6 +30,7 @@ pub(crate) mod text_object;
 mod topline;
 mod undo;
 mod visual_eol;
+mod visual_insert;
 mod visual_put;
 mod visual_repeat;
 mod visual_replace;
@@ -41,6 +45,7 @@ pub use reference_rows::ReferenceRow;
 pub use register::{RegisterContent, Registers};
 use register::{is_black_hole_register, is_read_only_register};
 pub use undo::{Change, UndoEntry, UndoStack};
+pub use visual_insert::VisualInsert;
 pub use visual_put::VisualPut;
 pub use visual_repeat::VisualExtent;
 pub use workspace_edit::WorkspaceEditOutcome;
@@ -309,23 +314,6 @@ impl LastVisualSelection {
             _ => (start, end),
         }
     }
-}
-
-/// Pending Visual Block insert/append replay state.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VisualBlockEdit {
-    pub top: usize,
-    pub bottom: usize,
-    pub left_col: usize,
-    pub insert_col: usize,
-    pub primary_line: usize,
-    /// Specific lines to replay on `<Esc>` for block changes (`c`/`C`), or
-    /// `None` to replay every line in `top..=bottom` (`I`/`A`).
-    pub replay_lines: Option<Vec<usize>>,
-    /// Block `A` pads lines shorter than `insert_col` with spaces (:h v_b_A).
-    pub pad_short_lines: bool,
-    /// Block `$A` appends at each line's real end instead of the block edge.
-    pub append_at_each_line_end: bool,
 }
 
 impl VisualSelection {
@@ -6175,7 +6163,7 @@ impl Editor {
             // cursor shift so gi resumes typing at exactly that spot (the
             // column may be one past the last character).
             self.last_insert_position = Some((self.cursor.line, self.cursor.col));
-            visual_block_exit_cursor = self.replay_pending_visual_block_edit();
+            visual_block_exit_cursor = self.finish_block_insert();
             self.finish_insert_session();
             // '[ and ']: from where the insert began to where typing
             // stopped, which may sit one past the last inserted character.
@@ -6209,71 +6197,6 @@ impl Editor {
             self.cursor.col -= 1;
         }
         self.clamp_cursor();
-    }
-
-    fn replay_pending_visual_block_edit(&mut self) -> Option<(usize, usize)> {
-        let Some(block_edit) = self.pending_visual_block_edit.take() else {
-            return None;
-        };
-        let exit_cursor = block_edit
-            .replay_lines
-            .is_none()
-            .then_some((block_edit.top, block_edit.left_col));
-        let inserted_text = self.current_inserted_text.clone();
-        if inserted_text.is_empty() {
-            return None;
-        }
-
-        if let Some(lines) = block_edit.replay_lines.as_ref() {
-            for &line_idx in lines {
-                self.replay_visual_block_line(line_idx, &block_edit, &inserted_text);
-            }
-        } else {
-            for line_idx in (block_edit.top..=block_edit.bottom).rev() {
-                self.replay_visual_block_line(line_idx, &block_edit, &inserted_text);
-            }
-        }
-        exit_cursor
-    }
-
-    fn replay_visual_block_line(
-        &mut self,
-        line_idx: usize,
-        block_edit: &VisualBlockEdit,
-        inserted_text: &str,
-    ) {
-        if line_idx == block_edit.primary_line {
-            return;
-        }
-
-        let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
-        let insert_col = if block_edit.pad_short_lines {
-            self.visual_block_pad_line_to_column(line_idx, block_edit.insert_col);
-            block_edit.insert_col
-        } else if block_edit.append_at_each_line_end {
-            line_len
-        } else if line_len < block_edit.insert_col {
-            // Block `I` skips lines that do not reach the block (:h v_b_I).
-            return;
-        } else {
-            block_edit.insert_col
-        };
-        self.record_change(Change::insert(
-            line_idx,
-            insert_col,
-            inserted_text.to_string(),
-        ));
-        self.buffers[self.current_buffer_idx].insert_str(line_idx, insert_col, inserted_text);
-    }
-
-    fn visual_block_pad_line_to_column(&mut self, line_idx: usize, target_col: usize) {
-        let line_len = self.buffers[self.current_buffer_idx].line_len(line_idx);
-        if line_len >= target_col {
-            return;
-        }
-        let padding = " ".repeat(target_col - line_len);
-        self.record_change(Change::insert(line_idx, line_len, padding.clone()));
-        self.buffers[self.current_buffer_idx].insert_str(line_idx, line_len, &padding);
     }
 
     /// Vim's insert-mode `Ctrl+y` / `Ctrl+e`: insert the character that sits
@@ -7191,6 +7114,7 @@ impl Editor {
             change.start_line = 0;
             change.start_col = 0;
         }
+        self.note_block_insert_change(&change);
         self.undo_stack.record_change(change);
     }
 
@@ -8564,40 +8488,43 @@ impl Editor {
                 .len_lines()
                 .saturating_sub(1),
         );
+        let primary_line_len = self.buffers[self.current_buffer_idx].line_len(primary_line);
         let append_at_each_line_end = append && self.selection_runs_to_line_end();
         let pad_short_lines = append && !append_at_each_line_end;
-
-        self.save_last_visual_selection();
-        self.pending_visual_block_edit = Some(VisualBlockEdit {
-            top,
-            bottom,
-            left_col: left,
-            insert_col,
-            primary_line,
-            replay_lines: None,
-            pad_short_lines,
-            append_at_each_line_end,
-        });
-
-        self.mode = Mode::Insert;
-        self.render_damage.mark_full();
-        self.begin_insert_session();
-        self.cursor.line = primary_line;
-        let primary_line_len = self.buffers[self.current_buffer_idx].line_len(primary_line);
+        let kind = if append_at_each_line_end {
+            let longest = (top..=bottom)
+                .map(|line| self.buffer().line_len(line))
+                .max()
+                .unwrap_or(0);
+            BlockInsert::AppendAtLineEnds { longest }
+        } else if append {
+            BlockInsert::Append {
+                width: insert_col - left,
+            }
+        } else {
+            BlockInsert::Insert
+        };
         let primary_col = if pad_short_lines {
-            insert_col.min(primary_line_len)
+            insert_col
         } else if append_at_each_line_end {
             primary_line_len
         } else {
             insert_col.min(primary_line_len)
         };
-        self.cursor.col = primary_col;
+
+        self.save_last_visual_selection();
+        self.mode = Mode::Insert;
+        self.render_damage.mark_full();
+        self.begin_insert_session();
+        self.cursor.line = primary_line;
+        self.cursor.col = primary_col.min(primary_line_len);
         self.last_insert_position = Some((self.cursor.line, self.cursor.col));
         self.begin_change();
         if pad_short_lines {
-            self.visual_block_pad_line_to_column(primary_line, insert_col);
+            self.pad_line_to_column(primary_line, insert_col);
             self.cursor.col = insert_col;
         }
+        self.begin_block_insert(kind, (primary_line, bottom), left, primary_col);
         self.scroll_to_cursor();
     }
 
@@ -8686,7 +8613,7 @@ impl Editor {
             self.exit_visual_mode();
             return;
         }
-        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
+        let (start_line, start_col, _, _) = self.get_visual_range();
         if is_read_only_register(register) && self.mode != Mode::VisualLine {
             self.abandon_visual_delete(start_line, start_col);
             return;
@@ -8697,6 +8624,7 @@ impl Editor {
             Mode::Visual if self.selects_only_final_newline() => self.exit_visual_mode(),
             Mode::Visual => {
                 // Character-wise delete
+                let (start_line, start_col, end_line, end_col) = self.visual_character_range();
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
                 self.exit_visual_mode();
 
@@ -8870,7 +8798,7 @@ impl Editor {
 
     /// Yank visual selection
     pub fn visual_yank(&mut self, register: Option<char>) {
-        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
+        let (start_line, start_col, _, _) = self.get_visual_range();
 
         match self.mode {
             Mode::VisualLine => {
@@ -8879,6 +8807,7 @@ impl Editor {
             }
             Mode::Visual => {
                 // Character-wise yank
+                let (_, _, end_line, end_col) = self.visual_character_range();
                 let text = if self.selects_only_final_newline() {
                     String::new()
                 } else {
@@ -8974,7 +8903,7 @@ impl Editor {
             self.exit_visual_mode();
             return;
         }
-        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
+        let (start_line, _, _, _) = self.get_visual_range();
 
         match self.mode {
             Mode::VisualLine => self.visual_change_linewise(register),
@@ -8987,6 +8916,7 @@ impl Editor {
             }
             Mode::Visual => {
                 // Character-wise change
+                let (start_line, start_col, end_line, end_col) = self.visual_character_range();
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
                 self.save_last_visual_selection();
 
@@ -9073,29 +9003,18 @@ impl Editor {
         // Keep the undo group open so insert typing and block replay commit as one change.
         self.begin_change();
 
-        // Replay typed insert text onto every line reaching at least `left`
-        // (matching Vim/Neovim `is_short = vcol < start_vcol`), recorded before
-        // deletion shrinks affected lines.
-        let replay_lines: Vec<usize> = (top..=bottom)
-            .rev()
-            .filter(|&line_idx| self.buffer().line_len(line_idx) >= left)
-            .collect();
         if !is_read_only_register(register) {
             let block_text = self.delete_visual_block_range(top, left, bottom, right, to_line_end);
             self.registers
                 .delete(register, RegisterContent::Chars(block_text), top == bottom);
         }
 
-        self.pending_visual_block_edit = Some(VisualBlockEdit {
-            top,
-            bottom,
-            left_col: left,
-            insert_col: left,
-            primary_line,
-            replay_lines: Some(replay_lines),
-            pad_short_lines: false,
-            append_at_each_line_end: false,
-        });
+        self.begin_block_insert(
+            BlockInsert::Change,
+            (primary_line, bottom),
+            left,
+            primary_col,
+        );
         self.enter_insert_mode_at_change(primary_line, primary_col);
     }
 
@@ -9108,7 +9027,7 @@ impl Editor {
         skip_short_lines: bool,
     ) -> Option<(RegisterContent, bool)> {
         let mode = self.mode;
-        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
+        let (start_line, start_col, end_line, _) = self.get_visual_range();
 
         let deleted = match mode {
             Mode::VisualLine => {
@@ -9146,6 +9065,7 @@ impl Editor {
                 (RegisterContent::Lines(deleted), false)
             }
             Mode::Visual => {
+                let (_, _, end_line, end_col) = self.visual_character_range();
                 let (deleted, end) = if self.selects_only_final_newline() {
                     (String::new(), start_col)
                 } else {

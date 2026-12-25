@@ -221,6 +221,10 @@ impl Editor {
             col + padding
         };
         self.replace_indent(line, &indent, &new_indent);
+        self.note_block_insert_indent(
+            line,
+            new_indent.chars().count() as isize - indent_len as isize,
+        );
         if unused_autoindent {
             self.note_autoindent();
         }

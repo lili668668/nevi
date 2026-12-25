@@ -66,17 +66,19 @@ fn repeat_visual_change(editor: &mut Editor, visual: VisualRepeat, keys: &[KeyEv
     // `.` leaves `gv` and `'<` `'>` on what the user last selected.
     let selection = editor.last_visual_selection.clone();
     let keys = match visual.redo {
-        VisualRedo::Keys => keys,
+        VisualRedo::Keys | VisualRedo::Insert(_) => keys,
         VisualRedo::Delete(_) => &[],
     };
 
     editor.dot_repeat.begin_replay();
     // Selected inside the undo group, so `u` returns to where `.` was typed.
-    replay_keys(editor, keys, 1, None, |editor| {
-        editor.select_visual_extent(visual.extent);
-        if let VisualRedo::Delete(register) = visual.redo {
+    replay_keys(editor, keys, 1, None, |editor| match visual.redo {
+        VisualRedo::Keys => editor.select_visual_extent(visual.extent),
+        VisualRedo::Delete(register) => {
+            editor.select_visual_extent(visual.extent);
             editor.visual_delete(register);
         }
+        VisualRedo::Insert(insert) => editor.repeat_visual_insert(visual.extent, insert),
     });
     editor.dot_repeat.end_replay();
 

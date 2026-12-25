@@ -8562,6 +8562,7 @@ fn finish_cursor_key_while_typing(editor: &mut Editor, previous: Cursor) {
         return;
     }
     editor.leave_autoindented_line(previous);
+    editor.note_block_insert_cursor_move();
     editor
         .undo_stack
         .end_undo_group(previous.line, previous.col);
@@ -9354,6 +9355,9 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         }
         (KeyModifiers::SHIFT, KeyCode::Char('A')) if editor.mode == Mode::VisualBlock => {
             editor.enter_visual_block_insert_mode(true);
+        }
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(c @ ('I' | 'A'))) => {
+            editor.visual_insert(c == 'A', typed_count.unwrap_or(1));
         }
         (KeyModifiers::SHIFT, KeyCode::Char('S')) => {
             editor.input_state.pending_visual_surround = true;
@@ -11383,6 +11387,7 @@ mod tests {
     mod viewport_rendering;
     mod visual_eol;
     mod visual_find;
+    mod visual_insert;
     mod visual_keys;
     mod visual_put;
     mod visual_register;

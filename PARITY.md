@@ -10,11 +10,11 @@ the test suite enforces, so it cannot drift from what is actually verified.
 ## Summary
 
 - **506 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **359 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 308 verified against real Neovim (v0.11.3) by the Vim oracle
+- **361 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 310 verified against real Neovim (v0.11.3) by the Vim oracle
   - 50 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **1865 oracle cases**: motions (231), autoindent (42), dot-count (25), editing (307), increment (31), indent (45), insert-entry (22), linewise-operators (67), marks (45), motion-boundaries (183), open-line (20), replace (31), search (89), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-prefix (111), visual-register (72), char-argument (42), visual-put (50), visual-repeat (76)
+- **2013 oracle cases**: motions (231), autoindent (42), dot-count (25), editing (307), increment (31), indent (45), insert-entry (22), linewise-operators (67), marks (45), motion-boundaries (183), open-line (20), replace (31), search (89), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-prefix (111), visual-register (72), char-argument (42), visual-put (50), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
 - **0 tracked coverage gaps**
 - **312 of 557 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
@@ -197,6 +197,8 @@ claim protection.
 | `X` | Delete selected lines (or block in block mode) | `visual block X deletes block` |
 | `C` | Change the selected lines (or to line end in block mode) | `visual block C changes from left edge to line end across block` |
 | `R` | Change the selected lines | `visual block R changes whole lines` |
+| `I` | Insert at the start of the selection, or before the block | `I on a characterwise selection types at the start of the line` |
+| `A` | Append after the selection, or after the block | `A types after a characterwise selection` |
 | `P` | Paste over selection without changing the register | `visual uppercase P charwise keeps unnamed register` |
 | `p` | Paste over selection | `lines into the middle of a line split it` |
 | `gp` | Paste over selection, cursor after pasted text | `visual gp leaves the cursor after put lines` |

@@ -735,6 +735,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "visual block R changes whole lines",
     ),
     visual_oracle(
+        "I",
+        "Insert at the start of the selection, or before the block",
+        "I on a characterwise selection types at the start of the line",
+    ),
+    visual_oracle(
+        "A",
+        "Append after the selection, or after the block",
+        "A types after a characterwise selection",
+    ),
+    visual_oracle(
         "P",
         "Paste over selection without changing the register",
         "visual uppercase P charwise keeps unnamed register",

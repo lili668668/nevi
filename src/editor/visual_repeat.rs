@@ -9,11 +9,11 @@ use crate::input::motion::last_addressable_line;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VisualExtent {
     mode: Mode,
-    lines: usize,
+    pub(super) lines: usize,
     /// The screen columns of a one-line characterwise selection, the column a
     /// longer one ends on, or the characters across a block.
     width: usize,
-    to_line_end: bool,
+    pub(super) to_line_end: bool,
 }
 
 impl VisualExtent {
@@ -103,7 +103,7 @@ impl Editor {
 
     /// The screen columns the character at `col` covers, as (first, past the
     /// last). The line break takes one.
-    fn screen_span(&self, line: usize, col: usize) -> (usize, usize) {
+    pub(super) fn screen_span(&self, line: usize, col: usize) -> (usize, usize) {
         let mut first = 0;
         for (idx, width) in self.screen_widths(line).enumerate() {
             if idx == col {

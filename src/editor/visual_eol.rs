@@ -125,6 +125,27 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
+    /// The characters a characterwise selection takes. The newline ending the
+    /// file is not one of them, so a selection reaching an empty last line
+    /// stops at the line break before it.
+    pub(super) fn visual_character_range(&self) -> (usize, usize, usize, usize) {
+        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
+        let buffer = self.buffer();
+        if start_line < end_line
+            && end_line == last_addressable_line(buffer)
+            && buffer.line_len(end_line) == 0
+        {
+            (
+                start_line,
+                start_col,
+                end_line - 1,
+                buffer.line_len(end_line - 1),
+            )
+        } else {
+            (start_line, start_col, end_line, end_col)
+        }
+    }
+
     /// The newline ending the file cannot be selected, so a characterwise
     /// selection of just an empty last line holds nothing.
     pub(super) fn selects_only_final_newline(&self) -> bool {

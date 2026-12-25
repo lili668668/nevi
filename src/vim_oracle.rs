@@ -6,6 +6,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod autoindent_cases;
+mod block_insert_cases;
 mod char_argument_cases;
 mod dot_count_cases;
 mod editing_cases;
@@ -22,12 +23,15 @@ mod search_cases;
 mod text_object_cases;
 mod viewport_cases;
 mod visual_cases;
+mod visual_final_line_cases;
+mod visual_insert_cases;
 mod visual_prefix_cases;
 mod visual_put_cases;
 mod visual_register_cases;
 mod visual_repeat_cases;
 
 use autoindent_cases::AUTOINDENT_CASES;
+use block_insert_cases::BLOCK_INSERT_CASES;
 use char_argument_cases::CHAR_ARGUMENT_CASES;
 use dot_count_cases::DOT_COUNT_CASES;
 use editing_cases::EDITING_CASES;
@@ -44,6 +48,8 @@ use search_cases::SEARCH_CASES;
 use text_object_cases::TEXT_OBJECT_CASES;
 use viewport_cases::VIEWPORT_CASES;
 use visual_cases::VISUAL_CASES;
+use visual_final_line_cases::VISUAL_FINAL_LINE_CASES;
+use visual_insert_cases::VISUAL_INSERT_CASES;
 use visual_prefix_cases::VISUAL_PREFIX_CASES;
 use visual_put_cases::VISUAL_PUT_CASES;
 use visual_register_cases::VISUAL_REGISTER_CASES;
@@ -1589,6 +1595,18 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "visual-repeat",
         cases: VISUAL_REPEAT_CASES,
+    },
+    OracleCategory {
+        name: "visual-insert",
+        cases: VISUAL_INSERT_CASES,
+    },
+    OracleCategory {
+        name: "block-insert",
+        cases: BLOCK_INSERT_CASES,
+    },
+    OracleCategory {
+        name: "visual-final-line",
+        cases: VISUAL_FINAL_LINE_CASES,
     },
 ];
 

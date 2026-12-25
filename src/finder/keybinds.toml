@@ -2576,15 +2576,15 @@ vim_default = true
 
 [[visual.editing]]
 key = "I"
-action = "visual_block_insert"
-desc = "Insert before each selected block line"
+action = "visual_insert"
+desc = "Insert at the selection start, or before each block line"
 status = "implemented"
 vim_default = true
 
 [[visual.editing]]
 key = "A"
-action = "visual_block_append"
-desc = "Append after each selected block line"
+action = "visual_append"
+desc = "Append after the selection, or after each block line"
 status = "implemented"
 vim_default = true
 

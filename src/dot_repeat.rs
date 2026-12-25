@@ -16,7 +16,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::editor::{Mode, VisualExtent};
+use crate::editor::{Mode, VisualExtent, VisualInsert};
 
 /// What a Visual change needs besides its keys.
 #[derive(Debug, Clone, Copy)]
@@ -30,6 +30,8 @@ pub enum VisualRedo {
     Keys,
     /// A put is redone as a delete into this register (:h v_p).
     Delete(Option<char>),
+    /// `I` and `A` are redone at the cursor, followed by what was typed.
+    Insert(VisualInsert),
 }
 
 #[derive(Debug, Default)]
@@ -140,6 +142,20 @@ impl DotRepeat {
             self.candidate_visual = Some(VisualRepeat {
                 extent,
                 redo: VisualRedo::Delete(register),
+            });
+        }
+    }
+
+    /// The Visual change in progress types beside `extent`; only what is typed
+    /// from here on is replayed.
+    pub fn redo_as_insert(&mut self, extent: VisualExtent, insert: VisualInsert) {
+        if !self.replaying {
+            self.candidate.clear();
+            self.candidate_pastes.clear();
+            self.candidate_count_keys.clear();
+            self.candidate_visual = Some(VisualRepeat {
+                extent,
+                redo: VisualRedo::Insert(insert),
             });
         }
     }

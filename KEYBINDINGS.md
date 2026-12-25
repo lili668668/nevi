@@ -577,8 +577,8 @@ Moving the cursor cancels that restoration and counted replay history.
 | `*` / `#` | Search forward / backward for the selected text |
 | `o` | Swap to other end of selection |
 | `O` | Swap to other corner in visual block mode |
-| `I` | Insert before the visual block on each selected line |
-| `A` | Append after the visual block on each selected line |
+| `I` | Insert at the start of the first selected line, or at the cursor when the selection goes up. In block mode, insert before the block on each selected line |
+| `A` | Append after the cursor (before it in the first column), or at the start of the last selected line when the selection goes up. In block mode, append after the block on each selected line |
 | `>` | Indent selection |
 | `<` | Dedent selection |
 | `gc` | Toggle comment on selection |
