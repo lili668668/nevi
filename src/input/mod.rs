@@ -1,9 +1,11 @@
+pub(crate) mod char_argument;
 pub mod key_notation;
 pub mod motion;
 pub(crate) mod page_keys;
 
 pub use motion::{Motion, apply_motion};
 
+use char_argument::{char_argument, find_target, is_control_of};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// Type of find char command (f, F, t, T)
@@ -670,18 +672,15 @@ impl InputState {
         // Handle replace char target after 'r'
         if self.pending_replace {
             self.pending_replace = false;
-            if let KeyCode::Char(c) = key.code {
-                self.reset();
-                return KeyAction::ReplaceChar(c, count);
-            } else if key.code == KeyCode::Enter {
-                self.reset();
-                return KeyAction::ReplaceChar('\n', count);
-            } else if key.code == KeyCode::Esc {
-                self.reset();
-                return KeyAction::Pending;
-            }
             self.reset();
-            return KeyAction::Unknown;
+            // Ctrl+E/Ctrl+Y (copy from the line below or above) and Ctrl+V
+            // (literal entry) are not supported.
+            return match char_argument(key).filter(|_| !is_control_of(key, "eyvq")) {
+                Some('\r' | '\n') => KeyAction::ReplaceChar('\n', count),
+                Some(ch) => KeyAction::ReplaceChar(ch, count),
+                None if key.code == KeyCode::Esc => KeyAction::Pending,
+                None => KeyAction::Unknown,
+            };
         }
 
         // Handle window command after Ctrl-w
@@ -2137,8 +2136,7 @@ impl InputState {
         key: KeyEvent,
         count: usize,
     ) -> KeyAction {
-        // Only accept regular character input
-        if let KeyCode::Char(target) = key.code {
+        if let Some(target) = find_target(key) {
             // Store for repeat with ; and ,
             self.last_find_char = Some((find_type, target));
 

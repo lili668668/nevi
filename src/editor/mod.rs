@@ -24,6 +24,7 @@ mod text_object;
 mod topline;
 mod undo;
 mod visual_eol;
+mod visual_replace;
 mod visual_select;
 mod workspace_edit;
 

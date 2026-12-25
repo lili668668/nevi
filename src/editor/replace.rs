@@ -200,7 +200,8 @@ impl Editor {
         let count = count.max(1);
         let line = self.cursor.line;
         let start_col = self.cursor.col;
-        let line_len = self.buffers[self.current_buffer_idx].line_len(line);
+        let buffer = &self.buffers[self.current_buffer_idx];
+        let line_len = buffer.line_len(line) - usize::from(buffer.has_dos_cr(line));
         let available = line_len.saturating_sub(start_col);
         if available < count {
             return;
@@ -212,23 +213,48 @@ impl Editor {
             return;
         }
 
+        // `r<CR>` is Vim's `i<CR><Esc>`, so 'autoindent' applies to it: the new
+        // line copies the indent, unless nothing but blanks would follow it.
+        let mut removed = old_text;
+        let mut indent = String::new();
         let replacement = if ch == '\n' {
-            "\n".to_string()
+            if self.settings.editor.auto_indent {
+                let buffer = &self.buffers[self.current_buffer_idx];
+                let blanks = (end_col + 1..line_len)
+                    .map_while(|col| buffer.char_at(line, col))
+                    .take_while(|c| matches!(c, ' ' | '\t'))
+                    .collect::<String>();
+                if end_col + 1 + blanks.len() < line_len {
+                    indent = buffer
+                        .get_line_indent(line)
+                        .chars()
+                        .take(start_col)
+                        .collect();
+                }
+                removed.push_str(&blanks);
+            }
+            format!("\n{indent}")
         } else {
             std::iter::repeat(ch).take(count).collect()
         };
+        let removed_len = removed.chars().count();
 
         self.begin_change();
         self.undo_stack.prefer_current_cursor_after(line, start_col);
-        self.record_change(Change::delete(line, start_col, old_text));
+        self.record_change(Change::delete(line, start_col, removed));
         self.record_change(Change::insert(line, start_col, replacement.clone()));
 
-        self.buffers[self.current_buffer_idx].delete_range(line, start_col, line, end_col + 1);
+        self.buffers[self.current_buffer_idx].delete_range(
+            line,
+            start_col,
+            line,
+            start_col + removed_len,
+        );
         self.buffers[self.current_buffer_idx].insert_str(line, start_col, &replacement);
 
         if ch == '\n' {
             self.cursor.line += 1;
-            self.cursor.col = 0;
+            self.cursor.col = indent.chars().count().saturating_sub(1);
         } else {
             self.cursor.col = start_col + count - 1;
         }

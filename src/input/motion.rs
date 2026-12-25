@@ -1335,17 +1335,21 @@ fn find_char(
     let is_target = |c: &usize| buffer.char_at(line, *c) == Some(target);
     let nth = count.checked_sub(1)?;
 
+    // Vim strips the CR of a CRLF file on load, so a find must not see it.
+    let len = buffer.line_len(line) - usize::from(target == '\r' && buffer.has_dos_cr(line));
+
     let found = match find {
-        FindCharType::Forward | FindCharType::TillForward => (col + 1 + skip
-            ..buffer.line_len(line))
+        FindCharType::Forward | FindCharType::TillForward => (col + 1 + skip..len)
             .filter(is_target)
             .nth(nth)
             .map(|found| if till { found - 1 } else { found }),
-        FindCharType::Backward | FindCharType::TillBackward => (0..col.saturating_sub(skip))
-            .rev()
-            .filter(is_target)
-            .nth(nth)
-            .map(|found| if till { found + 1 } else { found }),
+        FindCharType::Backward | FindCharType::TillBackward => {
+            (0..col.saturating_sub(skip).min(len))
+                .rev()
+                .filter(is_target)
+                .nth(nth)
+                .map(|found| if till { found + 1 } else { found })
+        }
     };
     found.map(|found| (line, found))
 }

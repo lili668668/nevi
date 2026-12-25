@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod char_argument_cases;
 mod editing_cases;
 mod increment_cases;
 mod insert_entry_cases;
@@ -19,6 +20,7 @@ mod visual_cases;
 mod visual_prefix_cases;
 mod visual_register_cases;
 
+use char_argument_cases::CHAR_ARGUMENT_CASES;
 use editing_cases::EDITING_CASES;
 use increment_cases::INCREMENT_CASES;
 use insert_entry_cases::INSERT_ENTRY_CASES;
@@ -1546,6 +1548,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "visual-register",
         cases: VISUAL_REGISTER_CASES,
+    },
+    OracleCategory {
+        name: "char-argument",
+        cases: CHAR_ARGUMENT_CASES,
     },
 ];
 

@@ -100,6 +100,7 @@ use crate::editor::{
     Cursor, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, Pane, PaneDirection,
     SearchDirection, SplitLayout,
 };
+use crate::input::char_argument::{char_argument, find_target, is_control_of};
 use crate::input::page_keys::shift_arrow_as_page_key;
 use crate::input::{
     FindCharType, InsertPosition, KeyAction, Motion, Operator, TextObject, TextObjectModifier,
@@ -7226,11 +7227,14 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
     }
 
     // Check for normal mode custom mapping first
-    // But skip if we're in a partial sequence (like g; or g,) - let the input state handle it.
+    // But skip if we're in a partial sequence (like g; or g,) or the key is
+    // the character of f, t or r - let the input state handle it.
     // Keys that come from a mapping are not mapped again (Vim's noremap).
     if !editor.remap.replaying()
         && editor.input_state.partial_key.is_none()
         && !editor.input_state.pending_window_cmd
+        && editor.input_state.pending_find_char.is_none()
+        && !editor.input_state.pending_replace
     {
         if let Some(mapping) = editor.keymap.get_normal_mapping(key) {
             let mapping = mapping.clone();
@@ -9197,11 +9201,11 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     // r{char}: any other key cancels, like Vim.
     if editor.input_state.pending_visual_replace {
         editor.input_state.pending_visual_replace = false;
-        match (key.modifiers, key.code) {
-            (KeyModifiers::CONTROL, KeyCode::Char('c')) => editor.exit_visual_mode(),
-            (KeyModifiers::CONTROL, KeyCode::Char('[')) => {}
-            (_, KeyCode::Char(c)) => editor.replace_visual_selection(c),
-            _ => {}
+        // Ctrl+V (literal entry) is not supported.
+        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
+            editor.exit_visual_mode();
+        } else if let Some(ch) = char_argument(key).filter(|_| !is_control_of(key, "vq")) {
+            editor.replace_visual_with_key_char(ch);
         }
         return;
     }
@@ -9209,12 +9213,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     // Ahead of mappings, so the target of f/t is never remapped.
     if let Some(find) = editor.input_state.pending_find_char.take() {
         let count = editor.input_state.count.take().unwrap_or(1);
-        // Ctrl+Alt is AltGr on some terminals, as in the search prompt.
-        if let KeyCode::Char(target) = key.code
-            && !target.is_control()
-            && (!key.modifiers.contains(KeyModifiers::CONTROL)
-                || key.modifiers.contains(KeyModifiers::ALT))
-        {
+        if let Some(target) = find_target(key) {
             editor.input_state.last_find_char = Some((find, target));
             editor.apply_motion(find.motion(target), count);
         }
@@ -11371,6 +11370,7 @@ pub fn execute_timed_out_leader_action(editor: &mut Editor, action: &LeaderActio
 
 #[cfg(test)]
 mod tests {
+    mod char_argument;
     mod control_chars;
     mod file_openers;
     mod final_newline;

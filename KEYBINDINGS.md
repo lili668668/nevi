@@ -158,6 +158,9 @@ nothing.
 
 > **Example:** `fa` moves cursor to the next `a`. `ta` moves cursor to just before the next `a`.
 
+`f`, `F`, `t` and `T` also take `Tab`, `Enter` (which finds a carriage return
+in the line, not the end of the line) and `Ctrl` keys, for that control character.
+
 ### Labeled Jump
 
 Press `s`, type the text you want to reach, then press the letter drawn over that match. `<leader>j` and `:Jump` start the same jump.
@@ -293,7 +296,7 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `]p` | Paste after, adjusting the indent to the current line |
 | `[p` / `[P` / `]P` | Paste before, adjusting the indent to the current line |
 | `gP` / `{n}gP` | Paste before and leave cursor after pasted text |
-| `r{char}` / `{n}r{char}` | Replace exactly one/count characters; `Enter` replaces them with one newline |
+| `r{char}` / `{n}r{char}` | Replace exactly one/count characters; `Tab` writes tab characters, and `Enter` replaces them with one newline, keeping the indent |
 | `R` / `{n}R` | Enter replace mode; a count repeats the entered replacement text |
 | `.` / `{n}.` | Repeat the last change; a count replaces the change's original count |
 | `[<Space>` / `]<Space>` | Add an empty line above / below the cursor line, a count adds several |
@@ -565,7 +568,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `~` | Toggle case of selection |
 | `u` / `U` | Lowercase / uppercase selection |
 | `gu` / `gU` / `g~` | Lowercase / uppercase / toggle case of selection |
-| `r{char}` | Replace every selected character with {char} |
+| `r{char}` | Replace every selected character with {char}; `Enter` writes carriage return characters, or splits the lines in block mode |
 | `Del` | Delete selection; after a count it drops the last digit |
 | `J` / `gJ` | Join the selected lines with / without spaces, at least two |
 | `=` | Re-indent the selected lines |

@@ -113,9 +113,7 @@ fn visual_pending_find_is_cancelled_by_non_character_keys() {
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         KeyEvent::new(KeyCode::Char('['), KeyModifiers::CONTROL),
         KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
-        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-        KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL),
         KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
         KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
     ];
@@ -140,6 +138,28 @@ fn visual_pending_find_is_cancelled_by_non_character_keys() {
             editor.input_state.last_find_char,
             Some((FindCharType::Forward, 'a')),
             "{cancel:?}"
+        );
+    }
+}
+
+#[test]
+fn visual_find_searches_for_tab_enter_and_control_keys() {
+    let keys = [
+        (KeyCode::Tab, KeyModifiers::NONE, '\t'),
+        (KeyCode::Enter, KeyModifiers::NONE, '\r'),
+        (KeyCode::Char('d'), KeyModifiers::CONTROL, '\u{4}'),
+    ];
+    for (code, modifiers, target) in keys {
+        let mut editor = editor("one a two f end\nsecond\n");
+        feed(&mut editor, "vfa3f");
+        handle_key(&mut editor, KeyEvent::new(code, modifiers));
+
+        assert_eq!(editor.mode, Mode::Visual, "{target:?}");
+        assert_eq!(editor.cursor.col, 4, "{target:?}");
+        assert!(!editor.input_state.has_pending_sequence(), "{target:?}");
+        assert_eq!(
+            editor.input_state.last_find_char,
+            Some((FindCharType::Forward, target))
         );
     }
 }

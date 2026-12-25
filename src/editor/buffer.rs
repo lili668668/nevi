@@ -42,6 +42,8 @@ fn next_buffer_id() -> u64 {
 pub struct Buffer {
     /// The text content
     text: Rope,
+    /// The text was loaded with CRLF line endings, whose CR is kept in it
+    dos_endings: bool,
     /// File path (None if unsaved new buffer)
     pub path: Option<PathBuf>,
     /// Whether the buffer has unsaved changes
@@ -82,6 +84,7 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             text: Rope::new(),
+            dos_endings: false,
             path: None,
             dirty: false,
             version: 0,
@@ -116,6 +119,7 @@ impl Buffer {
             id: next_buffer_id(),
             pending_edits: Vec::new(),
             edits_base_version: 0,
+            dos_endings: Self::starts_with_crlf_line(&text),
             text,
             path: Some(path),
             dirty: false,
@@ -136,6 +140,7 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             text: Rope::from_str(content),
+            dos_endings: false,
             path: None,
             dirty: false,
             version: 0,
@@ -159,6 +164,7 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             text: Rope::from_str(content),
+            dos_endings: false,
             path: None,
             dirty: false,
             version: 0,
@@ -266,6 +272,7 @@ impl Buffer {
             regular_file_metadata(&path)?;
             self.text = Rope::from_reader(std::fs::File::open(&path)?)?;
             Self::fix_missing_final_newline(&mut self.text);
+            self.dos_endings = Self::starts_with_crlf_line(&self.text);
             self.break_edit_history();
             self.last_mtime = std::fs::metadata(&path)
                 .ok()
@@ -274,6 +281,21 @@ impl Buffer {
             self.version = self.version.wrapping_add(1);
         }
         Ok(())
+    }
+
+    fn starts_with_crlf_line(text: &Rope) -> bool {
+        text.get_line(0).is_some_and(Self::ends_with_crlf)
+    }
+
+    fn ends_with_crlf(line: ropey::RopeSlice<'_>) -> bool {
+        let len = line.len_chars();
+        len >= 2 && line.char(len - 2) == '\r' && line.char(len - 1) == '\n'
+    }
+
+    /// Whether the line's last character is the CR of a CRLF line ending, in a
+    /// buffer loaded with such endings. A CR typed into another buffer is text.
+    pub fn has_dos_cr(&self, line: usize) -> bool {
+        self.dos_endings && self.line(line).is_some_and(Self::ends_with_crlf)
     }
 
     /// Neovim parity ('fixendofline' default): a non-empty buffer whose text
@@ -362,6 +384,7 @@ impl Buffer {
         }
         self.text = Rope::from_str(content);
         Self::fix_missing_final_newline(&mut self.text);
+        self.dos_endings = Self::starts_with_crlf_line(&self.text);
         self.break_edit_history();
         self.dirty = true;
         self.version = self.version.wrapping_add(1);
