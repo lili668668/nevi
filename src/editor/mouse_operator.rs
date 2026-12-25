@@ -2,14 +2,7 @@
 //! motion (`:h <LeftMouse>`), inclusive when it lands past the end of a line.
 
 use super::{Cursor, Editor};
-use crate::input::{CaseOperator, Operator};
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum ClickOperator {
-    Edit(Operator),
-    Case(CaseOperator),
-    Comment,
-}
+use crate::input::Operator;
 
 type Position = (usize, usize);
 
@@ -25,7 +18,7 @@ impl Editor {
     /// Apply `op` from the cursor to the clicked cell of the active pane.
     pub(crate) fn operate_to_click(
         &mut self,
-        op: ClickOperator,
+        op: Operator,
         register: Option<char>,
         screen_col: u16,
         screen_row: u16,
@@ -36,7 +29,7 @@ impl Editor {
         let cursor = (self.cursor.line, self.cursor.col);
         let (start, end) = (cursor.min(target), cursor.max(target));
         let mut span = self.click_span(start, end, past_end);
-        if matches!(op, ClickOperator::Edit(Operator::Delete)) {
+        if matches!(op, Operator::Delete) {
             span = self.whole_lines_for_delete(span, end, past_end);
         }
         self.cursor = Cursor {
@@ -51,7 +44,7 @@ impl Editor {
             Span::Lines(first, last) => (first, last),
         };
         match op {
-            ClickOperator::Edit(Operator::Delete) => match span {
+            Operator::Delete => match span {
                 Span::Empty => {}
                 Span::Chars(from, to) => self.delete_span(from, to, register),
                 Span::Lines(..) => {
@@ -60,7 +53,7 @@ impl Editor {
                     self.cursor.col = self.indent_width_in_chars(self.cursor.line);
                 }
             },
-            ClickOperator::Edit(Operator::Change) => match span {
+            Operator::Change => match span {
                 Span::Empty => {
                     self.begin_change();
                     self.enter_insert_mode_at_change(start.0, start.1);
@@ -71,7 +64,7 @@ impl Editor {
                     self.change_line(last - first + 1, register);
                 }
             },
-            ClickOperator::Edit(Operator::Yank) => match span {
+            Operator::Yank => match span {
                 Span::Empty => self
                     .registers
                     .yank(register, super::RegisterContent::Chars(String::new())),
@@ -81,12 +74,10 @@ impl Editor {
                     self.yank_line(last - first + 1, register);
                 }
             },
-            ClickOperator::Edit(Operator::Filter) => {
+            Operator::Filter => {
                 self.begin_filter((first, self.cursor.col), last);
             }
-            ClickOperator::Edit(
-                indent @ (Operator::Indent | Operator::Dedent | Operator::AutoIndent),
-            ) => {
+            indent @ (Operator::Indent | Operator::Dedent | Operator::AutoIndent) => {
                 match indent {
                     Operator::Indent => self.indent_lines(first, last),
                     Operator::Dedent => self.dedent_lines(first, last),
@@ -98,7 +89,7 @@ impl Editor {
                     col: target.1,
                 };
             }
-            ClickOperator::Case(case) => {
+            Operator::Case(case) => {
                 match span {
                     // Vim's empty region in column 1 changes the whole line,
                     // except on the first line of the buffer.
@@ -124,7 +115,7 @@ impl Editor {
                     col: start.1,
                 };
             }
-            ClickOperator::Comment => {
+            Operator::Comment => {
                 if !matches!(span, Span::Empty) {
                     self.cursor.line = first;
                     self.toggle_comment_lines(first, last);

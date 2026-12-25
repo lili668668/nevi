@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **526 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **94 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **369 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 318 verified against real Neovim (v0.11.3) by the Vim oracle
-  - 50 protected by focused Nevi regression tests
+- **541 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **88 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **384 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 332 verified against real Neovim (v0.11.3) by the Vim oracle
+  - 51 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **3806 oracle cases**: ex-ranges (110), filters (68), line-commands (415), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-prefix (111), visual-register (72), char-argument (42), block-register (139), visual-put (50), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
+- **4008 oracle cases**: ex-ranges (110), filters (68), line-commands (415), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), case-operators (90), char-argument (42), block-register (139), visual-put (50), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
 - **0 tracked coverage gaps**
-- **321 of 590 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **331 of 601 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -354,6 +354,20 @@ claim protection.
 | `&` | Repeat the last :s on the current line | `ampersand repeats the last substitute on the current line` |
 | `g&` | Repeat the last :s on every line with its flags | `g ampersand repeats on every line with the flags` |
 | `gN` | Search backward and select match | `gN selects match backward` |
+| `{n}v` | Select n times the last operated area | `a count multiplies the width of one line` |
+| `{n}V` | Select n lines, or n times the last operated area | `3V with no earlier area selects three lines` |
+| `{n}<C-v>` | Select n columns, or n times the last operated area | `a block multiplies lines and width` |
+| `g?{motion}` | ROT13 with a motion | `g? takes a motion` |
+| `g??` | ROT13 the line | `g?? rotates the line` |
+| `g?` | ROT13 the selection | `Visual g?` |
+| `<C-a>` | Add to the numbers of the selection | `each selected line's first number goes up` |
+| `<C-x>` | Subtract from the numbers of the selection | `Visual CTRL-X subtracts` |
+| `g<C-a>` | Add to the numbers, one step more on each line | `g CTRL-A counts up over the lines that had a number` |
+| `g<C-x>` | Subtract from the numbers, one step more on each line | `g CTRL-X counts down` |
+| `<Home>` | Extend to the start of the line, same as 0 | `Home goes to the first column` |
+| `<End>` | Extend to the end of the line, same as $ | `End takes the line break` |
+| `<C-e>` | Scroll the view down, keeping the selection | `CTRL-E takes a count` |
+| `<C-y>` | Scroll the view up, keeping the selection | `CTRL-Y near the end pushes the cursor` |
 
 ## Protected by Nevi regression tests
 
@@ -411,6 +425,7 @@ Nevi-owned behavior with no Vim equivalent to compare against.
 | `]D` | Go to the last diagnostic in the buffer | `bracket_capital_d_jumps_to_first_and_last_diagnostic` |
 | `1-9 (start screen)` | Open the numbered start screen entry | `dashboard_digit_opens_numbered_entry_via_key` |
 | `h1-h9 (start screen)` | Jump to the numbered harpoon slot from the start screen | `dashboard_h_digit_opens_harpoon_slot` |
+| `K` | Open the man page of the selection | `k_opens_the_page_in_a_read_only_split` |
 
 ## Default-keymap plumbing
 
@@ -432,13 +447,14 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>269 untracked rows</summary>
+<summary>270 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
 | ``` `` ``` | Jump to the exact position before the last jump |
 | `>` | Indent right |
 | `<` | Indent left |
+| `gc` | [Toggle comment](#comment) |
 | `>>` | Indent current line |
 | `<<` | Dedent current line |
 | `>{motion}` | Indent with motion (e.g., `>j` indents current and next line) |
@@ -474,7 +490,9 @@ rows may already be covered compositionally.)
 | `PageDown` / `Shift+Down` | Scroll a page down and continue replacing; a move starts a new undo step |
 | `PageUp` / `Shift+Up` | Scroll a page up and continue replacing; a move starts a new undo step |
 | `'{mark}` / `` `{mark} `` | Extend the selection to a mark; a mark in another file ends Visual mode first |
+| `Home` / `End` | Same as `0` / `$` |
 | `"{register}` | Use that register for the next `d`, `x`, `c`, `s`, `y` or `p`, or their uppercase forms; any other command drops it |
+| `g Ctrl+a` / `g Ctrl+x` | The same, but each line with a number changes by one step more than the one before (1, 2, 3) |
 | `Del` | Delete selection; after a count it drops the last digit |
 | `>` | Indent selection |
 | `<` | Dedent selection |
@@ -494,7 +512,6 @@ rows may already be covered compositionally.)
 | `gf` | Open file under cursor |
 | `gx` | Open URL under cursor |
 | `gr` | Find references (`PageUp` / `PageDown` move a page through the list) |
-| `K` | Show hover documentation (`Ctrl+d` / `Ctrl+u` or `PageDown` / `PageUp` page through a long one) |
 | `gl` | Show diagnostic in floating window |
 | `]d` | Go to next diagnostic |
 | `[d` | Go to previous diagnostic |
@@ -578,7 +595,6 @@ rows may already be covered compositionally.)
 | `PageDown` | Move down a page of results |
 | `Ctrl+t` | Toggle preview panel |
 | `g` | Go to first result |
-| `K` | Move selected Harpoon item up |
 | `Tab` | Toggle expand/collapse |
 | `Ctrl+l` | Focus editor and keep explorer open |
 | `>` | Widen explorer sidebar |

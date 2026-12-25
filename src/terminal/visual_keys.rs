@@ -5,8 +5,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{ex_commands, leave_visual_for_command, run_normal_action};
-use crate::editor::{Editor, Mode, VisualPut};
-use crate::input::{KeyAction, Motion};
+use crate::editor::{Editor, Mode, OperatedArea, VisualPut};
+use crate::input::{KeyAction, Motion, Operator, signed_count};
 use crate::replay::{play_macro_on_lines, refuse_record_key};
 
 /// Keys Visual mode hands to Normal mode's parser.
@@ -36,6 +36,14 @@ pub(super) fn handle_pending_prefix(editor: &mut Editor, key: KeyEvent) {
                 editor.leave_visual_mode();
             }
         }
+        (KeyModifiers::CONTROL, KeyCode::Char(c @ ('a' | 'x')))
+            if editor.input_state.partial_key == Some('g') =>
+        {
+            let count = signed_count(editor.input_state.effective_count());
+            editor.input_state.reset();
+            editor.remember_operated_area(OperatedArea::AsSelected);
+            editor.add_to_selected_numbers(if c == 'a' { count } else { -count }, true);
+        }
         _ => handle_parsed_key(editor, key),
     }
 }
@@ -52,12 +60,18 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
     if let KeyAction::Pending = action {
         // `gc`, `gu`, `gU` and `g~` wait for a motion in Normal mode; here the
         // selection is their operand.
-        if editor.input_state.pending_comment {
-            editor.input_state.reset();
-            toggle_comment(editor);
-        } else if let Some(case_op) = editor.input_state.pending_case_operator {
-            editor.input_state.reset();
-            editor.case_visual(case_op);
+        match editor.input_state.pending_operator {
+            Some(Operator::Comment) => {
+                editor.remember_operated_area(OperatedArea::AsSelected);
+                editor.input_state.reset();
+                toggle_comment(editor);
+            }
+            Some(Operator::Case(case)) => {
+                editor.remember_operated_area(OperatedArea::AsSelected);
+                editor.input_state.reset();
+                editor.case_visual(case);
+            }
+            _ => {}
         }
         return;
     }
@@ -68,7 +82,10 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
         KeyAction::Unknown => editor.fail_command(),
         KeyAction::Motion(motion @ Motion::GoToByte, count) => editor.apply_motion(motion, count),
         KeyAction::Motion(motion, count) => editor.apply_motion(motion, count.min(max_count)),
-        KeyAction::JoinLinesNoSpace(_) => editor.join_visual(false),
+        KeyAction::JoinLinesNoSpace(_) => {
+            editor.remember_operated_area(OperatedArea::AsSelected);
+            editor.join_visual(false);
+        }
         KeyAction::ReselectVisual => editor.swap_visual_selection(),
         KeyAction::PasteAfterMove(_)
         | KeyAction::PasteBeforeMove(_)
@@ -189,6 +206,7 @@ fn put(editor: &mut Editor, register: Option<char>, action: &KeyAction) {
             _ => 1,
         },
     };
+    editor.remember_operated_area(OperatedArea::AsSelected);
     editor.visual_put(register, put);
 }
 
@@ -205,6 +223,7 @@ fn repeat_ex_command(editor: &mut Editor, count: usize) {
     };
     editor.macros.set_last_executed(':');
     editor.dot_repeat.abandon_candidate();
+    editor.remember_operated_area(OperatedArea::AsSelected);
     leave_visual_for_command(editor);
     if linewise {
         ex_commands::run_command_line(editor, "'<,'>normal! @:");
@@ -218,6 +237,7 @@ fn play_on_selected_lines(editor: &mut Editor, register: Option<char>) {
         repeat_ex_command(editor, 1);
         return;
     }
+    editor.remember_operated_area(OperatedArea::AsSelected);
     let (first, _, last, _) = editor.get_visual_range();
     editor.exit_visual_mode();
     match register {
@@ -229,10 +249,12 @@ fn play_on_selected_lines(editor: &mut Editor, register: Option<char>) {
     }
 }
 
+/// `{Visual}gc` leaves the cursor where the selection starts.
 fn toggle_comment(editor: &mut Editor) {
-    let (start_line, _, end_line, _) = editor.get_visual_range();
-    editor.toggle_comment_lines(start_line.min(end_line), start_line.max(end_line));
-    editor.enter_normal_mode();
+    let (first, _, last, _) = editor.get_visual_range();
+    leave_visual_for_command(editor);
+    editor.toggle_comment_lines(first, last);
+    editor.clamp_cursor();
 }
 
 /// A mark in another file is reached from Normal mode.

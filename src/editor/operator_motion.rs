@@ -1,7 +1,8 @@
 //! What an operator covers, following `:h exclusive-linewise` and
-//! `:h d-special`, and what `d`, `c`, `y`, `gu`, `gU`, `g~` and `gc` do with
-//! the range of a motion.
+//! `:h d-special`, and what the operators do with the range of a motion, a
+//! mark or a count of lines.
 
+use super::marks::Marks;
 use super::text_object::{Pos, Walker};
 use super::{CaseOperator, Editor, RegisterContent, last_addressable_line};
 use crate::input::motion::{MotionUse, change_word_end};
@@ -252,7 +253,111 @@ impl Editor {
                 self.move_to(start.line, start.col);
                 self.expire_curswant();
             }
-            Operator::Indent | Operator::Dedent | Operator::AutoIndent | Operator::Filter => {}
+            Operator::Indent
+            | Operator::Dedent
+            | Operator::AutoIndent
+            | Operator::Filter
+            | Operator::Case(_)
+            | Operator::Comment => {}
+        }
+    }
+
+    /// An operator over the range of a motion.
+    pub(crate) fn operate_motion(
+        &mut self,
+        op: Operator,
+        motion: Motion,
+        count: usize,
+        register: Option<char>,
+    ) {
+        match op {
+            Operator::Delete => self.delete_motion(motion, count, register),
+            Operator::Change => self.change_motion(motion, count, register),
+            Operator::Yank => self.yank_motion(motion, count, register),
+            Operator::Indent => self.indent_motion(motion, count),
+            Operator::Dedent => self.dedent_motion(motion, count),
+            Operator::AutoIndent => self.auto_indent_motion(motion, count),
+            Operator::Filter => self.filter_motion(motion, count),
+            Operator::Case(case) => self.case_motion(case, motion, count),
+            Operator::Comment => self.toggle_comment_motion(motion, count),
+        }
+    }
+
+    /// An operator typed twice (`dd`, `>>`, `g??`, `gcc`) takes `count` lines.
+    pub(crate) fn operate_lines(&mut self, op: Operator, count: usize, register: Option<char>) {
+        if self.line_count_fails(count) {
+            self.fail_command();
+            return;
+        }
+        if !matches!(op, Operator::Yank | Operator::Filter) {
+            self.dot_repeat.mark_operator();
+        }
+        match op {
+            Operator::Delete => self.delete_line(count, register),
+            Operator::Change => self.change_line(count, register),
+            Operator::Yank => self.yank_line(count, register),
+            Operator::Indent => self.indent_line(count),
+            Operator::Dedent => self.dedent_line(count),
+            Operator::AutoIndent => self.auto_indent_line(count),
+            Operator::Filter => self.filter_line(count),
+            Operator::Case(case) => self.case_lines(case, count),
+            Operator::Comment => self.comment_counted_lines(count),
+        }
+    }
+
+    /// An operator to a mark: `'x` takes whole lines, `` `x `` stops before the
+    /// mark. An unset mark fails.
+    pub(crate) fn operate_to_mark(
+        &mut self,
+        op: Operator,
+        name: char,
+        exact: bool,
+        register: Option<char>,
+    ) {
+        let Some((line, col)) = self.mark_position(name) else {
+            self.fail_command();
+            return;
+        };
+        let line = line.min(last_addressable_line(self.buffer()));
+        let col = if exact {
+            let len = self.buffer().line_len(line);
+            col.min(if matches!(name, '[' | ']' | '<' | '>') {
+                len.saturating_sub(1)
+            } else {
+                len
+            })
+        } else {
+            self.find_first_non_blank(line)
+        };
+        let motion = Motion::SearchMatch {
+            line,
+            col,
+            linewise: !exact,
+            inclusive: false,
+        };
+        self.operate_motion(op, motion, 1, register);
+    }
+
+    /// Where the mark `name` is, if it is set in this buffer.
+    fn mark_position(&self, name: char) -> Option<(usize, usize)> {
+        let path = self.buffer().path.clone();
+        match name {
+            '\'' | '`' => self
+                .previous_jump_position
+                .as_ref()
+                .filter(|(previous, ..)| *previous == path)
+                .map(|&(_, line, col)| (line, col)),
+            '.' => self.change_list.latest().map(|loc| (loc.line, loc.col)),
+            '^' => self
+                .last_insert_position
+                .filter(|_| self.last_insert_buffer == Some(self.buffer_key())),
+            '[' | ']' | '<' | '>' => self.special_mark_position(name),
+            _ if Marks::is_valid_mark(name) => self
+                .marks
+                .get(&self.buffer_key(), name)
+                .filter(|mark| !name.is_uppercase() || mark.path == path)
+                .map(|mark| (mark.line, mark.col)),
+            _ => None,
         }
     }
 

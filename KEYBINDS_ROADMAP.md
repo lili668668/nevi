@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 526 keybinds implemented, 94 planned Vim/Neovim parity defaults.**
+**Status: 541 keybinds implemented, 88 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -81,14 +81,6 @@ immediately. The ones most hands reach for first:
 | `Ctrl+h` | Delete the character before the cursor, same as `Backspace` |
 | `Ctrl+j` | Start a new line, same as `Enter` |
 | `Ctrl+Left` / `Ctrl+Right` | Move one word left / right. Today they move one column |
-
-#### Visual Mode
-
-| Keybind | Planned behavior |
-|---------|------------------|
-| `Ctrl+a` / `Ctrl+x` | Add to or subtract from the number on each selected line |
-| `g Ctrl+a` / `g Ctrl+x` | The same, but each line gets one more than the line above (1, 2, 3) |
-| `Home` / `End` | Same as `0` / `$` |
 
 #### Buffers
 
@@ -185,7 +177,7 @@ Some Ex command names are also taken by a Nevi command:
 Audited and deliberately left off the planned list. If your hands actually
 reach for one of these, open an issue and it moves up.
 
-`g?{motion}` / `g??` (ROT13), `ga` (char value), `g8` (UTF-8 bytes), `gF`
+`ga` (char value), `g8` (UTF-8 bytes), `gF`
 (open file at line number), `['` / `]'` / `` [` `` / `` ]` `` (previous/next
 lowercase mark), `Ctrl+k` digraphs (insert), the `Ctrl+x` completion sub-mode
 (insert; LSP completion covers this), `Ctrl+v` character-code entry

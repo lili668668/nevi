@@ -4,8 +4,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::editor::{ClickOperator, Editor, Mode};
-use crate::input::InputState;
+use crate::editor::{Editor, Mode};
+use crate::input::Operator;
 
 pub(crate) enum PendingPress {
     /// Nothing was half typed.
@@ -58,7 +58,9 @@ pub(crate) fn interrupt_pending_command(editor: &mut Editor, col: u16, row: u16)
         return PendingPress::Consumed;
     }
 
-    let operator = click_operator(input).filter(|_| editor.mode == Mode::Normal);
+    let operator = input
+        .pending_operator
+        .filter(|_| editor.mode == Mode::Normal);
     if let Some(operator) = operator {
         if crate::mouse::pane_at(editor, col, row) == Some(editor.active_pane_idx()) {
             operate(editor, operator, col, row);
@@ -71,17 +73,7 @@ pub(crate) fn interrupt_pending_command(editor: &mut Editor, col: u16, row: u16)
     PendingPress::Cancelled
 }
 
-fn click_operator(input: &InputState) -> Option<ClickOperator> {
-    if let Some(operator) = input.pending_operator {
-        Some(ClickOperator::Edit(operator))
-    } else if let Some(case) = input.pending_case_operator {
-        Some(ClickOperator::Case(case))
-    } else {
-        input.pending_comment.then_some(ClickOperator::Comment)
-    }
-}
-
-fn operate(editor: &mut Editor, operator: ClickOperator, col: u16, row: u16) {
+fn operate(editor: &mut Editor, operator: Operator, col: u16, row: u16) {
     let register = editor.input_state.take_register();
     editor.input_state.reset();
     // `.` would have to replay the mouse, so the change before stays the last.

@@ -126,6 +126,11 @@ impl DotRepeat {
     }
 
     /// A fresh key in Visual mode: what led to the selection is not part of
+    /// Whether `.` is typing the keys of a change again.
+    pub(crate) fn is_replaying(&self) -> bool {
+        self.replaying
+    }
+
     /// the change, only the selection's size is.
     pub fn start_selection(&mut self, extent: VisualExtent, version: u64, buffer_idx: usize) {
         if self.replaying {

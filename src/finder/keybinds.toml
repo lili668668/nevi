@@ -1023,6 +1023,20 @@ desc = "Swap case of entire line"
 status = "implemented"
 vim_default = true
 
+[[normal.case]]
+key = "g?{motion}"
+action = "rot13"
+desc = "ROT13 with motion"
+status = "implemented"
+vim_default = true
+
+[[normal.case]]
+key = "g??"
+action = "rot13_line"
+desc = "ROT13 the entire line"
+status = "implemented"
+vim_default = true
+
 # ----------------------------------------------------------------------------
 # Marks (ALL IMPLEMENTED)
 # ----------------------------------------------------------------------------
@@ -1508,6 +1522,27 @@ vim_default = true
 locked = true
 
 [[normal.mode]]
+key = "{n}v"
+action = "visual_mode_counted"
+desc = "Select n times the last operated area"
+status = "implemented"
+vim_default = true
+
+[[normal.mode]]
+key = "{n}V"
+action = "visual_line_mode_counted"
+desc = "Select n lines, or n times the last operated area"
+status = "implemented"
+vim_default = true
+
+[[normal.mode]]
+key = "{n}<C-v>"
+action = "visual_block_mode_counted"
+desc = "Select n columns, or n times the last operated area"
+status = "implemented"
+vim_default = true
+
+[[normal.mode]]
 key = "<C-v>"
 action = "enter_visual_block"
 desc = "Enter visual block mode"
@@ -1926,6 +1961,34 @@ vim_default = false
 key = "$"
 action = "line_end"
 desc = "Extend selection to end of line, including the line break"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<Home>"
+action = "line_start"
+desc = "Extend selection to the start of the line, same as 0"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<End>"
+action = "line_end"
+desc = "Extend selection to the end of the line, same as $"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-e>"
+action = "scroll_view_down"
+desc = "Scroll the view down; the cursor moves only when it would leave it"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-y>"
+action = "scroll_view_up"
+desc = "Scroll the view up; the cursor moves only when it would leave it"
 status = "implemented"
 vim_default = true
 
@@ -2697,6 +2760,48 @@ vim_default = true
 key = "gv"
 action = "swap_visual_selection"
 desc = "Swap with the previous selection"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "g?"
+action = "rot13_selection"
+desc = "ROT13 the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "<C-a>"
+action = "increment_selection"
+desc = "Add to the number on each selected line"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "<C-x>"
+action = "decrement_selection"
+desc = "Subtract from the number on each selected line"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "g<C-a>"
+action = "increment_selection_progressive"
+desc = "Add one step more on each line with a number"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "g<C-x>"
+action = "decrement_selection_progressive"
+desc = "Subtract one step more on each line with a number"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "K"
+action = "man_page"
+desc = "Open the man page of the selection in a read-only split"
 status = "implemented"
 vim_default = true
 

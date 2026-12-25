@@ -177,6 +177,11 @@ impl Buffer {
         }
     }
 
+    /// Whether this is a page opened by `{Visual}K`.
+    pub(crate) fn is_man_page(&self) -> bool {
+        matches!(&self.kind, BufferKind::Virtual { name, .. } if name.starts_with("man://"))
+    }
+
     /// Whether this buffer should reject direct content changes.
     pub fn is_read_only(&self) -> bool {
         matches!(

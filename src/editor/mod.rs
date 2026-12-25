@@ -13,10 +13,13 @@ mod substitute;
 use block_insert::BlockInsert;
 pub use block_insert::VisualBlockEdit;
 mod buffer;
+mod case;
 mod cursor;
 mod file_info;
 mod formatting;
+mod man_window;
 mod save;
+mod visual_count;
 pub use formatting::{BufferFormatOutcome, FormatPolicy};
 pub use save::{FormatRequest, SaveProgress, SaveSummary, WriteOptions};
 mod increment;
@@ -27,7 +30,6 @@ mod marks;
 mod mouse;
 mod mouse_operator;
 mod operator_motion;
-pub(crate) use mouse_operator::ClickOperator;
 mod paste_text;
 mod reference_rows;
 mod register;
@@ -58,6 +60,7 @@ pub use reference_rows::ReferenceRow;
 pub use register::{RegisterContent, Registers};
 use register::{is_black_hole_register, is_read_only_register};
 pub use undo::{Change, UndoEntry, UndoStack};
+pub(crate) use visual_count::OperatedArea;
 pub use visual_insert::VisualInsert;
 pub use visual_put::VisualPut;
 pub use visual_repeat::VisualExtent;
@@ -66,7 +69,6 @@ pub use workspace_edit::WorkspaceEditOutcome;
 pub(crate) use ex_range::LineRange;
 pub(crate) use marked_lines::MarkedLines;
 use replace::ReplaceSession;
-pub use search::SearchOperand;
 use search::{CompiledSearch, SearchOffset};
 pub(crate) use substitute::{ConfirmEnd, LastSubstitute, SubstituteConfirm, Substituted};
 
@@ -76,7 +78,7 @@ use crate::explorer::FileExplorer;
 use crate::finder::{FinderInputMode, FuzzyFinder};
 use crate::frecency::FrecencyDb;
 use crate::input::{
-    CaseOperator, InputState, Motion, apply_motion,
+    CaseOperator, InputState, Motion, Operator, apply_motion,
     motion::{MotionUse, last_addressable_line},
 };
 use crate::lsp::types::{
@@ -431,7 +433,7 @@ pub struct SearchState {
     /// The count typed before the prompt, as in `2/pat`.
     pub count: usize,
     /// The operator, and its register, waiting for the search (`d/pat`).
-    pub operand: Option<(SearchOperand, Option<char>)>,
+    pub operand: Option<(Operator, Option<char>)>,
     /// The offset of the last search command, which `n` and `N` reuse.
     offset: SearchOffset,
     compiled: CompiledSearch,
@@ -1432,6 +1434,10 @@ pub struct Editor {
     /// Pending block insert/append started from Visual Block mode.
     pub pending_visual_block_edit: Option<VisualBlockEdit>,
     redone_block: Option<block::RedoneBlock>,
+    /// The size of the last Visual area an operator took, for `{count}v`.
+    operated_area: Option<VisualExtent>,
+    /// What runs `man` for `{Visual}K`.
+    pub(crate) man_program: crate::man_page::ManProgram,
     /// Macro recording and playback state
     pub macros: MacroState,
     /// Dot repeat (`.`): the last change's key sequence, captured in the
@@ -2055,6 +2061,8 @@ impl Editor {
             last_visual_selection: None,
             pending_visual_block_edit: None,
             redone_block: None,
+            operated_area: None,
+            man_program: crate::man_page::run_man,
             macros: MacroState::new(),
             dot_repeat: crate::dot_repeat::DotRepeat::default(),
             replay: crate::replay::ReplayState::default(),
@@ -4014,6 +4022,7 @@ impl Editor {
             self.reset_window_size_weights();
             self.update_pane_rects();
             self.load_pane_state();
+            self.drop_hidden_man_pages();
             self.set_status(format!(
                 "Pane {}/{}",
                 self.active_pane + 1,
@@ -4034,6 +4043,7 @@ impl Editor {
             self.active_pane = 0;
             self.reset_window_size_weights();
             self.resize_panes();
+            self.drop_hidden_man_pages();
             self.set_status("Only pane remaining");
         }
     }
@@ -7108,28 +7118,34 @@ impl Editor {
         }
     }
 
-    /// `'[` `']` `'<` `'>` and their backtick forms. The change marks
-    /// bracket the last changed or yanked text and default to the whole
-    /// buffer, as Vim sets them when a file is read; the visual marks are
-    /// the last selection in buffer order. Returns false when unset.
-    pub fn jump_to_special_mark(&mut self, mark: char, exact: bool) -> bool {
+    /// Where `'[` `']` `'<` `'>` are. The change marks bracket the last
+    /// changed or yanked text and default to the whole buffer, as Vim sets them
+    /// when a file is read; the visual marks are the last selection in buffer
+    /// order.
+    fn special_mark_position(&self, mark: char) -> Option<(usize, usize)> {
         let last_line = self.buffer().addressable_line_count().saturating_sub(1);
         let (start, end) = match mark {
             '[' | ']' => self
                 .undo_stack
                 .op_marks()
                 .unwrap_or(((0, 0), (last_line, 0))),
-            '<' | '>' => match &self.last_visual_selection {
-                Some(selection) => selection.bounds(),
-                None => return false,
-            },
-            _ => return false,
+            '<' | '>' => self.last_visual_selection.as_ref()?.bounds(),
+            _ => return None,
         };
-        let (line, col) = if matches!(mark, '[' | '<') {
+        Some(if matches!(mark, '[' | '<') {
             start
         } else {
             end
+        })
+    }
+
+    /// Jump to a special mark, or to its line's first non-blank. Returns false
+    /// when unset.
+    pub fn jump_to_special_mark(&mut self, mark: char, exact: bool) -> bool {
+        let Some((line, col)) = self.special_mark_position(mark) else {
+            return false;
         };
+        let last_line = self.buffer().addressable_line_count().saturating_sub(1);
         self.cursor.line = line.min(last_line);
         self.cursor.col = if exact {
             col
@@ -7558,42 +7574,6 @@ impl Editor {
     /// Check if a character is a word character (alphanumeric or underscore)
     pub(crate) fn is_word_char(ch: char) -> bool {
         ch.is_alphanumeric() || ch == '_'
-    }
-
-    /// `Ctrl-a` / `Ctrl-x`: add `delta` to the number at or after the cursor.
-    /// One undo step, cursor on the last digit like Vim; no number on the
-    /// rest of the line is a silent no-op.
-    pub fn add_to_number_at_cursor(&mut self, delta: i64) {
-        if self.reject_read_only_edit() {
-            return;
-        }
-        let Some(line) = self.buffers[self.current_buffer_idx].line(self.cursor.line) else {
-            return;
-        };
-        let line_str: String = line.chars().collect();
-        let chars: Vec<char> = line_str.chars().collect();
-        let Some(change) = increment::add_to_number(&chars, self.cursor.col, delta) else {
-            self.fail_command();
-            return;
-        };
-        let mut new_line: String = chars[..change.start].iter().collect();
-        new_line.push_str(&change.text);
-        new_line.extend(&chars[change.start + change.len..]);
-
-        self.begin_change();
-        self.record_change(Change::replace_line(
-            self.cursor.line,
-            line_str,
-            new_line.clone(),
-        ));
-        self.buffers[self.current_buffer_idx].replace_line(self.cursor.line, &new_line);
-        self.mark_buffer_modified(self.current_buffer_idx);
-        self.cursor.col = change.cursor_col();
-        // A number can grow by many chars (0x0 minus one is 18 wide), so
-        // with wrap off the view has to follow the cursor like any motion.
-        self.scroll_to_cursor();
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
     }
 
     /// Convert a character index to a byte index in a string
@@ -8692,10 +8672,6 @@ impl Editor {
     // ============================================
 
     /// Toggle comment on the current line (gcc command)
-    pub fn toggle_comment_line(&mut self) {
-        self.toggle_comment_lines(self.cursor.line, self.cursor.line);
-    }
-
     /// Toggle comment on a range of lines (gc{motion} command)
     /// Uses the vim convention: if any line is uncommented, comment all; otherwise uncomment all
     pub fn toggle_comment_lines(&mut self, start_line: usize, end_line: usize) {
@@ -9043,174 +9019,6 @@ impl Editor {
         self.auto_indent_lines(start_line, end_line);
     }
 
-    // ============================================
-    // Case transformation operations
-    // ============================================
-
-    /// Transform the case of text in a range
-    pub fn transform_case(
-        &mut self,
-        start_line: usize,
-        start_col: usize,
-        end_line: usize,
-        end_col: usize,
-        op: CaseOperator,
-    ) {
-        let text = self.get_range_text(start_line, start_col, end_line, end_col);
-        if text.is_empty() {
-            return;
-        }
-
-        let transformed: String = match op {
-            CaseOperator::Lowercase => text.to_lowercase(),
-            CaseOperator::Uppercase => text.to_uppercase(),
-            CaseOperator::ToggleCase => text
-                .chars()
-                .map(|c| {
-                    if c.is_lowercase() {
-                        c.to_uppercase().next().unwrap_or(c)
-                    } else if c.is_uppercase() {
-                        c.to_lowercase().next().unwrap_or(c)
-                    } else {
-                        c
-                    }
-                })
-                .collect(),
-        };
-
-        if text == transformed {
-            return;
-        }
-
-        self.begin_change();
-
-        // Record one replacement. As a delete plus an insert, a range that
-        // covers the whole buffer would hand the insert an empty buffer,
-        // and record_change would add a second final newline (#294).
-        self.record_change(Change::new(
-            start_line,
-            start_col,
-            text.clone(),
-            transformed.clone(),
-        ));
-
-        // Replace the original text
-        self.buffers[self.current_buffer_idx].delete_range(
-            start_line,
-            start_col,
-            end_line,
-            end_col + 1,
-        );
-        self.buffers[self.current_buffer_idx].insert_str(start_line, start_col, &transformed);
-
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
-        self.mark_buffer_modified(self.current_buffer_idx);
-        self.clamp_cursor();
-    }
-
-    /// Toggle case for count characters from cursor (~ command).
-    pub fn toggle_case_chars(&mut self, count: usize) {
-        let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
-        if line_len == 0 || self.cursor.col >= line_len {
-            self.fail_command();
-            return;
-        }
-
-        let start_col = self.cursor.col;
-        let end_col = (start_col + count.max(1) - 1).min(line_len.saturating_sub(1));
-        self.transform_case(
-            self.cursor.line,
-            start_col,
-            self.cursor.line,
-            end_col,
-            CaseOperator::ToggleCase,
-        );
-        // Vim advances the cursor one past the last toggled char, clamped
-        // to the line's last character (:h ~).
-        self.cursor.col = (end_col + 1).min(line_len.saturating_sub(1));
-        self.clamp_cursor();
-        self.expire_curswant();
-    }
-
-    /// Case transformation on current line (guu, gUU, g~~)
-    pub fn case_line(&mut self, op: CaseOperator, count: usize) {
-        let start_line = self.cursor.line;
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let end_line =
-            (start_line + count.saturating_sub(1)).min(buffer.len_lines().saturating_sub(1));
-
-        self.begin_change();
-
-        for line_num in start_line..=end_line {
-            if let Some(line) = self.buffers[self.current_buffer_idx].line(line_num) {
-                let line_str: String = line.chars().collect();
-                let line_str = line_str.trim_end_matches('\n');
-                if line_str.is_empty() {
-                    continue;
-                }
-
-                let transformed: String = match op {
-                    CaseOperator::Lowercase => line_str.to_lowercase(),
-                    CaseOperator::Uppercase => line_str.to_uppercase(),
-                    CaseOperator::ToggleCase => line_str
-                        .chars()
-                        .map(|c| {
-                            if c.is_lowercase() {
-                                c.to_uppercase().next().unwrap_or(c)
-                            } else if c.is_uppercase() {
-                                c.to_lowercase().next().unwrap_or(c)
-                            } else {
-                                c
-                            }
-                        })
-                        .collect(),
-                };
-
-                if line_str != transformed {
-                    // Record deletion
-                    self.record_change(Change::delete(line_num, 0, line_str.to_string()));
-
-                    // Delete old content
-                    let old_len = self.buffers[self.current_buffer_idx].line_len(line_num);
-                    for _ in 0..old_len {
-                        self.buffers[self.current_buffer_idx].delete_char(line_num, 0);
-                    }
-
-                    // Record and insert new content
-                    self.record_change(Change::insert(line_num, 0, transformed.clone()));
-                    self.buffers[self.current_buffer_idx].insert_str(line_num, 0, &transformed);
-                }
-            }
-        }
-
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
-        self.mark_buffer_modified(self.current_buffer_idx);
-
-        // Move cursor to first non-blank of start line
-        self.cursor.line = start_line;
-        self.cursor.col = self.find_first_non_blank(start_line);
-        self.clamp_cursor();
-    }
-
-    /// Case transformation on visual selection
-    pub fn case_visual(&mut self, op: CaseOperator) {
-        self.map_visual_selection_chars(|c| match op {
-            CaseOperator::Lowercase => c.to_lowercase().collect(),
-            CaseOperator::Uppercase => c.to_uppercase().collect(),
-            CaseOperator::ToggleCase => {
-                if c.is_lowercase() {
-                    c.to_uppercase().collect()
-                } else if c.is_uppercase() {
-                    c.to_lowercase().collect()
-                } else {
-                    c.to_string()
-                }
-            }
-        });
-    }
-
     /// `{Visual}r{char}`: every selected character becomes `ch`.
     pub fn replace_visual_selection(&mut self, ch: char) {
         if self.mode != Mode::VisualBlock {
@@ -9229,65 +9037,75 @@ impl Editor {
         self.clamp_cursor();
     }
 
+    /// The column the selection starts in, where Visual operators leave the
+    /// cursor.
+    pub(super) fn selection_start_col(&self) -> usize {
+        let (_, start_col, ..) = self.get_visual_range();
+        match self.mode {
+            Mode::VisualLine => 0,
+            Mode::VisualBlock => {
+                let block = self.visual_block();
+                self.col_at_screen_column(block.top, block.left)
+            }
+            _ => start_col,
+        }
+    }
+
+    /// The characters selected on each line that has any.
+    pub(super) fn selected_line_ranges(&self) -> Vec<(usize, std::ops::Range<usize>)> {
+        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
+        let linewise = self.mode == Mode::VisualLine;
+        let block = (self.mode == Mode::VisualBlock).then(|| self.visual_block());
+        (start_line..=end_line)
+            .filter_map(|line| {
+                let len = self.buffer().line_len(line);
+                let range = if linewise {
+                    0..len
+                } else if let Some(block) = block {
+                    self.block_line(line, block).inside
+                } else {
+                    let from = if line == start_line { start_col } else { 0 };
+                    let past = if line == end_line {
+                        end_col.saturating_add(1).min(len)
+                    } else {
+                        len
+                    };
+                    from..past
+                };
+                (!range.is_empty()).then_some((line, range))
+            })
+            .collect()
+    }
+
     /// Apply `map` to every character of the visual selection, honoring the
     /// mode: whole lines for V, the inclusive span for v, and for Ctrl-V the
     /// characters wholly inside the block.
     /// One undo group, and the cursor ends on the selection start like
     /// Vim's visual operators. Leaves visual mode itself, through the path
     /// that keeps the cursor put and remembers the selection for `gv`.
-    fn map_visual_selection_chars(&mut self, map: impl Fn(char) -> String) {
-        let (start_line, start_col, end_line, end_col) = self.get_visual_range();
-        let linewise = self.mode == Mode::VisualLine;
-        let block = (self.mode == Mode::VisualBlock).then(|| self.visual_block());
-        let block_col = block.map(|block| self.col_at_screen_column(block.top, block.left));
+    pub(super) fn map_visual_selection_chars(&mut self, map: impl Fn(char) -> String) {
+        let (start_line, ..) = self.get_visual_range();
+        let start_col = self.selection_start_col();
+        let ranges = self.selected_line_ranges();
         let buffer_idx = self.current_buffer_idx;
         self.exit_visual_mode();
 
         // Cursor first, so both the change and its undo land on the
         // selection start like Vim.
         self.cursor.line = start_line;
-        self.cursor.col = if linewise {
-            0
-        } else {
-            block_col.unwrap_or(start_col)
-        };
+        self.cursor.col = start_col;
         self.begin_change();
         let mut changed = false;
-        for line_idx in start_line..=end_line {
+        for (line_idx, range) in ranges {
             let Some(line) = self.buffers[buffer_idx].line(line_idx) else {
                 continue;
             };
             let line_str: String = line.chars().collect();
-            let content_len = self.buffers[buffer_idx].line_len(line_idx);
-            if content_len == 0 {
-                continue;
-            }
-            let last = content_len - 1;
-            let (from, to) = if linewise {
-                (0, last)
-            } else if let Some(block) = block {
-                let inside = self.block_line(line_idx, block).inside;
-                if inside.is_empty() {
-                    continue;
-                }
-                (inside.start, inside.end - 1)
-            } else {
-                let from = if line_idx == start_line { start_col } else { 0 };
-                let to = if line_idx == end_line {
-                    end_col.min(last)
-                } else {
-                    last
-                };
-                (from, to)
-            };
-            if from > to {
-                continue;
-            }
             let new_line: String = line_str
                 .chars()
                 .enumerate()
                 .map(|(col, c)| {
-                    if col >= from && col <= to {
+                    if range.contains(&col) {
                         map(c)
                     } else {
                         c.to_string()

@@ -1578,6 +1578,73 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
             test_id: "dashboard_h_digit_opens_harpoon_slot",
         },
     },
+    vim_oracle(
+        "{n}v",
+        "Select n times the last operated area",
+        "a count multiplies the width of one line",
+    ),
+    vim_oracle(
+        "{n}V",
+        "Select n lines, or n times the last operated area",
+        "3V with no earlier area selects three lines",
+    ),
+    vim_oracle(
+        "{n}<C-v>",
+        "Select n columns, or n times the last operated area",
+        "a block multiplies lines and width",
+    ),
+    vim_oracle("g?{motion}", "ROT13 with a motion", "g? takes a motion"),
+    vim_oracle("g??", "ROT13 the line", "g?? rotates the line"),
+    visual_oracle("g?", "ROT13 the selection", "Visual g?"),
+    visual_oracle(
+        "<C-a>",
+        "Add to the numbers of the selection",
+        "each selected line's first number goes up",
+    ),
+    visual_oracle(
+        "<C-x>",
+        "Subtract from the numbers of the selection",
+        "Visual CTRL-X subtracts",
+    ),
+    visual_oracle(
+        "g<C-a>",
+        "Add to the numbers, one step more on each line",
+        "g CTRL-A counts up over the lines that had a number",
+    ),
+    visual_oracle(
+        "g<C-x>",
+        "Subtract from the numbers, one step more on each line",
+        "g CTRL-X counts down",
+    ),
+    visual_oracle(
+        "<Home>",
+        "Extend to the start of the line, same as 0",
+        "Home goes to the first column",
+    ),
+    visual_oracle(
+        "<End>",
+        "Extend to the end of the line, same as $",
+        "End takes the line break",
+    ),
+    visual_oracle(
+        "<C-e>",
+        "Scroll the view down, keeping the selection",
+        "CTRL-E takes a count",
+    ),
+    visual_oracle(
+        "<C-y>",
+        "Scroll the view up, keeping the selection",
+        "CTRL-Y near the end pushes the cursor",
+    ),
+    KeybindCoverage {
+        mode: KeybindMode::Visual,
+        key: "K",
+        description: "Open the man page of the selection",
+        kind: CoverageKind::NeviRegression,
+        state: CoverageState::Protected {
+            test_id: "k_opens_the_page_in_a_read_only_split",
+        },
+    },
 ];
 
 const fn vim_oracle(

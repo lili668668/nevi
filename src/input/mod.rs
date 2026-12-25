@@ -5,7 +5,6 @@ pub(crate) mod page_keys;
 
 pub use motion::{Motion, apply_motion};
 
-use crate::editor::SearchOperand;
 use char_argument::{char_argument, find_target, is_control_of};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -102,10 +101,6 @@ pub struct InputState {
     pub pending_visual_surround: bool,
     /// Pending visual replace (r waiting for the replacement char)
     pub pending_visual_replace: bool,
-    /// Pending comment toggle (gc waiting for motion or second c)
-    pub pending_comment: bool,
-    /// Pending case operator (gu, gU, g~ waiting for motion)
-    pub pending_case_operator: Option<CaseOperator>,
     /// Pending set mark (m waiting for mark name)
     pub pending_set_mark: bool,
     /// Pending goto mark line (' waiting for mark name)
@@ -128,6 +123,33 @@ pub enum Operator {
     Dedent,     // <
     AutoIndent, // =
     Filter,     // !
+    /// `gu`, `gU`, `g~` and `g?`
+    Case(CaseOperator),
+    Comment, // gc
+}
+
+impl Operator {
+    /// The key that, typed again, takes whole lines (`dd`, `guu`, `gcc`).
+    fn line_key(self) -> char {
+        match self {
+            Operator::Delete => 'd',
+            Operator::Change | Operator::Comment => 'c',
+            Operator::Yank => 'y',
+            Operator::Indent => '>',
+            Operator::Dedent => '<',
+            Operator::AutoIndent => '=',
+            Operator::Filter => '!',
+            Operator::Case(CaseOperator::Lowercase) => 'u',
+            Operator::Case(CaseOperator::Uppercase) => 'U',
+            Operator::Case(CaseOperator::ToggleCase) => '~',
+            Operator::Case(CaseOperator::Rot13) => '?',
+        }
+    }
+
+    /// Typed as `g` and a key.
+    fn is_g_operator(self) -> bool {
+        matches!(self, Operator::Case(_) | Operator::Comment)
+    }
 }
 
 /// Case transformation operators
@@ -136,6 +158,7 @@ pub enum CaseOperator {
     Lowercase,  // gu
     Uppercase,  // gU
     ToggleCase, // g~
+    Rot13,      // g?
 }
 
 /// Text object modifier (inner vs around)
@@ -293,13 +316,15 @@ pub enum KeyAction {
     SearchSelectPrev(usize),
     /// One of the searches above as the motion of an operator, with the count
     /// typed on both sides of it.
-    OperatorSearch(SearchOperand, Box<KeyAction>),
-    /// Enter visual mode
-    EnterVisual,
+    OperatorSearch(Operator, Box<KeyAction>),
+    /// An operator with a mark as its motion; the flag is for `` ` ``.
+    OperatorMark(Operator, char, bool),
+    /// Enter visual mode, with the count if one was typed
+    EnterVisual(Option<usize>),
     /// Enter visual line mode
-    EnterVisualLine,
+    EnterVisualLine(Option<usize>),
     /// Enter visual block mode
-    EnterVisualBlock,
+    EnterVisualBlock(Option<usize>),
     /// Enter replace mode with the normal-mode numeric prefix.
     EnterReplace(usize),
     /// Cancel pending Normal-mode input, or show exit guidance when idle.
@@ -405,20 +430,8 @@ pub enum KeyAction {
     AddSurroundMotion(Motion, usize, char),
     /// Add surrounding to current line (yss)
     AddSurroundLine(char),
-    /// Toggle comment on current line (gcc)
-    ToggleCommentLine,
-    /// Toggle comment with motion (gc{motion})
-    ToggleCommentMotion(Motion, usize),
     /// Toggle comment on visual selection
     ToggleCommentVisual,
-    /// Case transformation with motion (gu{motion}, gU{motion}, g~{motion})
-    CaseMotion(CaseOperator, Motion, usize),
-    /// Case transformation on current line (guu, gUU, g~~)
-    CaseLine(CaseOperator, usize),
-    /// Case transformation on text object (guiw, gUaw, etc.)
-    CaseTextObject(CaseOperator, TextObject, usize),
-    /// Toggle comments over a text object (gcip)
-    ToggleCommentTextObject(TextObject, usize),
     /// Harpoon: add current file to marks (<leader>m)
     HarpoonAdd,
     /// Harpoon: toggle menu (<leader>h)
@@ -498,8 +511,6 @@ impl InputState {
             || self.surround_add_line
             || self.pending_visual_surround
             || self.pending_visual_replace
-            || self.pending_comment
-            || self.pending_case_operator.is_some()
             || self.pending_set_mark
             || self.pending_goto_mark_line
             || self.pending_goto_mark_exact
@@ -554,8 +565,6 @@ impl InputState {
         self.surround_add_line = false;
         self.pending_visual_surround = false;
         self.pending_visual_replace = false;
-        self.pending_comment = false;
-        self.pending_case_operator = None;
         self.pending_set_mark = false;
         self.pending_goto_mark_line = false;
         self.pending_goto_mark_exact = false;
@@ -602,20 +611,10 @@ impl InputState {
         self.pending_operator = Some(op);
     }
 
-    fn search_operand(&self) -> Option<SearchOperand> {
-        if let Some(operator) = self.pending_operator {
-            Some(SearchOperand::Operator(operator))
-        } else if let Some(case_op) = self.pending_case_operator {
-            Some(SearchOperand::Case(case_op))
-        } else {
-            self.pending_comment.then_some(SearchOperand::Comment)
-        }
-    }
-
     /// A search command with its count, as the motion of the pending operator
     /// if there is one.
     fn search_action(&mut self, search: fn(usize) -> KeyAction) -> KeyAction {
-        let operand = self.search_operand();
+        let operand = self.pending_operator;
         let count = match operand {
             Some(_) => self.combined_count(),
             None => self.effective_count(),
@@ -629,19 +628,6 @@ impl InputState {
                 KeyAction::OperatorSearch(operand, Box::new(search(count)))
             }
             None => search(count),
-        }
-    }
-
-    /// A count typed between `gc`, `gu`, `gU` or `g~` and the motion.
-    fn accumulate_motion_count(&mut self, key: KeyEvent) -> bool {
-        match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Char(digit @ '0'..='9'))
-                if digit != '0' || self.count.is_some() =>
-            {
-                self.accumulate_count(digit);
-                true
-            }
-            _ => false,
         }
     }
 
@@ -678,6 +664,7 @@ impl InputState {
                 && !matches!(
                     action,
                     KeyAction::OperatorMotion(..)
+                        | KeyAction::OperatorLine(..)
                         | KeyAction::OperatorSearch(..)
                         | KeyAction::Pending
                 )
@@ -883,23 +870,6 @@ impl InputState {
             return self.handle_text_object_type(modifier, key);
         }
 
-        // A search after an operator is its motion (`d/pat`, `cn`, `y*`).
-        if self.search_operand().is_some()
-            && let Some(search) = search_key(key)
-        {
-            return self.search_action(search);
-        }
-
-        // Handle pending comment toggle (gc waiting for motion or 'c')
-        if self.pending_comment {
-            return self.handle_comment_motion(key);
-        }
-
-        // Handle pending case operator (gu, gU, g~ waiting for motion)
-        if let Some(case_op) = self.pending_case_operator {
-            return self.handle_case_motion(case_op, key);
-        }
-
         // Handle pending mark operations
         if self.pending_set_mark {
             if let KeyCode::Char(c) = key.code {
@@ -910,6 +880,19 @@ impl InputState {
             }
             self.reset();
             return KeyAction::Unknown;
+        }
+
+        if let Some(operator) = self.pending_operator
+            && (self.pending_goto_mark_line || self.pending_goto_mark_exact)
+        {
+            let exact = self.pending_goto_mark_exact;
+            self.reset();
+            return match key.code {
+                KeyCode::Char(c) if c.is_ascii_alphabetic() || "'`.^[]<>".contains(c) => {
+                    KeyAction::OperatorMark(operator, c, exact)
+                }
+                _ => KeyAction::Unknown,
+            };
         }
 
         if self.pending_goto_mark_line {
@@ -1005,6 +988,18 @@ impl InputState {
             return KeyAction::Unknown;
         }
 
+        if let Some(operator) = self.pending_operator {
+            if is_line_key(operator, key) {
+                let count = self.combined_count();
+                self.reset();
+                return KeyAction::OperatorLine(operator, count);
+            }
+            // A search after an operator is its motion (`d/pat`, `cn`, `y*`).
+            if let Some(search) = search_key(key) {
+                return self.search_action(search);
+            }
+        }
+
         if self.cannot_follow_operator(key) {
             self.reset();
             return KeyAction::Unknown;
@@ -1035,37 +1030,16 @@ impl InputState {
 
             // Operators
             (KeyModifiers::NONE, KeyCode::Char('d')) => {
-                if self.pending_operator == Some(Operator::Delete) {
-                    // dd - delete line (use combined count for 2d2d = 4 lines)
-                    let final_count = self.combined_count();
-                    self.reset();
-                    KeyAction::OperatorLine(Operator::Delete, final_count)
-                } else {
-                    self.set_operator(Operator::Delete);
-                    KeyAction::Pending
-                }
+                self.set_operator(Operator::Delete);
+                KeyAction::Pending
             }
             (KeyModifiers::NONE, KeyCode::Char('c')) => {
-                if self.pending_operator == Some(Operator::Change) {
-                    // cc - change line
-                    let final_count = self.combined_count();
-                    self.reset();
-                    KeyAction::OperatorLine(Operator::Change, final_count)
-                } else {
-                    self.set_operator(Operator::Change);
-                    KeyAction::Pending
-                }
+                self.set_operator(Operator::Change);
+                KeyAction::Pending
             }
             (KeyModifiers::NONE, KeyCode::Char('y')) => {
-                if self.pending_operator == Some(Operator::Yank) {
-                    // yy - yank line
-                    let final_count = self.combined_count();
-                    self.reset();
-                    KeyAction::OperatorLine(Operator::Yank, final_count)
-                } else {
-                    self.set_operator(Operator::Yank);
-                    KeyAction::Pending
-                }
+                self.set_operator(Operator::Yank);
+                KeyAction::Pending
             }
 
             // Surround operations (ds, cs, ys)
@@ -1099,53 +1073,25 @@ impl InputState {
             // Indent operator
             (KeyModifiers::SHIFT, KeyCode::Char('>'))
             | (KeyModifiers::NONE, KeyCode::Char('>')) => {
-                if self.pending_operator == Some(Operator::Indent) {
-                    // >> - indent line
-                    let final_count = self.combined_count();
-                    self.reset();
-                    KeyAction::OperatorLine(Operator::Indent, final_count)
-                } else {
-                    self.set_operator(Operator::Indent);
-                    KeyAction::Pending
-                }
+                self.set_operator(Operator::Indent);
+                KeyAction::Pending
             }
             // Dedent operator
             (KeyModifiers::SHIFT, KeyCode::Char('<'))
             | (KeyModifiers::NONE, KeyCode::Char('<')) => {
-                if self.pending_operator == Some(Operator::Dedent) {
-                    // << - dedent line
-                    let final_count = self.combined_count();
-                    self.reset();
-                    KeyAction::OperatorLine(Operator::Dedent, final_count)
-                } else {
-                    self.set_operator(Operator::Dedent);
-                    KeyAction::Pending
-                }
+                self.set_operator(Operator::Dedent);
+                KeyAction::Pending
             }
             // Filter operator
             (KeyModifiers::NONE, KeyCode::Char('!'))
             | (KeyModifiers::SHIFT, KeyCode::Char('!')) => {
-                if self.pending_operator == Some(Operator::Filter) {
-                    // !! - filter lines
-                    let final_count = self.combined_count();
-                    self.reset();
-                    KeyAction::OperatorLine(Operator::Filter, final_count)
-                } else {
-                    self.set_operator(Operator::Filter);
-                    KeyAction::Pending
-                }
+                self.set_operator(Operator::Filter);
+                KeyAction::Pending
             }
             // Auto-indent operator
             (KeyModifiers::NONE, KeyCode::Char('=')) => {
-                if self.pending_operator == Some(Operator::AutoIndent) {
-                    // == - auto-indent line
-                    let final_count = self.combined_count();
-                    self.reset();
-                    KeyAction::OperatorLine(Operator::AutoIndent, final_count)
-                } else {
-                    self.set_operator(Operator::AutoIndent);
-                    KeyAction::Pending
-                }
+                self.set_operator(Operator::AutoIndent);
+                KeyAction::Pending
             }
 
             // Marks
@@ -1337,11 +1283,11 @@ impl InputState {
             // <C-a>/<C-x> - add to / subtract from the number under the cursor
             (KeyModifiers::CONTROL, KeyCode::Char('a')) => {
                 self.reset();
-                KeyAction::AddToNumber(count as i64)
+                KeyAction::AddToNumber(signed_count(count))
             }
             (KeyModifiers::CONTROL, KeyCode::Char('x')) => {
                 self.reset();
-                KeyAction::AddToNumber(-(count as i64))
+                KeyAction::AddToNumber(-signed_count(count))
             }
 
             // <C-z> - suspend like :stop. A pending operator or count is
@@ -1522,16 +1468,19 @@ impl InputState {
 
             // Visual mode
             (KeyModifiers::NONE, KeyCode::Char('v')) => {
+                let typed_count = self.count;
                 self.reset();
-                KeyAction::EnterVisual
+                KeyAction::EnterVisual(typed_count)
             }
             (KeyModifiers::SHIFT, KeyCode::Char('V')) => {
+                let typed_count = self.count;
                 self.reset();
-                KeyAction::EnterVisualLine
+                KeyAction::EnterVisualLine(typed_count)
             }
             (KeyModifiers::CONTROL, KeyCode::Char('v')) => {
+                let typed_count = self.count;
                 self.reset();
-                KeyAction::EnterVisualBlock
+                KeyAction::EnterVisualBlock(typed_count)
             }
 
             // Save (temporary)
@@ -1595,20 +1544,34 @@ impl InputState {
         let Some(operator) = self.pending_operator else {
             return false;
         };
+        let g_operator = operator.is_g_operator();
         match key.code {
             KeyCode::Delete => self.count.is_none(),
             KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                !is_control_of(key, "vqzshj")
+                g_operator || !is_control_of(key, "vqzshj")
             }
-            KeyCode::Char('d') => operator != Operator::Delete,
-            KeyCode::Char('c') => operator != Operator::Change,
-            KeyCode::Char('y') => operator != Operator::Yank,
-            KeyCode::Char('>') => operator != Operator::Indent,
-            KeyCode::Char('<') => operator != Operator::Dedent,
-            KeyCode::Char('=') => operator != Operator::AutoIndent,
-            KeyCode::Char('!') => operator != Operator::Filter,
-            KeyCode::Char(c) => "rm@\"ZxXpPJuU.~&CDYSoOIAKRQ:".contains(c),
+            KeyCode::Char('v' | 'V' | 'q') => g_operator,
+            KeyCode::Char(c) => "dcy<>=!rm@\"ZxXpPJuU.~&CDYSoOIAKRQ:".contains(c),
             _ => false,
+        }
+    }
+
+    /// `g` and an operator key. The same one again, as in `gUgU`, takes lines.
+    fn g_operator(&mut self, operator: Operator) -> KeyAction {
+        match self.pending_operator {
+            None => {
+                self.set_operator(operator);
+                KeyAction::Pending
+            }
+            Some(pending) if pending == operator && operator != Operator::Comment => {
+                let count = self.combined_count();
+                self.reset();
+                KeyAction::OperatorLine(operator, count)
+            }
+            Some(_) => {
+                self.reset();
+                KeyAction::Unknown
+            }
         }
     }
 
@@ -1733,30 +1696,18 @@ impl InputState {
                 self.reset();
                 KeyAction::ShowDiagnosticFloat
             }
-            // gc - comment toggle (waits for motion or 'c' for line)
-            ('g', KeyModifiers::NONE, KeyCode::Char('c')) => {
-                self.operator_count = self.count.take();
-                self.pending_comment = true;
-                KeyAction::Pending
-            }
-            // gu - lowercase (waits for motion)
+            ('g', KeyModifiers::NONE, KeyCode::Char('c')) => self.g_operator(Operator::Comment),
             ('g', KeyModifiers::NONE, KeyCode::Char('u')) => {
-                self.operator_count = self.count.take();
-                self.pending_case_operator = Some(CaseOperator::Lowercase);
-                KeyAction::Pending
+                self.g_operator(Operator::Case(CaseOperator::Lowercase))
             }
-            // gU - uppercase (waits for motion)
             ('g', KeyModifiers::SHIFT, KeyCode::Char('U')) => {
-                self.operator_count = self.count.take();
-                self.pending_case_operator = Some(CaseOperator::Uppercase);
-                KeyAction::Pending
+                self.g_operator(Operator::Case(CaseOperator::Uppercase))
             }
-            // g~ - toggle case (waits for motion)
-            ('g', KeyModifiers::SHIFT, KeyCode::Char('~'))
-            | ('g', KeyModifiers::NONE, KeyCode::Char('~')) => {
-                self.operator_count = self.count.take();
-                self.pending_case_operator = Some(CaseOperator::ToggleCase);
-                KeyAction::Pending
+            ('g', KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('~')) => {
+                self.g_operator(Operator::Case(CaseOperator::ToggleCase))
+            }
+            ('g', KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('?')) => {
+                self.g_operator(Operator::Case(CaseOperator::Rot13))
             }
             // gv - reselect last visual selection
             ('g', KeyModifiers::NONE, KeyCode::Char('v')) => {
@@ -2046,12 +1997,6 @@ impl InputState {
         let action = if let Some(op) = self.pending_operator.take() {
             // Use combined count for operator+motion (e.g., 2d3w = 6 words)
             KeyAction::OperatorMotion(op, motion, self.combined_count())
-        } else if let Some(case_op) = self.pending_case_operator {
-            // gu/gU/g~ and gc only get here through a g-prefixed motion
-            // (gUgg, gUg_, gcgg); their other motions are matched directly.
-            KeyAction::CaseMotion(case_op, motion, self.combined_count())
-        } else if self.pending_comment {
-            KeyAction::ToggleCommentMotion(motion, self.combined_count())
         } else {
             KeyAction::Motion(motion, count)
         };
@@ -2107,14 +2052,6 @@ impl InputState {
                 let count = self.combined_count();
                 self.reset();
                 KeyAction::OperatorTextObject(op, text_object, count)
-            } else if let Some(case_op) = self.pending_case_operator.take() {
-                let count = self.combined_count();
-                self.reset();
-                KeyAction::CaseTextObject(case_op, text_object, count)
-            } else if self.pending_comment {
-                let count = self.combined_count();
-                self.reset();
-                KeyAction::ToggleCommentTextObject(text_object, count)
             } else {
                 // In visual mode, just select the text object
                 self.reset();
@@ -2289,284 +2226,17 @@ impl InputState {
             _ => KeyAction::Unknown,
         }
     }
+}
 
-    /// Handle motion after gc (comment toggle)
-    fn handle_comment_motion(&mut self, key: KeyEvent) -> KeyAction {
-        if self.accumulate_motion_count(key) {
-            return KeyAction::Pending;
-        }
-        let count = self.combined_count();
-        match (key.modifiers, key.code) {
-            // gcc - toggle comment on current line
-            (KeyModifiers::NONE, KeyCode::Char('c')) => {
-                self.reset();
-                KeyAction::ToggleCommentLine
-            }
-            // Escape cancels
-            (_, KeyCode::Esc) => {
-                self.reset();
-                KeyAction::Pending
-            }
-            // Line motions
-            (KeyModifiers::NONE, KeyCode::Char('j')) | (_, KeyCode::Down) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::Down, count)
-            }
-            (KeyModifiers::NONE, KeyCode::Char('k')) | (_, KeyCode::Up) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::Up, count)
-            }
-            // Word motions
-            (KeyModifiers::NONE, KeyCode::Char('w')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::WordForward, count)
-            }
-            (KeyModifiers::SHIFT, KeyCode::Char('W')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::BigWordForward, count)
-            }
-            (KeyModifiers::NONE, KeyCode::Char('b')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::WordBackward, count)
-            }
-            (KeyModifiers::SHIFT, KeyCode::Char('B')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::BigWordBackward, count)
-            }
-            (KeyModifiers::NONE, KeyCode::Char('e')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::WordEnd, count)
-            }
-            // Line position motions
-            (KeyModifiers::NONE, KeyCode::Char('0')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::LineStart, count)
-            }
-            (_, KeyCode::Char('$')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::LineEnd, count)
-            }
-            (_, KeyCode::Char('^')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::FirstNonBlank, count)
-            }
-            (_, KeyCode::Char('_')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::LinewiseFirstNonBlank, count)
-            }
-            (_, KeyCode::Char('+')) | (KeyModifiers::NONE, KeyCode::Enter) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::NextLineFirstNonBlank, count)
-            }
-            (_, KeyCode::Char('-')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::PrevLineFirstNonBlank, count)
-            }
-            // Paragraph motions
-            (_, KeyCode::Char('}')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::ParagraphForward, count)
-            }
-            (_, KeyCode::Char('{')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::ParagraphBackward, count)
-            }
-            // Sentence motions
-            (_, KeyCode::Char(')')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::SentenceForward, count)
-            }
-            (_, KeyCode::Char('(')) => {
-                self.reset();
-                KeyAction::ToggleCommentMotion(Motion::SentenceBackward, count)
-            }
-            // File motions
-            (KeyModifiers::SHIFT, KeyCode::Char('G')) => {
-                let motion = self.line_count().map_or(Motion::FileEnd, Motion::GotoLine);
-                self.reset();
-                KeyAction::ToggleCommentMotion(motion, 1)
-            }
-            (_, KeyCode::Char('%')) => {
-                let motion = self
-                    .line_count()
-                    .map_or(Motion::MatchingBracket, Motion::GotoPercent);
-                self.motion_or_operator(motion, 1)
-            }
-            // g-prefixed motions (gcgg, gcg_): the partial-key handler hands
-            // the motion to motion_or_operator, which sees pending_comment.
-            (KeyModifiers::NONE, KeyCode::Char('g')) => {
-                self.partial_key = Some('g');
-                KeyAction::Pending
-            }
-            // Text object support (gcip, gciw, etc.)
-            (KeyModifiers::NONE, KeyCode::Char('i')) => {
-                self.pending_text_object = Some(TextObjectModifier::Inner);
-                KeyAction::Pending
-            }
-            (KeyModifiers::NONE, KeyCode::Char('a')) => {
-                self.pending_text_object = Some(TextObjectModifier::Around);
-                KeyAction::Pending
-            }
-            _ => {
-                self.reset();
-                KeyAction::Unknown
-            }
-        }
-    }
+/// A count as an amount to add; a huge one stays positive.
+pub(crate) fn signed_count(count: usize) -> i64 {
+    i64::try_from(count).unwrap_or(i64::MAX)
+}
 
-    /// Handle motion after gu/gU/g~ (case transformation)
-    fn handle_case_motion(&mut self, case_op: CaseOperator, key: KeyEvent) -> KeyAction {
-        if self.accumulate_motion_count(key) {
-            return KeyAction::Pending;
-        }
-        let count = self.combined_count();
-        match (key.modifiers, key.code) {
-            // guu, gUU, g~~ - operate on current line
-            (KeyModifiers::NONE, KeyCode::Char('u')) if case_op == CaseOperator::Lowercase => {
-                self.reset();
-                KeyAction::CaseLine(case_op, count)
-            }
-            (KeyModifiers::SHIFT, KeyCode::Char('U')) if case_op == CaseOperator::Uppercase => {
-                self.reset();
-                KeyAction::CaseLine(case_op, count)
-            }
-            (KeyModifiers::SHIFT, KeyCode::Char('~'))
-            | (KeyModifiers::NONE, KeyCode::Char('~'))
-                if case_op == CaseOperator::ToggleCase =>
-            {
-                self.reset();
-                KeyAction::CaseLine(case_op, count)
-            }
-            // Escape cancels
-            (_, KeyCode::Esc) => {
-                self.reset();
-                KeyAction::Pending
-            }
-            // Line motions
-            (KeyModifiers::NONE, KeyCode::Char('j')) | (_, KeyCode::Down) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::Down, count)
-            }
-            (KeyModifiers::NONE, KeyCode::Char('k')) | (_, KeyCode::Up) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::Up, count)
-            }
-            // Word motions
-            (KeyModifiers::NONE, KeyCode::Char('w')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::WordForward, count)
-            }
-            (KeyModifiers::SHIFT, KeyCode::Char('W')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::BigWordForward, count)
-            }
-            (KeyModifiers::NONE, KeyCode::Char('b')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::WordBackward, count)
-            }
-            (KeyModifiers::SHIFT, KeyCode::Char('B')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::BigWordBackward, count)
-            }
-            (KeyModifiers::NONE, KeyCode::Char('e')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::WordEnd, count)
-            }
-            (KeyModifiers::SHIFT, KeyCode::Char('E')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::BigWordEnd, count)
-            }
-            // Line position motions
-            (KeyModifiers::NONE, KeyCode::Char('0')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::LineStart, count)
-            }
-            (_, KeyCode::Char('$')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::LineEnd, count)
-            }
-            (_, KeyCode::Char('^')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::FirstNonBlank, count)
-            }
-            (_, KeyCode::Char('_')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::LinewiseFirstNonBlank, count)
-            }
-            (_, KeyCode::Char('+')) | (KeyModifiers::NONE, KeyCode::Enter) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::NextLineFirstNonBlank, count)
-            }
-            (_, KeyCode::Char('-')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::PrevLineFirstNonBlank, count)
-            }
-            // Paragraph motions
-            (_, KeyCode::Char('}')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::ParagraphForward, count)
-            }
-            (_, KeyCode::Char('{')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::ParagraphBackward, count)
-            }
-            // Sentence motions
-            (_, KeyCode::Char(')')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::SentenceForward, count)
-            }
-            (_, KeyCode::Char('(')) => {
-                self.reset();
-                KeyAction::CaseMotion(case_op, Motion::SentenceBackward, count)
-            }
-            // File motions
-            (KeyModifiers::SHIFT, KeyCode::Char('G')) => {
-                let motion = self.line_count().map_or(Motion::FileEnd, Motion::GotoLine);
-                self.reset();
-                KeyAction::CaseMotion(case_op, motion, 1)
-            }
-            (_, KeyCode::Char('%')) => {
-                let motion = self
-                    .line_count()
-                    .map_or(Motion::MatchingBracket, Motion::GotoPercent);
-                self.motion_or_operator(motion, 1)
-            }
-            // Find char motions
-            (
-                KeyModifiers::NONE | KeyModifiers::SHIFT,
-                KeyCode::Char(c @ ('f' | 'F' | 't' | 'T')),
-            ) => {
-                self.pending_find_char = FindCharType::from_key(c);
-                KeyAction::Pending
-            }
-            (_, KeyCode::Char(c @ (';' | ','))) => match self.repeat_find_motion(c == ',') {
-                Some(motion) => self.motion_or_operator(motion, count),
-                None => {
-                    self.reset();
-                    KeyAction::Unknown
-                }
-            },
-            // g-prefixed motions (gUgg, gUg_): the partial-key handler hands
-            // the motion to motion_or_operator, which sees the case operator.
-            (KeyModifiers::NONE, KeyCode::Char('g')) => {
-                self.partial_key = Some('g');
-                KeyAction::Pending
-            }
-            // Text object support (guiw, gUaw, etc.)
-            (KeyModifiers::NONE, KeyCode::Char('i')) => {
-                self.pending_text_object = Some(TextObjectModifier::Inner);
-                KeyAction::Pending
-            }
-            (KeyModifiers::NONE, KeyCode::Char('a')) => {
-                self.pending_text_object = Some(TextObjectModifier::Around);
-                KeyAction::Pending
-            }
-            _ => {
-                self.reset();
-                KeyAction::Unknown
-            }
-        }
-    }
+/// The pending operator's last key again (`dd`, `guu`, `g??`).
+fn is_line_key(operator: Operator, key: KeyEvent) -> bool {
+    matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::SHIFT)
+        && key.code == KeyCode::Char(operator.line_key())
 }
 
 /// The searches that can follow an operator and are one key.
@@ -2717,24 +2387,16 @@ mod tests {
         expected_motion: Motion,
         expected_count: usize,
     ) {
-        match run(keys) {
-            KeyAction::CaseMotion(case, motion, count) => {
-                assert_eq!(case, expected_case);
-                assert_eq!(motion, expected_motion);
-                assert_eq!(count, expected_count);
-            }
-            other => panic!("expected case motion, got {:?}", other),
-        }
+        assert_operator_motion(
+            keys,
+            Operator::Case(expected_case),
+            expected_motion,
+            expected_count,
+        );
     }
 
     fn assert_case_line(keys: &[KeyEvent], expected_case: CaseOperator, expected_count: usize) {
-        match run(keys) {
-            KeyAction::CaseLine(case, count) => {
-                assert_eq!(case, expected_case);
-                assert_eq!(count, expected_count);
-            }
-            other => panic!("expected case line, got {:?}", other),
-        }
+        assert_operator_line(keys, Operator::Case(expected_case), expected_count);
     }
 
     #[test]
@@ -3391,15 +3053,15 @@ mod tests {
         }
 
         match run(&[key('v')]) {
-            KeyAction::EnterVisual => {}
+            KeyAction::EnterVisual(None) => {}
             other => panic!("expected EnterVisual, got {:?}", other),
         }
         match run(&[shift('V')]) {
-            KeyAction::EnterVisualLine => {}
+            KeyAction::EnterVisualLine(None) => {}
             other => panic!("expected EnterVisualLine, got {:?}", other),
         }
         match run(&[ctrl('v')]) {
-            KeyAction::EnterVisualBlock => {}
+            KeyAction::EnterVisualBlock(None) => {}
             other => panic!("expected EnterVisualBlock, got {:?}", other),
         }
         match run(&[key('g'), key('v')]) {
@@ -3495,14 +3157,13 @@ mod tests {
             other => panic!("expected AddSurroundLine, got {:?}", other),
         }
 
-        match run(&[key('g'), key('c'), key('c')]) {
-            KeyAction::ToggleCommentLine => {}
-            other => panic!("expected ToggleCommentLine, got {:?}", other),
-        }
-        match run(&[key('g'), key('c'), key('j')]) {
-            KeyAction::ToggleCommentMotion(Motion::Down, 1) => {}
-            other => panic!("expected ToggleCommentMotion, got {:?}", other),
-        }
+        assert_operator_line(&[key('g'), key('c'), key('c')], Operator::Comment, 1);
+        assert_operator_motion(
+            &[key('g'), key('c'), key('j')],
+            Operator::Comment,
+            Motion::Down,
+            1,
+        );
 
         match run(&[key('m'), key('a')]) {
             KeyAction::SetMark('a') => {}

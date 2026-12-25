@@ -101,14 +101,15 @@ fn finder_severity_color(display: &str) -> Option<Color> {
 use crate::commands::{Command, CommandPopupMode, CommandResult, PendingDigraph};
 use crate::config::{CommandModeAction, LeaderAction};
 use crate::editor::{
-    Block, Cursor, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, Pane,
-    PaneDirection, SearchDirection, SplitLayout,
+    Block, Cursor, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, OperatedArea,
+    Pane, PaneDirection, SearchDirection, SplitLayout,
 };
 use crate::input::char_argument::{char_argument, find_target, is_control_of};
 use crate::input::page_keys::shift_arrow_as_page_key;
+use crate::input::signed_count;
 use crate::input::{
-    FindCharType, InsertPosition, KeyAction, Motion, Operator, TextObject, TextObjectModifier,
-    TextObjectType,
+    CaseOperator, FindCharType, InsertPosition, KeyAction, Motion, Operator, TextObject,
+    TextObjectModifier, TextObjectType,
 };
 use crate::labeled_jump::LabeledJumpTarget;
 use crate::lsp::types::{CompletionKind, Diagnostic, DiagnosticSeverity, DiagnosticTags};
@@ -3795,14 +3796,19 @@ impl Terminal {
             pending.push_str(&count.to_string());
         }
         if let Some(op) = editor.input_state.pending_operator {
-            pending.push(match op {
-                Operator::Delete => 'd',
-                Operator::Change => 'c',
-                Operator::Yank => 'y',
-                Operator::Indent => '>',
-                Operator::Dedent => '<',
-                Operator::AutoIndent => '=',
-                Operator::Filter => '!',
+            pending.push_str(match op {
+                Operator::Delete => "d",
+                Operator::Change => "c",
+                Operator::Yank => "y",
+                Operator::Indent => ">",
+                Operator::Dedent => "<",
+                Operator::AutoIndent => "=",
+                Operator::Filter => "!",
+                Operator::Case(CaseOperator::Lowercase) => "gu",
+                Operator::Case(CaseOperator::Uppercase) => "gU",
+                Operator::Case(CaseOperator::ToggleCase) => "g~",
+                Operator::Case(CaseOperator::Rot13) => "g?",
+                Operator::Comment => "gc",
             });
         }
 
@@ -7430,6 +7436,10 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
         }
     }
 
+    if close_man_page_key(editor, key) {
+        return;
+    }
+
     if refuse_record_key(editor, key) {
         return;
     }
@@ -7444,6 +7454,19 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
         editor.dot_repeat.mark_count_key();
     }
     run_normal_action(editor, action, register_before_action);
+}
+
+/// `q` closes a man page window, as Neovim's `man` filetype maps it.
+fn close_man_page_key(editor: &mut Editor, key: KeyEvent) -> bool {
+    let closes = key.modifiers == KeyModifiers::NONE
+        && key.code == KeyCode::Char('q')
+        && editor.buffer().is_man_page()
+        && !editor.input_state.has_pending_sequence()
+        && !editor.macros.is_recording();
+    if closes {
+        execute_command(editor, Command::Quit);
+    }
+    closes
 }
 
 /// Carry out a command `process_normal_key` parsed. Visual mode shares the
@@ -7474,15 +7497,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 .input_state
                 .take_register()
                 .or(register_before_action);
-            match op {
-                Operator::Delete => editor.delete_motion(motion, count, register),
-                Operator::Change => editor.change_motion(motion, count, register),
-                Operator::Yank => editor.yank_motion(motion, count, register),
-                Operator::Indent => editor.indent_motion(motion, count),
-                Operator::Dedent => editor.dedent_motion(motion, count),
-                Operator::AutoIndent => editor.auto_indent_motion(motion, count),
-                Operator::Filter => editor.filter_motion(motion, count),
-            }
+            editor.operate_motion(op, motion, count, register);
         }
 
         KeyAction::OperatorLine(op, count) => {
@@ -7490,22 +7505,15 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 .input_state
                 .take_register()
                 .or(register_before_action);
-            if editor.line_count_fails(count) {
-                editor.fail_command();
-                return;
-            }
-            if !matches!(op, Operator::Yank | Operator::Filter) {
-                editor.dot_repeat.mark_operator();
-            }
-            match op {
-                Operator::Delete => editor.delete_line(count, register),
-                Operator::Change => editor.change_line(count, register),
-                Operator::Yank => editor.yank_line(count, register),
-                Operator::Indent => editor.indent_line(count),
-                Operator::Dedent => editor.dedent_line(count),
-                Operator::AutoIndent => editor.auto_indent_line(count),
-                Operator::Filter => editor.filter_line(count),
-            }
+            editor.operate_lines(op, count, register);
+        }
+
+        KeyAction::OperatorMark(op, name, exact) => {
+            let register = editor
+                .input_state
+                .take_register()
+                .or(register_before_action);
+            editor.operate_to_mark(op, name, exact, register);
         }
 
         KeyAction::OperatorTextObject(op, text_object, count) => {
@@ -7518,27 +7526,6 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
 
         KeyAction::SelectTextObject(text_object) => {
             editor.select_text_object(text_object, 1);
-        }
-
-        KeyAction::CaseMotion(case_op, motion, count) => {
-            editor.case_motion(case_op, motion, count);
-        }
-
-        KeyAction::CaseLine(case_op, count) => {
-            if editor.line_count_fails(count) {
-                editor.fail_command();
-            } else {
-                editor.dot_repeat.mark_operator();
-                editor.case_line(case_op, count);
-            }
-        }
-
-        KeyAction::CaseTextObject(case_op, text_object, count) => {
-            editor.case_text_object(case_op, text_object, count);
-        }
-
-        KeyAction::ToggleCommentTextObject(text_object, count) => {
-            editor.toggle_comment_text_object(text_object, count);
         }
 
         KeyAction::SetMark(name) => {
@@ -7899,16 +7886,28 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             editor.search_select_prev(count);
         }
 
-        KeyAction::EnterVisual => {
+        KeyAction::EnterVisual(None) => {
             editor.enter_visual_mode();
         }
 
-        KeyAction::EnterVisualLine => {
+        KeyAction::EnterVisualLine(None) => {
             editor.enter_visual_line_mode();
         }
 
-        KeyAction::EnterVisualBlock => {
+        KeyAction::EnterVisualBlock(None) => {
             editor.enter_visual_block_mode();
+        }
+
+        KeyAction::EnterVisual(Some(count)) => {
+            editor.enter_counted_visual_mode(Mode::Visual, count);
+        }
+
+        KeyAction::EnterVisualLine(Some(count)) => {
+            editor.enter_counted_visual_mode(Mode::VisualLine, count);
+        }
+
+        KeyAction::EnterVisualBlock(Some(count)) => {
+            editor.enter_counted_visual_mode(Mode::VisualBlock, count);
         }
 
         KeyAction::EnterReplace(count) => {
@@ -8237,14 +8236,6 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
 
         KeyAction::AddSurroundLine(surround_char) => {
             editor.add_surrounding_line(surround_char);
-        }
-
-        KeyAction::ToggleCommentLine => {
-            editor.toggle_comment_line();
-        }
-
-        KeyAction::ToggleCommentMotion(motion, count) => {
-            editor.toggle_comment_motion(motion, count);
         }
 
         KeyAction::ToggleCommentVisual => {
@@ -9401,6 +9392,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     if editor.input_state.pending_visual_surround {
         editor.input_state.pending_visual_surround = false;
         if let KeyCode::Char(c) = key.code {
+            editor.remember_operated_area(OperatedArea::AsSelected);
             editor.surround_visual_selection(c);
         }
         return;
@@ -9413,6 +9405,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             editor.exit_visual_mode();
         } else if let Some(ch) = char_argument(key).filter(|_| !is_control_of(key, "vq")) {
+            editor.remember_operated_area(OperatedArea::AsSelected);
             editor.replace_visual_with_key_char(ch);
         }
         return;
@@ -9508,6 +9501,10 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     let register = editor.input_state.take_register();
     let explicit_count = typed_count.map(|count| count.min(max_count));
     let count = explicit_count.unwrap_or(1);
+
+    if let Some(area) = OperatedArea::of_key(key) {
+        editor.remember_operated_area(area);
+    }
 
     match (key.modifiers, key.code) {
         // Exit visual mode
@@ -9631,16 +9628,16 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         }
 
         // Line motions
-        (KeyModifiers::NONE, KeyCode::Char('0')) => {
+        (KeyModifiers::NONE, KeyCode::Char('0') | KeyCode::Home) => {
             editor.apply_motion(Motion::LineStart, 1);
         }
-        (_, KeyCode::Char('^')) => {
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('^')) => {
             editor.apply_motion(Motion::FirstNonBlank, 1);
         }
         (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('_')) => {
             editor.apply_motion(Motion::LinewiseFirstNonBlank, count);
         }
-        (_, KeyCode::Char('$')) => {
+        (_, KeyCode::Char('$')) | (KeyModifiers::NONE, KeyCode::End) => {
             editor.apply_motion(Motion::LineEnd, count);
         }
 
@@ -9754,6 +9751,9 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         (_, KeyCode::Char('=')) => {
             editor.auto_indent_visual();
         }
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('K')) => {
+            editor.visual_man_page(typed_count);
+        }
 
         // Neovim's default `xmap *` / `xmap #`: search for the selection.
         (_, KeyCode::Char('*')) => {
@@ -9770,7 +9770,22 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             visual_keys::handle_parsed_key(editor, key);
         }
 
-        (KeyModifiers::CONTROL, KeyCode::Char('e' | 'y' | 'g')) => {}
+        (KeyModifiers::CONTROL, KeyCode::Char('e')) => {
+            editor.scroll_pane_viewport(editor.active_pane_idx(), count as isize);
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('y')) => {
+            editor.scroll_pane_viewport(editor.active_pane_idx(), -(count as isize));
+        }
+
+        (KeyModifiers::CONTROL, KeyCode::Char('g')) => {}
+        (KeyModifiers::CONTROL, KeyCode::Char('a')) => {
+            let amount = signed_count(typed_count.unwrap_or(1));
+            editor.add_to_selected_numbers(amount, false);
+        }
+        (KeyModifiers::CONTROL, KeyCode::Char('x')) => {
+            let amount = signed_count(typed_count.unwrap_or(1));
+            editor.add_to_selected_numbers(-amount, false);
+        }
 
         (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(':')) => {
             enter_command_mode_on_selection(editor, "'<,'>");
@@ -11588,6 +11603,7 @@ mod tests {
     mod labeled_jump;
     mod list_paging;
     mod lsp_pickers;
+    mod man_page;
     mod normal_interrupt;
     mod percent_counts;
     mod prompt_paging;

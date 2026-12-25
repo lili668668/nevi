@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::{
-    Buffer, CaseOperator, Editor, MAX_VISIBLE_SEARCH_MATCHES, Mode, SearchDirection, SearchOrigin,
+    Buffer, Editor, MAX_VISIBLE_SEARCH_MATCHES, Mode, SearchDirection, SearchOrigin,
     SearchStepStart, VisualSelection,
 };
 use crate::ex::ExError;
@@ -27,14 +27,6 @@ const COUNT_TIME_LIMIT: Duration = Duration::from_millis(500);
 const LINES_ABOVE_WINDOW: usize = 100;
 
 const NO_PREVIOUS_PATTERN: &str = "No previous search pattern";
-
-/// The operator that a search gives its range to (`d/pat`, `cn`, `y*`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SearchOperand {
-    Operator(Operator),
-    Case(CaseOperator),
-    Comment,
-}
 
 /// What follows the pattern of a search command (`:h search-offset`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -692,7 +684,7 @@ impl Editor {
     }
 
     /// Give `operand` the range from the cursor to where a search ended.
-    fn operate_to(&mut self, operand: SearchOperand, register: Option<char>, found: Searched) {
+    fn operate_to(&mut self, operator: Operator, register: Option<char>, found: Searched) {
         let (line, col) = found.position;
         let motion = Motion::SearchMatch {
             line,
@@ -700,17 +692,7 @@ impl Editor {
             linewise: found.linewise,
             inclusive: found.inclusive,
         };
-        match operand {
-            SearchOperand::Operator(Operator::Delete) => self.delete_motion(motion, 1, register),
-            SearchOperand::Operator(Operator::Change) => self.change_motion(motion, 1, register),
-            SearchOperand::Operator(Operator::Yank) => self.yank_motion(motion, 1, register),
-            SearchOperand::Operator(Operator::Indent) => self.indent_motion(motion, 1),
-            SearchOperand::Operator(Operator::Dedent) => self.dedent_motion(motion, 1),
-            SearchOperand::Operator(Operator::AutoIndent) => self.auto_indent_motion(motion, 1),
-            SearchOperand::Operator(Operator::Filter) => self.filter_motion(motion, 1),
-            SearchOperand::Case(op) => self.case_motion(op, motion, 1),
-            SearchOperand::Comment => self.toggle_comment_motion(motion, 1),
-        }
+        self.operate_motion(operator, motion, 1, register);
     }
 
     /// Move to what a search found from `origin`, or give it to the pending
@@ -719,7 +701,7 @@ impl Editor {
         &mut self,
         found: Searched,
         origin: Position,
-        operand: Option<(SearchOperand, Option<char>)>,
+        operand: Option<(Operator, Option<char>)>,
         record: bool,
     ) {
         if found.wrapped {
@@ -1439,16 +1421,16 @@ impl Editor {
             return;
         };
         match operand {
-            SearchOperand::Operator(Operator::Delete) => self.visual_delete(register),
-            SearchOperand::Operator(Operator::Change) => self.visual_change(register),
-            SearchOperand::Operator(Operator::Yank) => self.visual_yank(register),
-            SearchOperand::Operator(Operator::Indent) => self.shift_visual_lines(true, 1),
-            SearchOperand::Operator(Operator::Dedent) => self.shift_visual_lines(false, 1),
-            SearchOperand::Operator(Operator::AutoIndent) => self.auto_indent_visual(),
+            Operator::Delete => self.visual_delete(register),
+            Operator::Change => self.visual_change(register),
+            Operator::Yank => self.visual_yank(register),
+            Operator::Indent => self.shift_visual_lines(true, 1),
+            Operator::Dedent => self.shift_visual_lines(false, 1),
+            Operator::AutoIndent => self.auto_indent_visual(),
             // Visual `!` opens the command line itself.
-            SearchOperand::Operator(Operator::Filter) => {}
-            SearchOperand::Case(op) => self.case_visual(op),
-            SearchOperand::Comment => {
+            Operator::Filter => {}
+            Operator::Case(case) => self.case_visual(case),
+            Operator::Comment => {
                 let (first, col, last, _) = self.get_visual_range();
                 self.exit_visual_mode();
                 self.move_to(first, col);

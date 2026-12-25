@@ -9,11 +9,11 @@ use crate::input::motion::last_addressable_line;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VisualExtent {
-    mode: Mode,
+    pub(super) mode: Mode,
     pub(super) lines: usize,
     /// The screen columns of a one-line characterwise selection, the column a
     /// longer one ends on, or the cells across a block.
-    width: usize,
+    pub(super) width: usize,
     pub(super) to_line_end: bool,
 }
 

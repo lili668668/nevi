@@ -92,9 +92,18 @@ fn receive(
 pub(crate) fn run(
     command_line: &str,
     input: String,
+    interrupted: impl FnMut() -> bool,
+) -> Result<Output, Error> {
+    run_prepared(command(command_line), input, interrupted)
+}
+
+/// Run `command`, whose process group must be its own on Unix, the same way.
+pub(crate) fn run_prepared(
+    mut command: std::process::Command,
+    input: String,
     mut interrupted: impl FnMut() -> bool,
 ) -> Result<Output, Error> {
-    let mut child = command(command_line)
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;

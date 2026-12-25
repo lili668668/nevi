@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod autoindent_cases;
 mod block_insert_cases;
 mod block_register_cases;
+mod case_operator_cases;
 mod char_argument_cases;
 mod dot_count_cases;
 mod editing_cases;
@@ -22,6 +23,7 @@ mod mark_adjust_cases;
 mod mark_cases;
 mod motion_boundary_cases;
 mod neovim_process;
+mod number_cases;
 mod open_line_cases;
 mod playback_cases;
 mod replace_cases;
@@ -34,8 +36,10 @@ mod substitute_cases;
 mod text_object_cases;
 mod viewport_cases;
 mod visual_cases;
+mod visual_count_cases;
 mod visual_final_line_cases;
 mod visual_insert_cases;
+mod visual_key_cases;
 mod visual_prefix_cases;
 mod visual_put_cases;
 mod visual_register_cases;
@@ -44,6 +48,7 @@ mod visual_repeat_cases;
 use autoindent_cases::AUTOINDENT_CASES;
 use block_insert_cases::BLOCK_INSERT_CASES;
 use block_register_cases::BLOCK_REGISTER_CASES;
+use case_operator_cases::CASE_OPERATOR_CASES;
 use char_argument_cases::CHAR_ARGUMENT_CASES;
 use dot_count_cases::DOT_COUNT_CASES;
 use editing_cases::EDITING_CASES;
@@ -58,6 +63,7 @@ use mark_adjust_cases::MARK_ADJUST_CASES;
 use mark_cases::MARK_CASES;
 use motion_boundary_cases::MOTION_BOUNDARY_CASES;
 pub(crate) use neovim_process::run_neovim;
+use number_cases::NUMBER_CASES;
 use open_line_cases::OPEN_LINE_CASES;
 use playback_cases::PLAYBACK_CASES;
 use replace_cases::REPLACE_CASES;
@@ -70,8 +76,10 @@ use substitute_cases::SUBSTITUTE_CASES;
 use text_object_cases::TEXT_OBJECT_CASES;
 use viewport_cases::VIEWPORT_CASES;
 use visual_cases::VISUAL_CASES;
+use visual_count_cases::VISUAL_COUNT_CASES;
 use visual_final_line_cases::VISUAL_FINAL_LINE_CASES;
 use visual_insert_cases::VISUAL_INSERT_CASES;
+use visual_key_cases::VISUAL_KEY_CASES;
 use visual_prefix_cases::VISUAL_PREFIX_CASES;
 use visual_put_cases::VISUAL_PUT_CASES;
 use visual_register_cases::VISUAL_REGISTER_CASES;
@@ -1595,6 +1603,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
         cases: MOTION_BOUNDARY_CASES,
     },
     OracleCategory {
+        name: "numbers",
+        cases: NUMBER_CASES,
+    },
+    OracleCategory {
         name: "open-line",
         cases: OPEN_LINE_CASES,
     },
@@ -1639,12 +1651,24 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
         cases: VISUAL_CASES,
     },
     OracleCategory {
+        name: "visual-count",
+        cases: VISUAL_COUNT_CASES,
+    },
+    OracleCategory {
+        name: "visual-keys",
+        cases: VISUAL_KEY_CASES,
+    },
+    OracleCategory {
         name: "visual-prefix",
         cases: VISUAL_PREFIX_CASES,
     },
     OracleCategory {
         name: "visual-register",
         cases: VISUAL_REGISTER_CASES,
+    },
+    OracleCategory {
+        name: "case-operators",
+        cases: CASE_OPERATOR_CASES,
     },
     OracleCategory {
         name: "char-argument",

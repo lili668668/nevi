@@ -1,0 +1,75 @@
+use super::OracleCase;
+
+const TEXT: &str = "abcdefghijklmnop\nqrstuvwxyz012345\n\tTab line wide 漢字漢字 end\nshort\n\n漢字かな mixed text\nlast one here\n";
+
+const fn case(name: &'static str, keys: &'static str) -> OracleCase {
+    OracleCase {
+        name,
+        initial_text: TEXT,
+        keys,
+    }
+}
+
+/// `{count}v`, `{count}V` and `{count}<C-v>`, verified against real Neovim.
+pub(super) const VISUAL_COUNT_CASES: &[OracleCase] = &[
+    case("3v with no earlier area selects three characters", "3vd"),
+    case("3V with no earlier area selects three lines", "3Vd"),
+    case(
+        "3 CTRL-V with no earlier area selects three columns",
+        "j3<C-v>d",
+    ),
+    case("a count past the line end reaches the line break", "$3vd"),
+    case("a count that cannot move leaves Visual mode on", "$2vd"),
+    case("a count of lines stops at the last line", "G3Vd"),
+    case("v with a count stops at the end of the line", "99vd"),
+    case("1v selects the size of the last area", "vlly2j1vd"),
+    case("a count multiplies the width of one line", "vllyj2vd"),
+    case("a width past the line end takes the line break", "vlly9vd"),
+    case("the area keeps its mode whichever key is typed", "Vyj2vd"),
+    case("a linewise area ignores CTRL-V", "Vjyj2<C-v>d"),
+    case("a block multiplies lines and width", "<C-v>jly2j2vd"),
+    case("a block keeps its mode for V", "<C-v>jlyjj2Vd"),
+    case("a multi-line area multiplies lines only", "vjlly3j2vd"),
+    case("a multi-line area keeps its end column", "vjllyjj1vd"),
+    case("an area to the line end stays at the end", "v$yj2vd"),
+    case("a linewise area made with the line end", "V$yj1vd"),
+    case("a block to the line ends", "<C-v>j$yjj2vd"),
+    case("D makes the area linewise", "vllD2j1vd"),
+    case("X makes the area linewise", "vllX2jVd"),
+    case("Y makes the area linewise", "vllY2j1vd"),
+    case("X keeps a block a block", "<C-v>jlXjj1vd"),
+    case("D takes a block to the line ends", "<C-v>jlDj1vd"),
+    case("C takes a block to the line ends", "<C-v>jlCz<Esc>j1vd"),
+    case("I makes the area linewise", "vllIz<Esc>j1vd"),
+    case("I keeps a block a block", "<C-v>jlIz<Esc>jj1vd"),
+    case("c keeps the size", "vllcz<Esc>j1vd"),
+    case("u keeps the size", "vlluj1vd"),
+    case("r keeps the size", "vllrzj1vd"),
+    case("J keeps the size", "vllJj1vd"),
+    case("gJ keeps the size", "vllgJj1vd"),
+    case("indent keeps the size", "vll>j1vd"),
+    case("g? keeps the size", "vllg?j1vd"),
+    case("gu keeps the size", "vllguj1vd"),
+    case("gc keeps the size", "vllgcj1vd"),
+    case("p keeps the size", "vllpj1vd"),
+    case("the command line keeps the size", "vll:<Esc>j1vd"),
+    case("Esc does not set the size", "vll<Esc>j1vd"),
+    case("yank in a text object sets the size", "viwdj1vd"),
+    case("a count inside Visual mode is ignored", "vll2<C-v>d"),
+    case("o does not set the size", "vllyj2vo0d"),
+    case("the counted cursor keeps its column for j", "vllyj2vjd"),
+    case("a block keeps its width for j", "<C-v>jlyjj02<C-v>jd"),
+    case(
+        "the counted column is kept after the line end",
+        "<C-v>lljyjj02<C-v>d",
+    ),
+    case("a count on a tab starts at its last cell", "vllyjj01vd"),
+    case("a counted block starts at the tab", "<C-v>lljyjj0l2<C-v>d"),
+    case("a linewise area on a tab keeps the tab column", "Vyjj02vd"),
+    case("wide characters count screen cells", "vllyjjjj01vd"),
+    case("repeat with dot after a counted delete", "vllyj2vd."),
+    case("dot does not change the size", "vlldj.j1vd"),
+    case("a macro repeats a counted area", "qq2vdq@qj@q"),
+    case("a count that cannot move stops a macro", "qq$2vlq0@q"),
+    case("insert after a counted block", "<C-v>jllyj02<C-v>Az<Esc>"),
+];

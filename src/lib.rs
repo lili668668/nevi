@@ -27,6 +27,7 @@ mod keybind_coverage;
 pub mod labeled_jump;
 pub mod lsp;
 pub mod macro_lens;
+mod man_page;
 pub mod markdown_preview;
 pub mod method_motion;
 pub mod mouse;

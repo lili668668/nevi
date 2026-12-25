@@ -209,7 +209,7 @@ The mouse works like nvim's `mouse=nvi` (on by default). Turn it off with
 
 A left click while a command is half typed works like Neovim:
 
-- After an operator (`d`, `c`, `y`, `>`, `<`, `=`, `gc`, `gu`, `gU`, `g~`), the
+- After an operator (`d`, `c`, `y`, `>`, `<`, `=`, `gc`, `gu`, `gU`, `g~`, `g?`), the
   operator runs from the cursor to the clicked character, which is not included;
   a click past the end of a line takes the rest of it. `"{register}` applies and
   a count does not. One `u` undoes it, and `.` still repeats the change before it.
@@ -277,6 +277,10 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `gu` | Lowercase |
 | `gU` | Uppercase |
 | `g~` | Toggle case |
+| `g?` | ROT13 |
+| `gc` | [Toggle comment](#comment) |
+
+The case operators, `g?` and `gc` take every motion, text object, search and mark another operator takes, such as `gUl`, `g~H`, `gU]]`, `g?/pat` or `gc'a`. Doubled they work on lines, with a count on that many: `guu` or `gugu`.
 
 ### Delete/Change/Yank
 
@@ -317,7 +321,7 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `Ctrl+a` / `{n}Ctrl+a` | Add 1 (or count) to the number at or after the cursor |
 | `Ctrl+x` / `{n}Ctrl+x` | Subtract 1 (or count) from the number at or after the cursor |
 
-> **Note:** Like Neovim's default `nrformats=bin,hex`: decimal numbers with an optional `-`, `0x` hex, and `0b` binary. Leading zeros keep their width (`007` becomes `008`), hex digits keep their case, and the cursor lands on the last digit. Works with `.` and undoes in one step.
+> **Note:** Like Neovim's default `nrformats=bin,hex`: decimal numbers with an optional `-`, `0x` hex, and `0b` binary. Leading zeros keep their width (`007` becomes `008`), hex digits keep their case, and the cursor lands on the last digit. Works with `.`, undoes in one step, and `'[` / `']` mark the changed number. A `-` counts as a sign, a result past 64 bits turns around to the other sign, and a number too large for 64 bits is set to the largest one. [Visual mode](#visual-mode) changes the numbers of a selection.
 
 ### Undo/Redo
 
@@ -348,6 +352,10 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `gUU` | Uppercase entire line |
 | `g~{motion}` | Toggle case with motion |
 | `g~~` | Toggle case of entire line |
+| `g?{motion}` | ROT13 with motion |
+| `g??` / `g?g?` | ROT13 the entire line |
+
+> **Note:** As in Neovim, `guu`, `gUU`, `g~~` and `g??` with a count keep the column. Without one the cursor also keeps it, unless it was past the first non-blank, where it then goes.
 
 ### Join Lines
 
@@ -579,6 +587,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `v` | Enter character-wise visual mode |
 | `V` | Enter line-wise visual mode |
 | `Ctrl+v` | Enter block visual mode |
+| `{n}v` / `{n}V` / `{n}Ctrl+v` | Select an area n times the size of the last one an operator took, of the same kind; with none yet, n characters or lines |
 
 **While in Visual Mode:**
 
@@ -616,6 +625,8 @@ Moving the cursor cancels that restoration and counted replay history.
 | `zz` / `zt` / `zb` | Scroll the cursor line to the center, top or bottom; a count moves the selection end to that line first |
 | `z.` / `z-` / `z<CR>` | The same as `zz` / `zb` / `zt`, then move to the first nonblank |
 | `zh` / `zl` / `zH` / `zL` / `zs` / `ze` | Scroll the view sideways (wrap off) |
+| `Ctrl+e` / `Ctrl+y` | Scroll the view down / up by a count of lines; the selection end moves only when it would leave the view |
+| `Home` / `End` | Same as `0` / `$` |
 | `"{register}` | Use that register for the next `d`, `x`, `c`, `s`, `y` or `p`, or their uppercase forms; any other command drops it |
 | `d` | Delete selection |
 | `D` | Delete selected lines (or from block left edge to line end in block mode) |
@@ -632,6 +643,10 @@ Moving the cursor cancels that restoration and counted replay history.
 | `~` | Toggle case of selection |
 | `u` / `U` | Lowercase / uppercase selection |
 | `gu` / `gU` / `g~` | Lowercase / uppercase / toggle case of selection |
+| `g?` | ROT13 the selection |
+| `Ctrl+a` / `Ctrl+x` | Add 1 (or count) to / subtract it from the first number of each selected line, looking only inside the selection |
+| `g Ctrl+a` / `g Ctrl+x` | The same, but each line with a number changes by one step more than the one before (1, 2, 3) |
+| `K` / `{n}K` | Open the [man page](#man-pages) of the selected text, in section n with a count |
 | `r{char}` | Replace every selected character with {char}; `Enter` writes carriage return characters, or splits the lines in block mode |
 | `Del` | Delete selection; after a count it drops the last digit |
 | `J` / `gJ` | Join the selected lines with / without spaces, at least two |
@@ -656,6 +671,12 @@ Moving the cursor cancels that restoration and counted replay history.
 Any other key after `g`, `z`, `Z`, `[`, `]` or another two-key prefix does nothing, and Visual mode stays active.
 
 `.` repeats a change made here on a selection of the same size at the cursor, ignoring any count: as many lines after `V`, the same screen width after `v` on one line, the same line count and end column over several lines, the same rows and columns for a block, and still to the line ends after `$`. Where the text is shorter, the selection shrinks to fit. After a paste over a selection `.` deletes that much, and after `P` it also leaves the registers alone. `gv`, `'<` and `'>` stay as they were.
+
+### Man Pages
+
+`K` on a selection runs `man` for the selected text and shows the page in a read-only window below, as Neovim's default `keywordprg` (`:Man`) does. `printf`, `printf(3)` and, with a count, `3K` on `printf` are understood; blanks around the text are ignored, and blanks inside it become `_` if the text is no page name as it stands. Text on several lines, text starting with `-` and names holding `/`, `\`, `$`, a backtick or `"` are refused. Normal mode `K` stays [hover](#lsp).
+
+The window is named like `man://printf(1)`. `q` or `:q` closes it and the page goes with it; it cannot be edited or saved. A second `K`, also on a word in the page, shows the new page in the same window. Nevi waits up to 10 seconds for `man`, and `Ctrl+C` stops it. Where no `man` program is installed, such as on Windows, `K` says so.
 
 ---
 
@@ -737,7 +758,7 @@ Language Server Protocol features for code intelligence.
 | `gf` | Open file under cursor |
 | `gx` | Open URL under cursor |
 | `gr` | Find references (`PageUp` / `PageDown` move a page through the list) |
-| `K` | Show hover documentation (`Ctrl+d` / `Ctrl+u` or `PageDown` / `PageUp` page through a long one) |
+| `K` | Show hover documentation (`Ctrl+d` / `Ctrl+u` or `PageDown` / `PageUp` page through a long one). In [Visual mode](#visual-mode) `K` opens the [man page](#man-pages) of the selection |
 | `gl` | Show diagnostic in floating window |
 | `]d` | Go to next diagnostic |
 | `[d` | Go to previous diagnostic |
