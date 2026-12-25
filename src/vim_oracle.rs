@@ -11,6 +11,7 @@ mod increment_cases;
 mod insert_entry_cases;
 mod linewise_cases;
 mod mark_cases;
+mod neovim_process;
 mod open_line_cases;
 mod replace_cases;
 mod search_cases;
@@ -28,6 +29,7 @@ use increment_cases::INCREMENT_CASES;
 use insert_entry_cases::INSERT_ENTRY_CASES;
 use linewise_cases::LINEWISE_CASES;
 use mark_cases::MARK_CASES;
+pub(crate) use neovim_process::run_neovim;
 use open_line_cases::OPEN_LINE_CASES;
 use replace_cases::REPLACE_CASES;
 use search_cases::SEARCH_CASES;
@@ -1828,15 +1830,16 @@ fn run_neovim_case_with_options(
     )
     .map_err(|err| format!("write lua script: {err}"))?;
 
-    let output = Command::new("nvim")
-        .args(["--headless", "-u", "NONE", "-i", "NONE", "-n"])
-        .arg(&file_path)
-        .arg(format!("+luafile {}", script_path.display()))
-        .arg("+qa!")
-        .output()
-        .map_err(|err| format!("failed to run nvim: {err}"))?;
+    let output = run_neovim(
+        Command::new("nvim")
+            .args(["--headless", "-u", "NONE", "-i", "NONE", "-n"])
+            .arg(&file_path)
+            .arg(format!("+luafile {}", script_path.display()))
+            .arg("+qa!"),
+    );
 
     let _ = std::fs::remove_dir_all(&tmp);
+    let output = output?;
 
     if !output.status.success() {
         return Err(format!(
@@ -1862,6 +1865,14 @@ vim.o.wrap = {}
 -- Neovim's default commentstring is empty, so gc would do nothing; this is
 -- the "// " Nevi falls back to for a buffer with no language.
 vim.o.commentstring = "// %s"
+-- Nevi's default tab_width is both the width of a tab and one indent. New
+-- indent is made of spaces, and the tabs a line already has are kept. A typed
+-- tab becomes spaces too, except after r.
+vim.o.tabstop = 4
+vim.o.shiftwidth = 4
+vim.o.expandtab = {}
+vim.o.preserveindent = true
+vim.o.copyindent = true
 vim.api.nvim_win_set_width(0, {})
 vim.api.nvim_win_set_height(0, {})
 vim.api.nvim_feedkeys(keys, "xt", false)
@@ -1881,6 +1892,7 @@ io.stdout:write(vim.fn.json_encode(snapshot) .. "\n")
         lua_escape(keys),
         ORACLE_SCROLL_OFF,
         wrap,
+        !keys.contains("r<Tab>"),
         ORACLE_TERM_WIDTH,
         text_rows
     )
@@ -2214,6 +2226,49 @@ mod tests {
         assert!(comparison.report.contains("Mismatches:"));
     }
 
+    /// Whether `NEVI_VIM_ORACLE_FILTER` asks for this case. It holds
+    /// comma-separated text to look for in a group or case name.
+    fn selected(group: &str, case: &OracleCase) -> bool {
+        std::env::var("NEVI_VIM_ORACLE_FILTER").map_or(true, |filter| {
+            filter
+                .split(',')
+                .any(|wanted| group == wanted || case.name.contains(wanted))
+        })
+    }
+
+    /// Compares the cases of the JSON file in `NEVI_VIM_ORACLE_PROBE`, a list
+    /// of `[name, text, keys]`, and prints both sides where they differ.
+    #[test]
+    #[ignore = "requires NEVI_VIM_ORACLE_PROBE and nvim on PATH"]
+    fn vim_oracle_probe() {
+        let Some(path) = std::env::var_os("NEVI_VIM_ORACLE_PROBE") else {
+            return;
+        };
+        let raw = std::fs::read_to_string(path).expect("read probe file");
+        let cases: Vec<(String, String, String)> =
+            serde_json::from_str(&raw).expect("parse probe file");
+        for (name, text, keys) in cases {
+            let case = OracleCase {
+                name: Box::leak(name.into_boxed_str()),
+                initial_text: Box::leak(text.into_boxed_str()),
+                keys: Box::leak(keys.into_boxed_str()),
+            };
+            let nevi = std::panic::catch_unwind(|| run_nevi_case(&case))
+                .unwrap_or_else(|_| Err("panicked".to_string()));
+            let nvim = run_neovim_case_at_height(&case, ORACLE_TERM_HEIGHT);
+            let same = nevi.is_ok() && nevi == nvim;
+            println!(
+                "{} [{}] {}",
+                if same { "same" } else { "DIFF" },
+                case.name,
+                case.keys
+            );
+            if !same {
+                println!("    nevi {nevi:?}\n    nvim {nvim:?}");
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires NEVI_VIM_ORACLE=1 and nvim on PATH"]
     fn vim_oracle_smoke_matches_neovim_for_basic_normal_edit() {
@@ -2225,6 +2280,9 @@ mod tests {
         let mut reports = Vec::new();
         for category in oracle_categories() {
             for case in category.cases {
+                if !selected(category.name, case) {
+                    continue;
+                }
                 let comparison = compare_with_neovim(case).expect("run oracle comparison");
                 if !comparison.passed {
                     reports.push(format!("[{}] {}", category.name, comparison.report));
@@ -2232,6 +2290,9 @@ mod tests {
             }
         }
         for case in SHORT_VIEWPORT_CASES {
+            if !selected("short-viewport", case) {
+                continue;
+            }
             let comparison = compare_with_neovim_at_height(case, ORACLE_SHORT_TERM_HEIGHT)
                 .expect("run short viewport oracle comparison");
             if !comparison.passed {
@@ -2240,6 +2301,9 @@ mod tests {
         }
         for term_height in ORACLE_SMALL_TERM_HEIGHTS {
             for case in SMALL_VIEWPORT_CASES {
+                if !selected("small-viewport", case) {
+                    continue;
+                }
                 let comparison = compare_with_neovim_at_height(case, *term_height)
                     .expect("run small viewport oracle comparison");
                 if !comparison.passed {
@@ -2251,6 +2315,9 @@ mod tests {
             }
         }
         for case in WRAP_ENABLED_CASES {
+            if !selected("wrap-enabled", case) {
+                continue;
+            }
             let comparison = compare_with_neovim_with_options(case, ORACLE_TERM_HEIGHT, true)
                 .expect("run wrap-enabled oracle comparison");
             if !comparison.passed {

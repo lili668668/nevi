@@ -23,6 +23,10 @@ const NOT_IN_CI: &[(&str, &str)] = &[
         "developer tool driven by NEVI_FUZZ_MINIMIZE, not a pass/fail check",
     ),
     (
+        "vim_oracle_probe",
+        "developer tool driven by NEVI_VIM_ORACLE_PROBE, not a pass/fail check",
+    ),
+    (
         "live_grep_bench",
         "prints live grep timings on a generated 450 MB repo, not a pass/fail check",
     ),

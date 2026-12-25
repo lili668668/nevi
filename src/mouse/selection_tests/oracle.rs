@@ -204,12 +204,13 @@ fn assert_matches_neovim(cases: &[Value]) {
         std::process::id()
     ));
     std::fs::write(&path, script).unwrap();
-    let output = std::process::Command::new("nvim")
-        .args(["--clean", "--headless", "-n", "-i", "NONE", "-l"])
-        .arg(&path)
-        .output();
+    let output = crate::vim_oracle::run_neovim(
+        std::process::Command::new("nvim")
+            .args(["--clean", "--headless", "-n", "-i", "NONE", "-l"])
+            .arg(&path),
+    );
     let _ = std::fs::remove_file(path);
-    let output = output.expect("start Neovim mouse oracle");
+    let output = output.expect("run Neovim mouse oracle");
     assert!(
         output.status.success(),
         "Neovim oracle: {}",

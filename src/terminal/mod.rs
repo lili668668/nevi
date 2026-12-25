@@ -12418,14 +12418,15 @@ mod tests {
             return;
         }
 
-        let output = std::process::Command::new("nvim")
-            .args(["--clean", "--headless", "-n", "-i", "NONE", "-l"])
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/src/terminal/end_of_buffer_oracle.lua"
-            ))
-            .output()
-            .expect("start Neovim end-of-buffer oracle");
+        let output = crate::vim_oracle::run_neovim(
+            std::process::Command::new("nvim")
+                .args(["--clean", "--headless", "-n", "-i", "NONE", "-l"])
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/src/terminal/end_of_buffer_oracle.lua"
+                )),
+        )
+        .expect("run Neovim end-of-buffer oracle");
         assert!(
             output.status.success(),
             "Neovim oracle: {}",

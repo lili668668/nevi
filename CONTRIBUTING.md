@@ -100,6 +100,13 @@ OracleCase {
   prints both editors' snapshots side by side.
 - Run it against real Neovim once before you open the PR:
   `NEVI_VIM_ORACLE=1 cargo test vim_oracle_smoke -- --ignored --nocapture`.
+  While you work on one key, `NEVI_VIM_ORACLE_FILTER=visual,paste` compares only
+  the cases with that group or that text in their name.
+- To see what a key sequence does in both editors before writing a case, list
+  `["name", "text", "keys"]` entries in a JSON file and run
+  `NEVI_VIM_ORACLE_PROBE=file.json cargo test vim_oracle_probe -- --ignored --nocapture`.
+- Neovim runs one case at a time and is stopped after 10 seconds, so a case that
+  never ends fails instead of using up a core.
 
 **Nevi-native.** Write a `#[test]` in the module that owns the behavior,
 inside its `#[cfg(test)] mod tests`. Name it for the behavior, not the key,
