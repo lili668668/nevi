@@ -1,7 +1,6 @@
 //! Mouse gestures use the same Visual selection and pane coordinates as the keyboard.
 
 use super::{Cursor, DisplayLineSegment, Editor, Mode, last_addressable_line};
-use crate::screen_column;
 
 #[derive(Default)]
 pub(super) struct MouseState {
@@ -223,7 +222,7 @@ impl Editor {
             text
         };
 
-        let position_in_segment = |text: &str, segment: DisplayLineSegment| {
+        let position_in_segment = |text: &str, segment: DisplayLineSegment, cell: usize| {
             // Visual dragging can include the line break; an ordinary click
             // still stops on the last character. Wrapped continuations must
             // reach the final segment before they can select that break.
@@ -245,13 +244,13 @@ impl Editor {
                 let text = line_text(line);
                 let segments = Self::display_line_segments(&text, wrap_width, tab_width);
                 if rows_left < segments.len() {
-                    let col = position_in_segment(&text, segments[rows_left]);
+                    let col = position_in_segment(&text, segments[rows_left], cell);
                     return Some((line, col));
                 }
                 if line == last_line {
                     // Clicked below the end of the buffer: last segment.
                     let segment = *segments.last()?;
-                    let col = position_in_segment(&text, segment);
+                    let col = position_in_segment(&text, segment, cell);
                     return Some((line, col));
                 }
                 rows_left -= segments.len();
@@ -260,19 +259,13 @@ impl Editor {
         } else {
             let line = pane.viewport_offset.saturating_add(row).min(last_line);
             let text = line_text(line);
-            let len = text.chars().count();
-            let start_col = pane.h_offset.min(len);
             let segment = DisplayLineSegment {
-                start_col,
-                end_col: len,
+                start_col: 0,
+                end_col: text.chars().count(),
                 indent_width: 0,
-                start_column: screen_column::column_after(
-                    0,
-                    text.chars().take(start_col),
-                    tab_width,
-                ),
+                start_column: 0,
             };
-            let col = position_in_segment(&text, segment);
+            let col = position_in_segment(&text, segment, pane.h_offset + cell);
             Some((line, col))
         }
     }

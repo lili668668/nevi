@@ -177,6 +177,13 @@ fn put(editor: &mut Editor, register: Option<char>, action: &KeyAction) {
             KeyAction::PasteAfterAdjustIndent(_) | KeyAction::PasteBeforeAdjustIndent(_)
         ),
         keep_registers: false,
+        count: match action {
+            KeyAction::PasteAfterMove(count)
+            | KeyAction::PasteBeforeMove(count)
+            | KeyAction::PasteAfterAdjustIndent(count)
+            | KeyAction::PasteBeforeAdjustIndent(count) => *count,
+            _ => 1,
+        },
     };
     editor.visual_put(register, put);
 }

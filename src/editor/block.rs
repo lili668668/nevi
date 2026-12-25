@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use super::{Change, Cursor, Editor, MarkEffect};
+use super::{Change, Cursor, Editor, MarkEffect, RegisterContent};
 use crate::screen_column;
 
 /// Lines `top..=bottom` between the screen columns `left` and `right`, both
@@ -116,7 +116,7 @@ impl Editor {
     }
 
     /// The characters a block can take: not the `\r` of a DOS line.
-    fn block_chars(&self, line: usize) -> impl Iterator<Item = char> + '_ {
+    pub(super) fn block_chars(&self, line: usize) -> impl Iterator<Item = char> + '_ {
         let buffer = self.buffer();
         let cr = usize::from(buffer.has_dos_cr(line));
         self.text_chars(line)
@@ -238,6 +238,21 @@ impl Editor {
                 )
             })
             .collect()
+    }
+
+    /// The block as a yank or delete keeps it in a register. After `$` its
+    /// width stops at the longest line's last cell.
+    pub(super) fn block_register(&self, block: Block) -> RegisterContent {
+        let cells = self.block_width(block);
+        let width = if block.right == usize::MAX {
+            cells.saturating_sub(1)
+        } else {
+            cells
+        };
+        RegisterContent::Block {
+            text: self.block_text(block).join("\n"),
+            width: width.max(1),
+        }
     }
 
     /// Delete the block inside an open undo group. The cells of a cut

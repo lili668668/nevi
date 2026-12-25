@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod autoindent_cases;
 mod block_insert_cases;
+mod block_register_cases;
 mod char_argument_cases;
 mod dot_count_cases;
 mod editing_cases;
@@ -23,6 +24,7 @@ mod playback_cases;
 mod replace_cases;
 mod screen_column_cases;
 mod search_cases;
+mod side_scroll_cases;
 mod text_object_cases;
 mod viewport_cases;
 mod visual_cases;
@@ -35,6 +37,7 @@ mod visual_repeat_cases;
 
 use autoindent_cases::AUTOINDENT_CASES;
 use block_insert_cases::BLOCK_INSERT_CASES;
+use block_register_cases::BLOCK_REGISTER_CASES;
 use char_argument_cases::CHAR_ARGUMENT_CASES;
 use dot_count_cases::DOT_COUNT_CASES;
 use editing_cases::EDITING_CASES;
@@ -51,6 +54,7 @@ use playback_cases::PLAYBACK_CASES;
 use replace_cases::REPLACE_CASES;
 use screen_column_cases::SCREEN_COLUMN_CASES;
 use search_cases::SEARCH_CASES;
+use side_scroll_cases::SIDE_SCROLL_CASES;
 use text_object_cases::TEXT_OBJECT_CASES;
 use viewport_cases::VIEWPORT_CASES;
 use visual_cases::VISUAL_CASES;
@@ -1539,6 +1543,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
         cases: SCREEN_COLUMN_CASES,
     },
     OracleCategory {
+        name: "side-scroll",
+        cases: SIDE_SCROLL_CASES,
+    },
+    OracleCategory {
         name: "indent",
         cases: INDENT_CASES,
     },
@@ -1605,6 +1613,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "char-argument",
         cases: CHAR_ARGUMENT_CASES,
+    },
+    OracleCategory {
+        name: "block-register",
+        cases: BLOCK_REGISTER_CASES,
     },
     OracleCategory {
         name: "visual-put",

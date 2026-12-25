@@ -53,6 +53,10 @@ pub struct ShadaState {
 pub struct RegisterEntry {
     pub text: String,
     pub linewise: bool,
+    /// Only a block has one. A version that does not know it reads the rows
+    /// as characterwise text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_width: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -323,11 +327,13 @@ mod tests {
             RegisterEntry {
                 text: "yanked line\n".to_string(),
                 linewise: true,
+                block_width: None,
             },
         );
         state.unnamed_register = Some(RegisterEntry {
             text: "word".to_string(),
             linewise: false,
+            block_width: None,
         });
         state.global_marks.insert(
             'A',
@@ -343,6 +349,7 @@ mod tests {
             RegisterEntry {
                 text: "deleted line\n".to_string(),
                 linewise: true,
+                block_width: None,
             },
         );
         state.jumplist = vec![
@@ -390,6 +397,7 @@ mod tests {
                 RegisterEntry {
                     text: "n".to_string(),
                     linewise: false,
+                    block_width: None,
                 },
             );
         }
@@ -437,6 +445,7 @@ mod tests {
             RegisterEntry {
                 text: "x".repeat(MAX_REGISTER_TEXT_CHARS + 1),
                 linewise: false,
+                block_width: None,
             },
         );
         state.search_history = (0..(MAX_HISTORY_ENTRIES + 25))

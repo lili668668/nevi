@@ -332,18 +332,19 @@ impl Editor {
                     ));
                 }
             } else {
-                let len = crate::terminal::take_rope_display_width(
-                    line,
-                    self.h_offset,
-                    text_width,
-                    tab_width,
-                )
-                .chars()
-                .count();
+                let view =
+                    crate::screen_column::line_view(line, self.h_offset, text_width, tab_width);
+                // A character cut by either edge cannot show a label.
+                let covered = if view.hidden > 0 { 1 } else { covered };
+                let len = view
+                    .text
+                    .chars()
+                    .count()
+                    .saturating_sub(usize::from(view.clipped));
                 visible.push(VisibleRow::new(
                     line,
                     line_idx,
-                    self.h_offset + covered,
+                    view.start + covered,
                     len.saturating_sub(covered),
                     query_len,
                 ));

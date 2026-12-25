@@ -567,7 +567,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `R` | Change selected lines |
 | `y` | Yank selection |
 | `Y` | Yank selected lines (or block in block mode) |
-| `p` | Paste over selection; an empty register just deletes it. Whole lines pasted over part of a line split it |
+| `p` | Paste over selection; an empty register just deletes it. Whole lines pasted over part of a line split it, and a count puts that many copies |
 | `P` | Paste over selection without changing the register |
 | `gp` / `gP` | Paste over selection and leave the cursor after the pasted text |
 | `]p` / `[p` / `]P` / `[P` | Paste over selection, shifting pasted lines to the indent of where they land |
@@ -581,8 +581,8 @@ Moving the cursor cancels that restoration and counted replay history.
 | `*` / `#` | Search forward / backward for the selected text |
 | `o` | Swap to other end of selection |
 | `O` | Swap to other corner in visual block mode |
-| `I` | Insert at the start of the first selected line, or at the cursor when the selection goes up. In block mode, insert before the block on each selected line |
-| `A` | Append after the cursor (before it in the first column), or at the start of the last selected line when the selection goes up. In block mode, append after the block on each selected line |
+| `I` | Insert at the start of the first selected line, or at the cursor when the selection goes up. In block mode, insert before the block on each selected line. A count types the text that many times |
+| `A` | Append after the cursor (before it in the first column), or at the start of the last selected line when the selection goes up. In block mode, append after the block on each selected line. A count types the text that many times |
 | `>` | Indent selection |
 | `<` | Dedent selection |
 | `gc` | Toggle comment on selection |
@@ -635,6 +635,8 @@ A count takes that many objects, typed before the operator, after it, or both: `
 ## Registers
 
 Registers are like named clipboards. Prefix operations with `"{register}`, in Normal or Visual mode. A delete of more than one line is also kept in `"1`, whichever register you name.
+
+A register keeps what kind of text it took: characters, whole lines or a block (`Ctrl+v`). A block is put back as a column: `p` starts after the cursor and `P` on it, short lines are padded with spaces, and lines are added at the end of the file as needed.
 
 | Register | Description |
 |----------|-------------|

@@ -1,5 +1,6 @@
 mod autoindent;
 mod block;
+mod block_put;
 pub(crate) use block::Block;
 mod block_insert;
 mod curswant;
@@ -30,6 +31,7 @@ pub(crate) mod save_test_support;
 mod search_pattern;
 pub(crate) mod set_options;
 mod shift;
+mod side_scroll;
 pub(crate) mod text_object;
 mod topline;
 mod undo;
@@ -4789,17 +4791,7 @@ impl Editor {
 
         // Horizontal scrolling (only in non-wrap mode)
         if !self.settings.editor.wrap {
-            let text_area_width = self.text_area_width();
-            if text_area_width > 0 {
-                // Scroll right if cursor is past visible area
-                if self.cursor.col >= self.h_offset + text_area_width {
-                    self.h_offset = self.cursor.col - text_area_width + 1;
-                }
-                // Scroll left if cursor is before visible area
-                if self.cursor.col < self.h_offset {
-                    self.h_offset = self.cursor.col;
-                }
-            }
+            self.follow_cursor_sideways();
         }
 
         // Sync to active pane
@@ -4854,7 +4846,7 @@ impl Editor {
 
         if !self.settings.editor.wrap {
             self.viewport_offset = last_line.saturating_add(1).saturating_sub(text_rows);
-            self.h_offset = (self.cursor.col + 1).saturating_sub(self.text_area_width().max(1));
+            self.h_offset = self.h_offset_ending_at_cursor();
             return;
         }
 
@@ -5625,6 +5617,9 @@ impl Editor {
                 }
                 self.clamp_cursor();
             }
+            RegisterContent::Block { text, width } => {
+                self.put_block(&text, width, true, cursor_after);
+            }
         }
 
         self.undo_stack
@@ -5637,7 +5632,7 @@ impl Editor {
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
             self.paste_content_after(
-                Self::repeat_register_content(content, count),
+                self.repeat_register_content(content, count),
                 false,
                 redo_cursor,
             );
@@ -5651,7 +5646,7 @@ impl Editor {
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
             self.paste_content_after(
-                Self::repeat_register_content(content, count),
+                self.repeat_register_content(content, count),
                 true,
                 redo_cursor,
             );
@@ -5688,11 +5683,11 @@ impl Editor {
                     let rest = crate::indent::reindent_block(rest, target, tab_width);
                     RegisterContent::Chars(format!("{head}\n{rest}"))
                 }
-                chars => chars,
+                content @ (RegisterContent::Chars(_) | RegisterContent::Block { .. }) => content,
             };
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
-            let content = Self::repeat_register_content(content, count);
+            let content = self.repeat_register_content(content, count);
             if after {
                 self.paste_content_after(content, false, redo_cursor);
             } else {
@@ -5797,6 +5792,9 @@ impl Editor {
                 }
                 self.clamp_cursor();
             }
+            RegisterContent::Block { text, width } => {
+                self.put_block(&text, width, false, cursor_after);
+            }
         }
 
         self.undo_stack
@@ -5809,7 +5807,7 @@ impl Editor {
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
             self.paste_content_before(
-                Self::repeat_register_content(content, count),
+                self.repeat_register_content(content, count),
                 false,
                 redo_cursor,
             );
@@ -5823,7 +5821,7 @@ impl Editor {
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
             self.paste_content_before(
-                Self::repeat_register_content(content, count),
+                self.repeat_register_content(content, count),
                 true,
                 redo_cursor,
             );
@@ -5831,8 +5829,11 @@ impl Editor {
         self.check_clipboard_error();
     }
 
-    fn repeat_register_content(content: RegisterContent, count: usize) -> RegisterContent {
+    fn repeat_register_content(&self, content: RegisterContent, count: usize) -> RegisterContent {
         match content {
+            RegisterContent::Block { text, width } => {
+                self.repeated_block(&text, width, count.max(1))
+            }
             RegisterContent::Chars(text) => RegisterContent::Chars(text.repeat(count.max(1))),
             RegisterContent::Lines(text) => {
                 let block = if text.ends_with('\n') {
@@ -5877,6 +5878,7 @@ impl Editor {
         self.mode = Mode::Insert;
         self.begin_insert_session();
         self.begin_change();
+        self.show_cursor_column();
     }
 
     /// Enter insert mode at end of line
@@ -5891,6 +5893,7 @@ impl Editor {
         self.begin_change();
         self.undo_stack
             .prefer_current_cursor_after(self.cursor.line, self.cursor.col);
+        self.show_cursor_column();
     }
 
     /// Vim's counted insert: `3ix<Esc>` types the session's text three
@@ -5970,13 +5973,16 @@ impl Editor {
         self.insert_session_repeat_count = 1;
     }
 
-    fn finish_insert_session(&mut self) {
+    /// Type the session's text again for the count the insert began with.
+    fn repeat_counted_insert(&mut self) {
         let repeat_count = std::mem::replace(&mut self.insert_session_repeat_count, 1);
         if repeat_count > 1 && !self.current_inserted_text.is_empty() {
             let repeated = self.current_inserted_text.repeat(repeat_count - 1);
             self.insert_text_at_cursor(&repeated);
         }
+    }
 
+    fn finish_insert_session(&mut self) {
         if !self.current_inserted_text.is_empty() {
             self.last_inserted_text = Some(std::mem::take(&mut self.current_inserted_text));
         } else {
@@ -6014,7 +6020,9 @@ impl Editor {
             return false;
         };
         let text = match content {
-            RegisterContent::Chars(text) | RegisterContent::Lines(text) => text,
+            RegisterContent::Chars(text)
+            | RegisterContent::Lines(text)
+            | RegisterContent::Block { text, .. } => text,
         };
         if text.is_empty() {
             return false;
@@ -6030,7 +6038,9 @@ impl Editor {
             return false;
         };
         let text = match content {
-            RegisterContent::Chars(text) | RegisterContent::Lines(text) => text,
+            RegisterContent::Chars(text)
+            | RegisterContent::Lines(text)
+            | RegisterContent::Block { text, .. } => text,
         };
         if text.is_empty() {
             return false;
@@ -6046,7 +6056,9 @@ impl Editor {
             return false;
         };
         let text = match content {
-            RegisterContent::Chars(text) | RegisterContent::Lines(text) => text,
+            RegisterContent::Chars(text)
+            | RegisterContent::Lines(text)
+            | RegisterContent::Block { text, .. } => text,
         };
         if text.is_empty() {
             return false;
@@ -6208,6 +6220,8 @@ impl Editor {
             // cursor shift so gi resumes typing at exactly that spot (the
             // column may be one past the last character).
             self.remember_insert_position();
+            // Block `I`/`A` copy the whole counted insert to the other lines.
+            self.repeat_counted_insert();
             visual_block_exit_cursor = self.finish_block_insert();
             self.finish_insert_session();
             // '[ and ']: from where the insert began to where typing
@@ -8847,17 +8861,14 @@ impl Editor {
         self.clamp_cursor();
         self.begin_change();
 
-        let block_text = self.block_text(block).join("\n");
+        let deleted = self.block_register(block);
         self.cursor.col = self.delete_block(block);
         self.clamp_cursor();
         self.undo_stack
             .end_undo_group(self.cursor.line, self.cursor.col);
 
-        self.registers.delete(
-            register,
-            RegisterContent::Chars(block_text),
-            top == block.bottom,
-        );
+        self.registers
+            .delete(register, deleted, top == block.bottom);
         self.scroll_to_cursor();
     }
 
@@ -8890,8 +8901,7 @@ impl Editor {
                 let left = self.col_at_screen_column(top, block.left);
                 let right = self.col_at_screen_column(bottom, block.right);
 
-                let block_text = self.block_text(block).join("\n");
-                self.yank_from_visual(register, RegisterContent::Chars(block_text));
+                self.yank_from_visual(register, self.block_register(block));
                 let count = bottom - top + 1;
                 self.set_status(format!("block of {} line(s) yanked", count));
                 self.set_yank_marks(top, left, bottom, right, false);
@@ -9051,13 +9061,10 @@ impl Editor {
         self.begin_change();
 
         if !is_read_only_register(register) {
-            let block_text = self.block_text(block).join("\n");
+            let deleted = self.block_register(block);
             self.cursor.col = self.delete_block(block);
-            self.registers.delete(
-                register,
-                RegisterContent::Chars(block_text),
-                top == block.bottom,
-            );
+            self.registers
+                .delete(register, deleted, top == block.bottom);
         }
 
         let primary_col = self.cursor.col.min(self.buffer().line_len(top));
@@ -9151,7 +9158,7 @@ impl Editor {
                 let block = self.visual_block();
                 let (top, bottom) = (block.top, block.bottom);
                 let replacement_lines: Vec<&str> = replacement.lines().collect();
-                let deleted = self.block_text(block).join("\n");
+                let deleted = self.block_register(block);
                 let top_part = self.block_line(top, block);
                 let cursor_col = top_part.start + top_part.before;
 
@@ -9177,7 +9184,7 @@ impl Editor {
                 self.cursor.col = cursor_col;
                 self.undo_stack
                     .end_undo_group(self.cursor.line, self.cursor.col);
-                (RegisterContent::Chars(deleted), top == bottom)
+                (deleted, top == bottom)
             }
             _ => return None,
         };
@@ -10629,53 +10636,6 @@ impl Editor {
         }
     }
 
-    /// `zh` / `zl`: scroll the view `delta` columns (negative = left) with
-    /// 'wrap' off. Like Vim's leftcol_changed, the cursor is pulled to the
-    /// nearest visible column, and when its line ends before the new offset
-    /// the view stops at that last character instead.
-    pub fn scroll_columns(&mut self, delta: isize) {
-        if self.settings.editor.wrap {
-            return;
-        }
-        let width = self.text_area_width().max(1);
-        self.h_offset = self.h_offset.saturating_add_signed(delta);
-        let line_end = self.buffer().line_len(self.cursor.line).saturating_sub(1);
-        self.cursor.col = self
-            .cursor
-            .col
-            .max(self.h_offset)
-            .min(self.h_offset + width - 1)
-            .min(line_end);
-        // Pulls h_offset back to the cursor when the line was too short,
-        // and syncs the pane mirror.
-        self.scroll_to_cursor();
-    }
-
-    /// `zH` / `zL`: scroll half a text width per count, left when negative.
-    pub fn scroll_half_screen_columns(&mut self, count: isize) {
-        let half = (self.text_area_width() / 2).max(1) as isize;
-        self.scroll_columns(count.saturating_mul(half));
-    }
-
-    /// `zs`: scroll so the cursor column is the left edge of the screen.
-    pub fn scroll_cursor_to_screen_start(&mut self) {
-        if self.settings.editor.wrap {
-            return;
-        }
-        self.h_offset = self.cursor.col;
-        self.scroll_to_cursor();
-    }
-
-    /// `ze`: scroll so the cursor column is the right edge of the screen.
-    pub fn scroll_cursor_to_screen_end(&mut self) {
-        if self.settings.editor.wrap {
-            return;
-        }
-        let width = self.text_area_width().max(1);
-        self.h_offset = (self.cursor.col + 1).saturating_sub(width);
-        self.scroll_to_cursor();
-    }
-
     /// Target line of H, M and L in the active window. M is the middle of
     /// the lines actually shown, so a buffer shorter than the window
     /// centres on its own lines like Vim. H and L stay inside 'scrolloff'
@@ -11140,67 +11100,10 @@ impl Editor {
         }
     }
 
-    /// Scroll one pane's view horizontally by `delta` columns (horizontal
-    /// wheel). No-op with wrap on. The cursor is dragged along only when it
-    /// would leave the visible columns; the view clamps to the longest
-    /// visible line so it cannot scroll into permanently blank space.
-    pub fn scroll_pane_columns(&mut self, pane_idx: usize, delta: isize) {
-        if pane_idx >= self.panes.len() || self.settings.editor.wrap {
-            return;
-        }
-        let width = self.pane_text_area_width(pane_idx).max(1);
-        let buffer_idx = self.panes[pane_idx].buffer_idx;
-        let rows = (self.panes[pane_idx].rect.height as usize).max(1);
-        let top = self.panes[pane_idx].viewport_offset;
-        let buffer = &self.buffers[buffer_idx];
-        let last_line = last_addressable_line(buffer);
-        // Bounded scan: visible rows only, per the hot-path rules.
-        let longest_visible = (top..=(top + rows - 1).min(last_line))
-            .map(|line| buffer.line_len(line))
-            .max()
-            .unwrap_or(0);
-        let max_offset = longest_visible.saturating_sub(1);
-
-        let offset = self.panes[pane_idx]
-            .h_offset
-            .saturating_add_signed(delta)
-            .min(max_offset);
-        let lo = offset;
-        let hi = offset + width - 1;
-
-        if pane_idx == self.active_pane {
-            let line_cap = self.buffers[buffer_idx]
-                .line_len(self.cursor.line)
-                .saturating_sub(1);
-            self.h_offset = offset;
-            self.cursor.col = self.cursor.col.clamp(lo, hi).min(line_cap);
-            // finish_page_scroll would re-derive h_offset from the cursor,
-            // undoing the scroll; sync the pane mirror directly instead.
-            self.panes[pane_idx].h_offset = self.h_offset;
-            self.panes[pane_idx].cursor = self.cursor;
-        } else {
-            let line = self.panes[pane_idx].cursor.line;
-            let line_cap = self.buffers[buffer_idx].line_len(line).saturating_sub(1);
-            let pane = &mut self.panes[pane_idx];
-            pane.h_offset = offset;
-            pane.cursor.col = pane.cursor.col.clamp(lo, hi).min(line_cap);
-        }
-    }
-
     pub(super) fn finish_page_scroll(&mut self) {
         self.clamp_cursor();
         if !self.settings.editor.wrap {
-            let text_area_width = self.text_area_width();
-            if text_area_width > 0 {
-                if self.cursor.col >= self.h_offset.saturating_add(text_area_width) {
-                    self.h_offset = self.cursor.col - text_area_width + 1;
-                } else if self.cursor.col < self.h_offset {
-                    self.h_offset = self
-                        .cursor
-                        .col
-                        .saturating_sub(text_area_width.saturating_sub(1));
-                }
-            }
+            self.follow_cursor_sideways_after_page();
         }
         if self.active_pane < self.panes.len() {
             self.panes[self.active_pane].viewport_offset = self.viewport_offset;
@@ -11326,13 +11229,7 @@ impl Editor {
             // as much as possible. No pure-motion fallback exists because
             // the target depends on the pane's text width.
             if let DisplayLineTarget::Middle = target {
-                let tab_width = self.get_effective_tab_width();
-                let left = screen_column::column_after(
-                    0,
-                    self.text_chars(self.cursor.line).take(self.h_offset),
-                    tab_width,
-                );
-                let middle = left + self.text_area_width() / 2;
+                let middle = self.h_offset + self.text_area_width() / 2;
                 self.cursor.col = self.col_at_screen_column(self.cursor.line, middle);
                 self.expire_curswant();
                 self.clamp_cursor();
@@ -12127,6 +12024,7 @@ fn project_replace_display_path(root: &std::path::Path, path: &std::path::Path) 
 
 #[cfg(test)]
 mod tests {
+    mod block_register;
     mod editing_operators;
     mod file_lifecycle;
     mod indent;

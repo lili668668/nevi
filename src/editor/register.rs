@@ -7,6 +7,9 @@ pub enum RegisterContent {
     Chars(String),
     /// Line-wise content (includes trailing newline semantically)
     Lines(String),
+    /// Block-wise content (Vim's `CTRL-V` register): the rows joined by line
+    /// breaks, with none after the last, and the block's width in cells.
+    Block { text: String, width: usize },
 }
 
 /// Check if a register is the black hole register
@@ -29,6 +32,7 @@ impl RegisterContent {
         match self {
             RegisterContent::Chars(s) => s,
             RegisterContent::Lines(s) => s,
+            RegisterContent::Block { text, .. } => text,
         }
     }
 
@@ -36,27 +40,60 @@ impl RegisterContent {
         matches!(self, RegisterContent::Lines(_))
     }
 
+    /// The content after appending `new` to it, as an uppercase register name
+    /// does (:h quote_alpha). Either part being linewise makes the whole
+    /// linewise; otherwise the kind already there stays, and a block keeps
+    /// its width.
+    fn appended(self, new: Self) -> Self {
+        use RegisterContent::{Block, Chars, Lines};
+        match (self, new) {
+            (Lines(old), Lines(new)) => Lines(old + &new),
+            (Lines(old), new @ (Chars(_) | Block { .. })) => {
+                Lines(format!("{old}{}\n", new.as_str()))
+            }
+            (old @ (Chars(_) | Block { .. }), Lines(new)) => {
+                Lines(format!("{}\n{new}", old.as_str()))
+            }
+            (Chars(old), new @ (Chars(_) | Block { .. })) => Chars(old + new.as_str()),
+            (Block { text, width }, new @ (Chars(_) | Block { .. })) => Block {
+                text: format!("{text}\n{}", new.as_str()),
+                width,
+            },
+        }
+    }
+
     pub fn to_shada_entry(&self) -> crate::shada::RegisterEntry {
+        let block_width = match self {
+            RegisterContent::Block { width, .. } => Some(*width),
+            RegisterContent::Chars(_) | RegisterContent::Lines(_) => None,
+        };
         crate::shada::RegisterEntry {
             text: self.as_str().to_string(),
             linewise: self.is_linewise(),
+            block_width,
         }
     }
 
     pub fn from_shada_entry(entry: crate::shada::RegisterEntry) -> Self {
-        if entry.linewise {
-            RegisterContent::Lines(entry.text)
-        } else {
-            RegisterContent::Chars(entry.text)
+        match entry.block_width {
+            Some(width) => RegisterContent::Block {
+                text: entry.text,
+                width,
+            },
+            None if entry.linewise => RegisterContent::Lines(entry.text),
+            None => RegisterContent::Chars(entry.text),
         }
     }
 }
 
+/// What goes on the system clipboard. As in Neovim, linewise and blockwise
+/// content end with a line break.
 fn clipboard_text_for_content(content: &RegisterContent) -> String {
     match content {
         RegisterContent::Chars(text) => text.clone(),
         RegisterContent::Lines(text) if text.ends_with('\n') => text.clone(),
         RegisterContent::Lines(text) => format!("{text}\n"),
+        RegisterContent::Block { text, .. } => format!("{text}\n"),
     }
 }
 
@@ -136,17 +173,31 @@ impl Registers {
         self.keep_charwise = false;
     }
 
-    /// Get content from the system clipboard
+    /// Get content from the system clipboard. While it still holds the text
+    /// Nevi put there, a block or a characterwise text ending in a line break
+    /// keeps its kind, as in Neovim.
     pub fn get_clipboard(&mut self) -> Option<RegisterContent> {
         match self.read_clipboard() {
             Ok(text) => {
                 self.clipboard_error = None;
-                text.and_then(register_content_from_clipboard_text)
+                text.and_then(|text| self.content_from_clipboard_text(text))
             }
             Err(e) => {
                 self.clipboard_error = Some(e);
                 None
             }
+        }
+    }
+
+    fn content_from_clipboard_text(&self, text: String) -> Option<RegisterContent> {
+        match &self.unnamed {
+            Some(own)
+                if (self.keep_charwise || matches!(own, RegisterContent::Block { .. }))
+                    && clipboard_text_for_content(own) == text =>
+            {
+                Some(own.clone())
+            }
+            _ => register_content_from_clipboard_text(text),
         }
     }
 
@@ -224,23 +275,10 @@ impl Registers {
                 self.named.insert(c, content);
             }
             Some(c @ 'A'..='Z') => {
-                // Uppercase appends to the register, which turns linewise if
-                // either part is.
                 let lower = c.to_ascii_lowercase();
-                let appended = match (self.named.remove(&lower), content) {
-                    (None, new) => new,
-                    (Some(RegisterContent::Chars(old)), RegisterContent::Chars(new)) => {
-                        RegisterContent::Chars(old + &new)
-                    }
-                    (Some(RegisterContent::Chars(old)), RegisterContent::Lines(new)) => {
-                        RegisterContent::Lines(format!("{old}\n{new}"))
-                    }
-                    (Some(RegisterContent::Lines(old)), RegisterContent::Lines(new)) => {
-                        RegisterContent::Lines(old + &new)
-                    }
-                    (Some(RegisterContent::Lines(old)), RegisterContent::Chars(new)) => {
-                        RegisterContent::Lines(format!("{old}{new}\n"))
-                    }
+                let appended = match self.named.remove(&lower) {
+                    Some(old) => old.appended(content),
+                    None => content,
                 };
                 self.named.insert(lower, appended);
             }
@@ -368,19 +406,7 @@ impl Registers {
         } else if name.is_none() || name == Some('"') {
             // For unnamed register, try system clipboard first (modern behavior)
             // This allows pasting content copied from external apps
-            match self.get_clipboard() {
-                // The clipboard text alone cannot say it was characterwise.
-                Some(content)
-                    if self.keep_charwise
-                        && self
-                            .unnamed
-                            .as_ref()
-                            .is_some_and(|own| own.as_str() == content.as_str()) =>
-                {
-                    self.unnamed.clone()
-                }
-                clipboard => clipboard.or_else(|| self.get(name).cloned()),
-            }
+            self.get_clipboard().or_else(|| self.get(name).cloned())
         } else {
             self.get(name).cloned()
         }
@@ -438,5 +464,39 @@ mod tests {
         let serialized = clipboard_text_for_content(&RegisterContent::Lines("abc\n".to_string()));
 
         assert_eq!(serialized, "abc\n");
+    }
+
+    #[test]
+    fn a_block_stays_a_block_while_the_clipboard_holds_what_was_copied() {
+        let block = RegisterContent::Block {
+            text: "ab\ncd".to_string(),
+            width: 2,
+        };
+        for name in [None, Some('+'), Some('*')] {
+            let mut registers = Registers::new();
+            registers.yank(name, block.clone());
+
+            assert_eq!(registers.test_clipboard.as_deref(), Some("ab\ncd\n"));
+            assert_eq!(registers.get_content(None), Some(block.clone()));
+            assert_eq!(registers.get_content(Some('+')), Some(block.clone()));
+        }
+    }
+
+    #[test]
+    fn a_clipboard_changed_elsewhere_is_no_longer_a_block() {
+        let mut registers = Registers::new();
+        registers.yank(
+            None,
+            RegisterContent::Block {
+                text: "ab\ncd".to_string(),
+                width: 2,
+            },
+        );
+        registers.test_clipboard = Some("other\ntext".to_string());
+
+        assert_eq!(
+            registers.get_content(None),
+            Some(RegisterContent::Chars("other\ntext".to_string()))
+        );
     }
 }

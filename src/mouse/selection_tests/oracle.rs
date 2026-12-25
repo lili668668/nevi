@@ -15,6 +15,7 @@ fn register(editor: &Editor) -> Value {
     match editor.registers.get(None) {
         Some(RegisterContent::Chars(text)) => json!([text, "v"]),
         Some(RegisterContent::Lines(text)) => json!([text, "V"]),
+        Some(RegisterContent::Block { text, width }) => json!([text, format!("\u{16}{width}")]),
         _ => json!(["", "v"]),
     }
 }

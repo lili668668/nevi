@@ -154,6 +154,7 @@ fn applied_registers_are_usable_and_marks_jumpable() {
         RegisterEntry {
             text: "restored".to_string(),
             linewise: false,
+            block_width: None,
         },
     );
     state.global_marks.insert(

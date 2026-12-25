@@ -289,6 +289,11 @@ struct RenderLineContext<'a> {
     /// The line's screen column where the text after the virtual prefix
     /// starts, or one that agrees with it modulo the tab width.
     start_column: usize,
+    /// How many cells of the first character after the virtual prefix are
+    /// scrolled off the left edge.
+    hidden_cells: usize,
+    /// The screen column the window ends before.
+    end_column: usize,
     block: Option<BlockShade>,
 }
 
@@ -384,6 +389,8 @@ impl<'a> RenderLineContextFactory<'a> {
             colors: self.colors,
             tab_width: self.tab_width,
             start_column: 0,
+            hidden_cells: 0,
+            end_column: usize::MAX,
             block: self.block,
         }
     }
@@ -864,31 +871,6 @@ fn display_width_between_char_cols(
     screen_column::column_after(from, chars.take(end_col - start_col), tab_width) - from
 }
 
-fn display_width_between_rope_char_cols(
-    line: ropey::RopeSlice<'_>,
-    start_col: usize,
-    end_col: usize,
-    tab_width: usize,
-) -> usize {
-    if end_col <= start_col {
-        return 0;
-    }
-
-    let line_len = line.len_chars();
-    let start_col = start_col.min(line_len);
-    let end_col = end_col.min(line_len);
-    if end_col <= start_col {
-        return 0;
-    }
-
-    let from = screen_column::tab_phase(line, start_col, tab_width);
-    let chars = line
-        .slice(start_col..end_col)
-        .chars()
-        .take_while(|ch| *ch != '\n');
-    screen_column::column_after(from, chars, tab_width) - from
-}
-
 /// The characters of `chars` that fit in `max_width` cells when the first
 /// starts in `column`.
 fn take_cells(
@@ -909,19 +891,6 @@ fn take_cells(
 fn take_display_width(text: &str, start_col: usize, max_width: usize, tab_width: usize) -> String {
     let mut chars = text.chars();
     let column = screen_column::column_after(0, chars.by_ref().take(start_col), tab_width);
-    take_cells(chars, column, max_width, tab_width)
-}
-
-pub(crate) fn take_rope_display_width(
-    line: ropey::RopeSlice<'_>,
-    start_col: usize,
-    max_width: usize,
-    tab_width: usize,
-) -> String {
-    let line_len = line.len_chars();
-    let start_col = start_col.min(line_len);
-    let column = screen_column::tab_phase(line, start_col, tab_width);
-    let chars = line.slice(start_col..line_len).chars();
     take_cells(chars, column, max_width, tab_width)
 }
 
@@ -1307,6 +1276,11 @@ fn render_line_text_with_context<W: Write>(
             column = context.start_column;
         }
         let width = screen_column::char_width(ch, column, tab_width);
+        // The cells of a character cut by an edge of the window.
+        let first = visual_idx == context.virtual_prefix_chars;
+        let hidden = if first { context.hidden_cells } else { 0 };
+        let shown = hidden..width.min(context.end_column.saturating_sub(column));
+        let whole = shown == (0..width);
         let Some(source_col) = context.source_col_for_position(visual_idx) else {
             pen.apply(
                 writer,
@@ -1330,7 +1304,7 @@ fn render_line_text_with_context<W: Write>(
             Terminal::get_syntax_style_at(context.highlights, source_col, &mut highlight_idx);
         let style = context.style_for_source_col_with_syntax(source_col, syntax_style);
 
-        if let Some(label) = style.jump_label {
+        if let Some(label) = style.jump_label.filter(|_| whole) {
             apply_labeled_jump_style(
                 writer,
                 context.colors.jump_label_bg,
@@ -1368,10 +1342,14 @@ fn render_line_text_with_context<W: Write>(
         }
         if selected.is_empty() && !(width == 0 && in_block) {
             pen.apply(writer, style)?;
-            rendered_cols += write_editor_char(writer, ch, column, tab_width)?;
+            rendered_cols += if whole {
+                write_editor_char(writer, ch, column, tab_width)?
+            } else {
+                write_editor_cells(writer, ch, column, tab_width, shown)?
+            };
         } else {
             let marked = context.cell_style(source_col, syntax_style, true);
-            if width == 0 || selected == (0..width) {
+            if whole && (width == 0 || selected == (0..width)) {
                 pen.apply(writer, marked)?;
                 rendered_cols += write_editor_char(writer, ch, column, tab_width)?;
             } else {
@@ -1380,6 +1358,7 @@ fn render_line_text_with_context<W: Write>(
                     (selected.clone(), marked),
                     (selected.end..width, style),
                 ] {
+                    let cells = cells.start.max(shown.start)..cells.end.min(shown.end);
                     if !cells.is_empty() {
                         pen.apply(writer, style)?;
                         rendered_cols += write_editor_cells(writer, ch, column, tab_width, cells)?;
@@ -2864,15 +2843,9 @@ impl Terminal {
 
                 // Line content with syntax highlighting and visual selection
                 if let Some(line) = buffer.line(file_line) {
-                    let h_offset = pane.h_offset;
                     let full_line_len = buffer.line_len(file_line);
-                    let line_str =
-                        take_rope_display_width(line, h_offset, effective_width, tab_width);
-                    let start_column = if line_context_factory.block.is_some() {
-                        screen_column::column_after(0, line.chars().take(h_offset), tab_width)
-                    } else {
-                        screen_column::tab_phase(line, h_offset, tab_width)
-                    };
+                    let view =
+                        screen_column::line_view(line, pane.h_offset, effective_width, tab_width);
 
                     // Get syntax highlights for this line (only for active pane)
                     let highlights = if is_active {
@@ -2886,7 +2859,7 @@ impl Terminal {
                         .flatten();
                     let mut context = line_context_factory.context(
                         file_line,
-                        h_offset,
+                        view.start,
                         0,
                         &highlights,
                         highlight_cursor_line && is_cursor_line,
@@ -2894,15 +2867,20 @@ impl Terminal {
                         &line_diagnostics,
                     );
 
-                    context.start_column = start_column;
+                    context.start_column = view.start_column;
+                    context.hidden_cells = view.hidden;
+                    context.end_column = pane.h_offset.saturating_add(effective_width);
 
-                    let ends_line = h_offset <= full_line_len
-                        && h_offset + line_str.chars().count() >= full_line_len
-                        && screen_column::column_after(start_column, line_str.chars(), tab_width)
-                            - start_column
-                            < effective_width;
+                    // The line break has a cell in view.
+                    let text_end = screen_column::column_after(
+                        view.start_column,
+                        view.text.chars(),
+                        tab_width,
+                    );
+                    let ends_line = view.start + view.text.chars().count() >= full_line_len
+                        && (pane.h_offset..context.end_column).contains(&text_end);
                     let rendered_cols = self.render_line_text(
-                        &line_str,
+                        &view.text,
                         &context,
                         RenderLineTextScope::for_line_end(ends_line),
                     )?;
@@ -3624,7 +3602,8 @@ impl Terminal {
                 .buffer()
                 .line(line)
                 .map(|line| {
-                    display_width_between_rope_char_cols(line, active_pane.h_offset, col, tab_width)
+                    screen_column::column_of(line, col, tab_width)
+                        .saturating_sub(active_pane.h_offset)
                 })
                 .unwrap_or(0);
             let cursor_col = gutter_width + display_col;
@@ -3640,7 +3619,13 @@ impl Terminal {
 
     fn cursor_screen_cell(editor: &Editor) -> (u16, u16) {
         let (x, y) = Self::screen_cell_for(editor, editor.cursor.line, editor.cursor.col);
-        let into_char = editor.cursor_cell_in_char();
+        let mut into_char = editor.cursor_cell_in_char();
+        if !editor.settings.editor.wrap && into_char > 0 {
+            let hidden = editor.panes()[editor.active_pane_idx()]
+                .h_offset
+                .saturating_sub(editor.cursor_cells().0);
+            into_char = into_char.saturating_sub(hidden);
+        }
         let rect = &editor.panes()[editor.active_pane_idx()].rect;
         let last = (rect.x + rect.width).saturating_sub(1);
         (x.saturating_add(into_char as u16).min(last.max(x)), y)
@@ -9534,16 +9519,18 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.visual_yank_linewise(register);
         }
         (KeyModifiers::NONE, KeyCode::Char('p')) => {
-            editor.visual_paste(register);
+            editor.visual_paste(register, count);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('P')) | (KeyModifiers::NONE, KeyCode::Char('P')) => {
-            editor.visual_paste_keep_register(register);
+            editor.visual_paste_keep_register(register, count);
         }
         (KeyModifiers::SHIFT, KeyCode::Char('I')) if editor.mode == Mode::VisualBlock => {
             editor.enter_visual_block_insert_mode(false);
+            editor.set_insert_repeat_count(typed_count.unwrap_or(1));
         }
         (KeyModifiers::SHIFT, KeyCode::Char('A')) if editor.mode == Mode::VisualBlock => {
             editor.enter_visual_block_insert_mode(true);
+            editor.set_insert_repeat_count(typed_count.unwrap_or(1));
         }
         (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(c @ ('I' | 'A'))) => {
             editor.visual_insert(c == 'A', typed_count.unwrap_or(1));
@@ -11559,6 +11546,7 @@ mod tests {
     mod screen_columns;
     mod set_options;
     mod shutdown;
+    mod side_scroll;
     mod split_buffers;
     mod suspend;
     mod text_objects;
@@ -17367,25 +17355,20 @@ mod tests {
     }
 
     #[test]
-    fn take_rope_display_width_slices_from_large_horizontal_offset() {
+    fn line_view_slices_from_large_horizontal_offset() {
         let rope = ropey::Rope::from_str(&format!("{}target\twide，，tail\n", "x".repeat(50_000)));
         let line = rope.line(0);
 
-        assert_eq!(
-            super::take_rope_display_width(line, 50_000, 14, 4),
-            "target\twide，"
-        );
+        let view = crate::screen_column::line_view(line, 50_000, 14, 4);
+        assert_eq!((view.start, view.text.as_str()), (50_000, "target\twide，"));
     }
 
     #[test]
-    fn display_width_between_rope_char_cols_slices_large_prefix() {
+    fn column_of_counts_a_large_prefix() {
         let rope = ropey::Rope::from_str(&format!("{}a，\tbc\n", "x".repeat(50_000)));
         let line = rope.line(0);
 
-        assert_eq!(
-            super::display_width_between_rope_char_cols(line, 50_000, 50_004, 4),
-            5
-        );
+        assert_eq!(crate::screen_column::column_of(line, 50_004, 4), 50_005);
     }
 
     #[test]
@@ -18061,6 +18044,8 @@ mod tests {
             jump: None,
             diagnostics,
             start_column: 0,
+            hidden_cells: 0,
+            end_column: usize::MAX,
             block: None,
             colors: RenderLineColors {
                 editor_bg: TAG_TEST_BG,
@@ -18352,6 +18337,8 @@ mod tests {
             colors,
             tab_width: 4,
             start_column: 0,
+            hidden_cells: 0,
+            end_column: usize::MAX,
             block: None,
         };
 
@@ -18399,6 +18386,8 @@ mod tests {
             colors,
             tab_width: 4,
             start_column: 0,
+            hidden_cells: 0,
+            end_column: usize::MAX,
             block: None,
         };
 
@@ -18488,6 +18477,8 @@ mod tests {
             colors,
             tab_width: 4,
             start_column: 0,
+            hidden_cells: 0,
+            end_column: usize::MAX,
             block: None,
         };
         let mut output = Vec::new();
@@ -18545,6 +18536,8 @@ mod tests {
             colors,
             tab_width: 4,
             start_column: 0,
+            hidden_cells: 0,
+            end_column: usize::MAX,
             block: None,
         };
 
@@ -23079,11 +23072,17 @@ mod tests {
         assert_eq!((block.cursor.line, block.cursor.col), (0, 2));
         assert_eq!(
             block.registers.get(None),
-            Some(&RegisterContent::Chars("p\nt".to_string()))
+            Some(&RegisterContent::Block {
+                text: "p\nt".to_string(),
+                width: 1
+            })
         );
         assert_eq!(
             block.registers.get(Some('0')),
-            Some(&RegisterContent::Chars("p\nt".to_string()))
+            Some(&RegisterContent::Block {
+                text: "p\nt".to_string(),
+                width: 1
+            })
         );
 
         // Terminals that send uppercase chars without SHIFT still trigger Y.
@@ -23152,7 +23151,10 @@ mod tests {
         assert_eq!((block_x.cursor.line, block_x.cursor.col), (0, 2));
         assert_eq!(
             block_x.registers.get(None),
-            Some(&RegisterContent::Chars("p\nt".to_string()))
+            Some(&RegisterContent::Block {
+                text: "p\nt".to_string(),
+                width: 1
+            })
         );
         handle_key(&mut block_x, key('u'));
         assert_eq!(block_x.buffer().content(), "alpha\nbeta\ngamma\n");
@@ -23169,7 +23171,10 @@ mod tests {
         assert_eq!((block_d.cursor.line, block_d.cursor.col), (0, 1));
         assert_eq!(
             block_d.registers.get(None),
-            Some(&RegisterContent::Chars("pha\nta".to_string()))
+            Some(&RegisterContent::Block {
+                text: "pha\nta".to_string(),
+                width: 3
+            })
         );
         handle_key(&mut block_d, key('u'));
         assert_eq!(block_d.buffer().content(), "alpha\nbeta\ngamma\n");
@@ -23244,7 +23249,10 @@ mod tests {
         assert_eq!((block_c.cursor.line, block_c.cursor.col), (0, 1));
         assert_eq!(
             block_c.registers.get(None),
-            Some(&RegisterContent::Chars("lpha\nravo\nharlie".to_string()))
+            Some(&RegisterContent::Block {
+                text: "lpha\nravo\nharlie".to_string(),
+                width: 6
+            })
         );
 
         handle_key(&mut block_c, key('X'));
@@ -23371,7 +23379,10 @@ mod tests {
         assert_eq!((blockwise.cursor.line, blockwise.cursor.col), (2, 1));
         assert_eq!(
             blockwise.registers.get(None),
-            Some(&RegisterContent::Chars("X\nX".to_string()))
+            Some(&RegisterContent::Block {
+                text: "X\nX".to_string(),
+                width: 1
+            })
         );
         handle_key(&mut blockwise, key('u'));
         assert_eq!(blockwise.buffer().content(), "aXc\naXd\n123\n456\n");

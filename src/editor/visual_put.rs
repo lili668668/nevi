@@ -15,6 +15,8 @@ pub struct VisualPut {
     pub adjust_indent: bool,
     /// `P` alone: the replaced text goes nowhere.
     pub keep_registers: bool,
+    /// How many copies are put.
+    pub count: usize,
 }
 
 type Position = (usize, usize);
@@ -30,13 +32,18 @@ struct Outcome {
 
 impl Editor {
     /// `{Visual}p`: the replaced text goes to the unnamed register.
-    pub fn visual_paste(&mut self, register: Option<char>) {
-        self.visual_put(register, VisualPut::default());
+    pub fn visual_paste(&mut self, register: Option<char>, count: usize) {
+        let put = VisualPut {
+            count,
+            ..VisualPut::default()
+        };
+        self.visual_put(register, put);
     }
 
     /// `{Visual}P`, which leaves the registers alone (:h v_P).
-    pub fn visual_paste_keep_register(&mut self, register: Option<char>) {
+    pub fn visual_paste_keep_register(&mut self, register: Option<char>, count: usize) {
         let put = VisualPut {
+            count,
             before: true,
             keep_registers: true,
             ..VisualPut::default()
@@ -66,13 +73,19 @@ impl Editor {
 
         let mode = self.mode;
         let curswant = self.curswant();
+        // Over whole lines everything goes in as lines.
         let content = match content {
-            RegisterContent::Lines(text)
-                if mode == Mode::VisualBlock && self.is_yanked_block(register, &text) =>
+            RegisterContent::Chars(text) | RegisterContent::Block { text, .. }
+                if mode == Mode::VisualLine =>
             {
-                RegisterContent::Chars(text)
+                RegisterContent::Lines(format!("{text}\n"))
             }
             content => content,
+        };
+        let content = if put.count > 1 {
+            self.repeat_register_content(content, put.count)
+        } else {
+            content
         };
         let outcome = match mode {
             Mode::Visual => self.put_over_characters(content, put),
@@ -99,16 +112,6 @@ impl Editor {
                 self.registers.keep_unnamed_charwise(None);
             }
         }
-    }
-
-    /// A yanked block with an empty last row reads back from the clipboard as
-    /// lines.
-    fn is_yanked_block(&self, register: Option<char>, text: &str) -> bool {
-        matches!(register, None | Some('"' | '+' | '*'))
-            && matches!(
-                self.registers.get(None),
-                Some(RegisterContent::Chars(own)) if own == text
-            )
     }
 
     /// `'[` `']` bracket the new text, and `gv` reselects it in the kind of the
@@ -210,16 +213,73 @@ impl Editor {
                     end,
                 })
             }
+            RegisterContent::Block { .. } => self.put_after_delete(content, put.cursor_after),
         }
+    }
+
+    /// Delete the selection, then put at the cursor that leaves, as one change.
+    /// As in Neovim the text goes after the cursor when the selection started
+    /// past it, as one at the end of its line does.
+    fn put_after_delete(
+        &mut self,
+        content: RegisterContent,
+        cursor_after: bool,
+    ) -> Option<Outcome> {
+        let block = (self.mode == Mode::VisualBlock).then(|| self.visual_block());
+        let (top, left) = match block {
+            Some(block) => (block.top, self.col_at_screen_column(block.top, block.left)),
+            None => {
+                let (line, col, ..) = self.get_visual_range();
+                (line, col)
+            }
+        };
+        self.undo_stack.begin_compound_group(top, left);
+        let deleted = match block {
+            Some(block) => {
+                let deleted = self.block_register(block);
+                self.save_last_visual_selection();
+                self.mode = Mode::Normal;
+                (self.cursor.line, self.cursor.col) = (top, left);
+                self.begin_change();
+                self.cursor.col = self.delete_block(block);
+                self.clamp_cursor();
+                Some((deleted, top == block.bottom))
+            }
+            None => self.replace_visual_selection_with(String::new()),
+        };
+
+        let Cursor { line, col } = self.cursor;
+        let after = col < left;
+        let is_block = matches!(content, RegisterContent::Block { .. });
+        let at = col + usize::from(after && self.buffer().line_len(line) > 0);
+        let past = Self::text_position_after_insert(line, at, content.as_str());
+        if after {
+            self.paste_content_after(content, cursor_after, None);
+        } else {
+            self.paste_content_before(content, cursor_after, None);
+        }
+        let (start, end) = match self.undo_stack.op_marks() {
+            Some(marks) if is_block => marks,
+            _ => ((line, at), (past.0, past.1.saturating_sub(1))),
+        };
+
+        let Cursor { line, col } = self.cursor;
+        // Redo returns to the selection.
+        self.undo_stack.prefer_current_cursor_after(top, left);
+        self.undo_stack.end_compound_group(line, col);
+        let (deleted, is_small) = deleted?;
+        Some(Outcome {
+            deleted,
+            is_small,
+            cursor: (line, col),
+            start,
+            end,
+        })
     }
 
     fn put_over_lines(&mut self, content: RegisterContent, put: VisualPut) -> Option<Outcome> {
         let (start_line, _, end_line, _) = self.get_visual_range();
-        // Lines are replaced by whole lines: characterwise text gets its own.
-        let mut block = match content {
-            RegisterContent::Lines(text) => Self::terminated_lines(text),
-            RegisterContent::Chars(text) => format!("{text}\n"),
-        };
+        let mut block = Self::terminated_lines(content.as_str().to_string());
         if put.adjust_indent {
             let neighbor = if end_line + 1 < self.buffer().addressable_line_count() {
                 Some(end_line + 1)
@@ -263,7 +323,7 @@ impl Editor {
         match content {
             RegisterContent::Chars(text) if !text.contains('\n') => {
                 let len = text.chars().count();
-                let deleted = self.block_text(block).join("\n");
+                let deleted = self.block_register(block);
                 self.save_last_visual_selection();
                 let left = self.put_characters_over_block(block, &text);
                 self.mode = Mode::Normal;
@@ -271,7 +331,7 @@ impl Editor {
                 self.scroll_to_cursor();
                 let end = (top, left + len.saturating_sub(1));
                 Some(Outcome {
-                    deleted: RegisterContent::Chars(deleted),
+                    deleted,
                     is_small: top == bottom,
                     cursor: if put.cursor_after {
                         (top, left + len)
@@ -282,26 +342,8 @@ impl Editor {
                     end,
                 })
             }
-            // A yanked block is kept as lines of text, one for each row.
-            RegisterContent::Chars(text) => {
-                let rows = text.lines().count().clamp(1, bottom - top + 1);
-                let len = text
-                    .lines()
-                    .nth(rows - 1)
-                    .map_or(0, |row| row.chars().count());
-                let (deleted, is_small) = self.replace_visual_selection_with(text)?;
-                let last = top + rows - 1;
-                Some(Outcome {
-                    deleted,
-                    is_small,
-                    cursor: if put.cursor_after {
-                        (last, left + len)
-                    } else {
-                        (top, left)
-                    },
-                    start: (top, left),
-                    end: (last, left + len.saturating_sub(1)),
-                })
+            RegisterContent::Chars(_) | RegisterContent::Block { .. } => {
+                self.put_after_delete(content, put.cursor_after)
             }
             // Lines go below the cursor line with `p` and above the block with
             // `P`. When the block ran to the end of the top line, `P` goes below
