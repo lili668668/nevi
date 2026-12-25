@@ -20,6 +20,7 @@ mod replace;
 pub(crate) mod save_test_support;
 mod search_pattern;
 pub(crate) mod set_options;
+mod text_object;
 mod topline;
 mod undo;
 mod visual_eol;
@@ -45,7 +46,7 @@ use crate::explorer::FileExplorer;
 use crate::finder::{FinderInputMode, FuzzyFinder};
 use crate::frecency::FrecencyDb;
 use crate::input::{
-    CaseOperator, InputState, Motion, TextObject, TextObjectModifier, TextObjectType, apply_motion,
+    CaseOperator, InputState, Motion, apply_motion,
     motion::{change_word_end, last_addressable_line},
 };
 use crate::lsp::types::{
@@ -136,21 +137,6 @@ impl Mode {
     pub fn is_visual(&self) -> bool {
         matches!(self, Mode::Visual | Mode::VisualLine | Mode::VisualBlock)
     }
-}
-
-#[derive(Debug, Clone)]
-struct TagToken {
-    name: String,
-    start: usize,
-    end: usize,
-    kind: TagTokenKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TagTokenKind {
-    Open,
-    Close,
-    SelfClosing,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1430,8 +1416,6 @@ pub struct Editor {
     pub marks: Marks,
     /// Last visual selection for gv command
     pub last_visual_selection: Option<LastVisualSelection>,
-    /// What the last text object selected: anchor, cursor and buffer version.
-    text_object_selection: Option<(usize, usize, Cursor, u64)>,
     /// Pending block insert/append started from Visual Block mode.
     pub pending_visual_block_edit: Option<VisualBlockEdit>,
     /// Macro recording and playback state
@@ -2046,7 +2030,6 @@ impl Editor {
             labeled_jump: None,
             marks: Marks::new(),
             last_visual_selection: None,
-            text_object_selection: None,
             pending_visual_block_edit: None,
             macros: MacroState::new(),
             dot_repeat: crate::dot_repeat::DotRepeat::default(),
@@ -8881,7 +8864,6 @@ impl Editor {
             Mode::Visual => {
                 // Character-wise delete
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
-                let charwise = !self.selects_a_text_object();
                 self.exit_visual_mode();
 
                 // Record for undo
@@ -8908,9 +8890,7 @@ impl Editor {
                 let is_small = !text.contains('\n');
                 self.registers
                     .delete(register, RegisterContent::Chars(text), is_small);
-                if charwise {
-                    self.registers.keep_unnamed_charwise(register);
-                }
+                self.registers.keep_unnamed_charwise(register);
                 self.scroll_to_cursor();
             }
             Mode::VisualBlock => self.visual_delete_block(false, register),
@@ -9070,9 +9050,7 @@ impl Editor {
                     self.get_range_text(start_line, start_col, end_line, end_col)
                 };
                 self.yank_from_visual(register, RegisterContent::Chars(text));
-                if !self.selects_a_text_object() {
-                    self.registers.keep_unnamed_charwise(register);
-                }
+                self.registers.keep_unnamed_charwise(register);
                 self.set_yank_marks(start_line, start_col, end_line, end_col, false);
                 self.set_status("Yanked");
             }
@@ -9175,7 +9153,6 @@ impl Editor {
             Mode::Visual => {
                 // Character-wise change
                 let text = self.get_range_text(start_line, start_col, end_line, end_col);
-                let charwise = !self.selects_a_text_object();
                 self.save_last_visual_selection();
 
                 // Begin undo group
@@ -9198,9 +9175,7 @@ impl Editor {
                     let is_small = !text.contains('\n');
                     self.registers
                         .delete(register, RegisterContent::Chars(text), is_small);
-                    if charwise {
-                        self.registers.keep_unnamed_charwise(register);
-                    }
+                    self.registers.keep_unnamed_charwise(register);
                 }
 
                 self.enter_insert_mode_at_change(start_line, start_col);
@@ -9348,7 +9323,7 @@ impl Editor {
         self.check_clipboard_error();
 
         let mode = self.mode;
-        let charwise = mode == Mode::Visual && !self.selects_a_text_object();
+        let charwise = mode == Mode::Visual;
         let (start_line, start_col, _, _) = self.get_visual_range();
         self.save_last_visual_selection();
         let text = content.as_str().to_string();
@@ -9574,768 +9549,6 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
-    // ============================================
-    // Text Object Operations
-    // ============================================
-
-    /// Find the range of a text object at the cursor position
-    /// Returns Option<(start_line, start_col, end_line, end_col)>
-    pub fn find_text_object_range(
-        &self,
-        text_object: TextObject,
-    ) -> Option<(usize, usize, usize, usize)> {
-        self.find_text_object_range_with_count(text_object, 1)
-    }
-
-    fn find_text_object_range_with_count(
-        &self,
-        text_object: TextObject,
-        count: usize,
-    ) -> Option<(usize, usize, usize, usize)> {
-        match text_object.object_type {
-            TextObjectType::Word => self.find_word_object(text_object.modifier, false, count),
-            TextObjectType::BigWord => self.find_word_object(text_object.modifier, true, count),
-            TextObjectType::DoubleQuote => self.find_quote_object(text_object.modifier, '"'),
-            TextObjectType::SingleQuote => self.find_quote_object(text_object.modifier, '\''),
-            TextObjectType::BackTick => self.find_quote_object(text_object.modifier, '`'),
-            TextObjectType::Paren => self.find_bracket_object(text_object.modifier, '(', ')'),
-            TextObjectType::Brace => self.find_bracket_object(text_object.modifier, '{', '}'),
-            TextObjectType::Bracket => self.find_bracket_object(text_object.modifier, '[', ']'),
-            TextObjectType::AngleBracket => {
-                self.find_bracket_object(text_object.modifier, '<', '>')
-            }
-            TextObjectType::Paragraph => self.find_paragraph_object(text_object.modifier),
-            TextObjectType::Sentence => self.find_sentence_object(text_object.modifier),
-            TextObjectType::Tag => self.find_tag_object(text_object.modifier),
-        }
-    }
-
-    /// Find word text object boundaries
-    fn find_word_object(
-        &self,
-        modifier: TextObjectModifier,
-        big_word: bool,
-        count: usize,
-    ) -> Option<(usize, usize, usize, usize)> {
-        let line = self.cursor.line;
-        let col = self.cursor.col;
-        let line_text: String = self.buffers[self.current_buffer_idx]
-            .line(line)?
-            .chars()
-            .collect();
-
-        if line_text.is_empty() {
-            return None;
-        }
-
-        let col = col.min(line_text.len().saturating_sub(1));
-
-        let is_word_char = |c: char| -> bool {
-            if big_word {
-                !c.is_whitespace()
-            } else {
-                c.is_alphanumeric() || c == '_'
-            }
-        };
-
-        let chars: Vec<char> = line_text.chars().collect();
-
-        // Find start of word
-        let mut start = col;
-        let current_char = chars.get(col)?;
-        let in_word = is_word_char(*current_char);
-        let in_whitespace = current_char.is_whitespace();
-
-        if in_word {
-            // Move back to start of word
-            while start > 0 && is_word_char(chars[start - 1]) {
-                start -= 1;
-            }
-        } else if !in_whitespace {
-            // In punctuation - find bounds of punctuation sequence
-            while start > 0 && !is_word_char(chars[start - 1]) && !chars[start - 1].is_whitespace()
-            {
-                start -= 1;
-            }
-        } else {
-            // In whitespace - for "inner", return the whitespace
-            // For "around", this is an edge case
-            while start > 0 && chars[start - 1].is_whitespace() {
-                start -= 1;
-            }
-        }
-
-        // Find end of word
-        let mut end = col;
-        if in_word {
-            while end < chars.len() - 1 && is_word_char(chars[end + 1]) {
-                end += 1;
-            }
-        } else if !in_whitespace {
-            while end < chars.len() - 1
-                && !is_word_char(chars[end + 1])
-                && !chars[end + 1].is_whitespace()
-            {
-                end += 1;
-            }
-        } else {
-            while end < chars.len() - 1 && chars[end + 1].is_whitespace() {
-                end += 1;
-            }
-        }
-
-        // A count extends the object through subsequent words while retaining
-        // the whitespace between them. Around-whitespace is applied once at
-        // the final boundary, matching Neovim's 2caw/c2aw behavior.
-        for _ in 1..count.max(1) {
-            let mut next = end.saturating_add(1);
-            while next < chars.len() && chars[next].is_whitespace() {
-                next += 1;
-            }
-            if next >= chars.len() {
-                break;
-            }
-
-            let next_is_word = is_word_char(chars[next]);
-            let next_is_whitespace = chars[next].is_whitespace();
-            end = next;
-            while end + 1 < chars.len() {
-                let following = chars[end + 1];
-                let same_class = if next_is_word {
-                    is_word_char(following)
-                } else if next_is_whitespace {
-                    following.is_whitespace()
-                } else {
-                    !is_word_char(following) && !following.is_whitespace()
-                };
-                if !same_class {
-                    break;
-                }
-                end += 1;
-            }
-        }
-
-        // For "around", include trailing whitespace (or leading if at end)
-        if modifier == TextObjectModifier::Around {
-            // Try trailing whitespace first
-            let mut trailing = end + 1;
-            while trailing < chars.len() && chars[trailing].is_whitespace() {
-                trailing += 1;
-            }
-            if trailing > end + 1 {
-                end = trailing - 1;
-            } else {
-                // No trailing whitespace, try leading
-                let mut leading = start;
-                while leading > 0 && chars[leading - 1].is_whitespace() {
-                    leading -= 1;
-                }
-                if leading < start {
-                    start = leading;
-                }
-            }
-        }
-
-        Some((line, start, line, end))
-    }
-
-    /// Find paragraph text object boundaries separated by blank lines.
-    fn find_paragraph_object(
-        &self,
-        modifier: TextObjectModifier,
-    ) -> Option<(usize, usize, usize, usize)> {
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let line_count = buffer.len_lines();
-        if line_count == 0 {
-            return None;
-        }
-
-        let is_blank = |line: usize| -> bool {
-            buffer
-                .line(line)
-                .map(|text| text.chars().all(char::is_whitespace))
-                .unwrap_or(true)
-        };
-
-        let last_line = buffer.addressable_line_count().saturating_sub(1);
-        let cursor_line = self.cursor.line.min(last_line);
-
-        // Vim on a blank line: ip selects the blank-line run itself, and ap
-        // selects the blank run plus the following paragraph (:h ap).
-        if is_blank(cursor_line) {
-            let mut start_line = cursor_line;
-            while start_line > 0 && is_blank(start_line - 1) {
-                start_line -= 1;
-            }
-            let mut end_line = cursor_line;
-            while end_line + 1 <= last_line && is_blank(end_line + 1) {
-                end_line += 1;
-            }
-            if modifier == TextObjectModifier::Around {
-                while end_line + 1 <= last_line && !is_blank(end_line + 1) {
-                    end_line += 1;
-                }
-            }
-            return Some((start_line, 0, end_line, buffer.line_len(end_line)));
-        }
-
-        let mut start_line = cursor_line;
-        while start_line > 0 && !is_blank(start_line - 1) {
-            start_line -= 1;
-        }
-
-        let mut end_line = cursor_line;
-        while end_line + 1 <= last_line && !is_blank(end_line + 1) {
-            end_line += 1;
-        }
-
-        if modifier == TextObjectModifier::Around {
-            // Vim's ap takes ALL trailing blank lines, or all leading ones
-            // when there are none trailing.
-            if end_line + 1 <= last_line && is_blank(end_line + 1) {
-                while end_line + 1 <= last_line && is_blank(end_line + 1) {
-                    end_line += 1;
-                }
-            } else {
-                while start_line > 0 && is_blank(start_line - 1) {
-                    start_line -= 1;
-                }
-            }
-        }
-
-        Some((start_line, 0, end_line, buffer.line_len(end_line)))
-    }
-
-    /// Find sentence text object boundaries.
-    fn find_sentence_object(
-        &self,
-        modifier: TextObjectModifier,
-    ) -> Option<(usize, usize, usize, usize)> {
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let chars: Vec<char> = buffer.content().chars().collect();
-        if chars.is_empty() {
-            return None;
-        }
-
-        let ranges = Self::sentence_object_ranges(&chars);
-        if ranges.is_empty() {
-            return None;
-        }
-
-        let cursor_idx = buffer
-            .line_col_to_char(self.cursor.line, self.cursor.col)
-            .min(chars.len().saturating_sub(1));
-        let &(start, body_end, around_end) = ranges
-            .iter()
-            .find(|(start, _, around_end)| cursor_idx >= *start && cursor_idx <= *around_end)
-            .or_else(|| ranges.iter().find(|(start, _, _)| *start > cursor_idx))
-            .or_else(|| ranges.last())?;
-
-        let end = if modifier == TextObjectModifier::Around {
-            around_end
-        } else {
-            body_end
-        };
-        let (start_line, start_col) = Self::char_index_to_line_col(buffer, start);
-        let (end_line, end_col) = Self::char_index_to_line_col(buffer, end);
-        Some((start_line, start_col, end_line, end_col))
-    }
-
-    fn sentence_object_ranges(chars: &[char]) -> Vec<(usize, usize, usize)> {
-        let mut ranges = Vec::new();
-        let Some(mut start) = Self::skip_sentence_space(chars, 0) else {
-            return ranges;
-        };
-
-        while start < chars.len() {
-            let mut scan = start;
-            let mut body_end = None;
-            while scan < chars.len() {
-                if Self::is_sentence_end(chars[scan]) {
-                    let after_closers = Self::skip_sentence_closers(chars, scan + 1);
-                    if after_closers >= chars.len() || chars[after_closers].is_whitespace() {
-                        body_end = Some(after_closers.saturating_sub(1));
-                        break;
-                    }
-                    scan = after_closers;
-                } else {
-                    scan += 1;
-                }
-            }
-
-            let body_end = body_end.unwrap_or_else(|| {
-                let mut end = chars.len().saturating_sub(1);
-                while end > start && chars[end].is_whitespace() {
-                    end -= 1;
-                }
-                end
-            });
-            let mut around_end = body_end;
-            while around_end + 1 < chars.len() && chars[around_end + 1].is_whitespace() {
-                around_end += 1;
-            }
-            ranges.push((start, body_end, around_end));
-
-            let Some(next_start) = Self::skip_sentence_space(chars, around_end + 1) else {
-                break;
-            };
-            if next_start <= start {
-                break;
-            }
-            start = next_start;
-        }
-
-        ranges
-    }
-
-    fn is_sentence_end(ch: char) -> bool {
-        matches!(ch, '.' | '!' | '?')
-    }
-
-    fn skip_sentence_closers(chars: &[char], mut idx: usize) -> usize {
-        while idx < chars.len() && matches!(chars[idx], '"' | '\'' | ')' | ']' | '}') {
-            idx += 1;
-        }
-        idx
-    }
-
-    fn skip_sentence_space(chars: &[char], mut idx: usize) -> Option<usize> {
-        while idx < chars.len() && chars[idx].is_whitespace() {
-            idx += 1;
-        }
-        (idx < chars.len()).then_some(idx)
-    }
-
-    fn char_index_to_line_col(buffer: &Buffer, char_idx: usize) -> (usize, usize) {
-        let mut remaining = char_idx;
-        for line in 0..buffer.len_lines() {
-            let len = buffer.line_len_including_newline(line);
-            if remaining < len {
-                return (line, remaining.min(buffer.line_len(line)));
-            }
-            remaining = remaining.saturating_sub(len);
-        }
-
-        let last_line = buffer.len_lines().saturating_sub(1);
-        (last_line, buffer.line_len(last_line))
-    }
-
-    /// Find HTML/XML-style tag text object boundaries.
-    fn find_tag_object(
-        &self,
-        modifier: TextObjectModifier,
-    ) -> Option<(usize, usize, usize, usize)> {
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let chars: Vec<char> = buffer.content().chars().collect();
-        if chars.is_empty() {
-            return None;
-        }
-
-        let tokens = Self::tag_tokens(&chars);
-        let pairs = Self::tag_pairs(&tokens);
-        let cursor_idx = buffer
-            .line_col_to_char(self.cursor.line, self.cursor.col)
-            .min(chars.len().saturating_sub(1));
-        let &(open_idx, close_idx) = pairs
-            .iter()
-            .filter(|(open_idx, close_idx)| {
-                cursor_idx >= tokens[*open_idx].start && cursor_idx <= tokens[*close_idx].end
-            })
-            .min_by_key(|(open_idx, close_idx)| {
-                tokens[*close_idx]
-                    .end
-                    .saturating_sub(tokens[*open_idx].start)
-            })?;
-
-        let open = &tokens[open_idx];
-        let close = &tokens[close_idx];
-        let (start, end) = match modifier {
-            TextObjectModifier::Inner => {
-                let start = open.end + 1;
-                let end = close.start.checked_sub(1)?;
-                if start > end {
-                    return None;
-                }
-                (start, end)
-            }
-            TextObjectModifier::Around => (open.start, close.end),
-        };
-
-        let (start_line, start_col) = Self::char_index_to_line_col(buffer, start);
-        let (end_line, end_col) = Self::char_index_to_line_col(buffer, end);
-        Some((start_line, start_col, end_line, end_col))
-    }
-
-    fn tag_pairs(tokens: &[TagToken]) -> Vec<(usize, usize)> {
-        let mut stack: Vec<usize> = Vec::new();
-        let mut pairs = Vec::new();
-
-        for (idx, token) in tokens.iter().enumerate() {
-            match token.kind {
-                TagTokenKind::Open => stack.push(idx),
-                TagTokenKind::SelfClosing => {}
-                TagTokenKind::Close => {
-                    if let Some(open_pos) = stack
-                        .iter()
-                        .rposition(|&open_idx| tokens[open_idx].name == token.name)
-                    {
-                        let open_idx = stack.remove(open_pos);
-                        pairs.push((open_idx, idx));
-                    }
-                }
-            }
-        }
-
-        pairs
-    }
-
-    fn tag_tokens(chars: &[char]) -> Vec<TagToken> {
-        let mut tokens = Vec::new();
-        let mut idx = 0;
-
-        while idx < chars.len() {
-            if chars[idx] != '<' {
-                idx += 1;
-                continue;
-            }
-
-            let Some(end) = (idx + 1..chars.len()).find(|&candidate| chars[candidate] == '>')
-            else {
-                break;
-            };
-
-            if let Some(token) = Self::parse_tag_token(chars, idx, end) {
-                tokens.push(token);
-            }
-            idx = end + 1;
-        }
-
-        tokens
-    }
-
-    fn parse_tag_token(chars: &[char], start: usize, end: usize) -> Option<TagToken> {
-        let mut idx = start + 1;
-        while idx < end && chars[idx].is_whitespace() {
-            idx += 1;
-        }
-
-        if idx >= end || matches!(chars[idx], '!' | '?') {
-            return None;
-        }
-
-        let closing = chars[idx] == '/';
-        if closing {
-            idx += 1;
-            while idx < end && chars[idx].is_whitespace() {
-                idx += 1;
-            }
-        }
-
-        let name_start = idx;
-        while idx < end && Self::is_tag_name_char(chars[idx]) {
-            idx += 1;
-        }
-        if idx == name_start {
-            return None;
-        }
-
-        let name: String = chars[name_start..idx].iter().collect();
-        let kind = if closing {
-            TagTokenKind::Close
-        } else if Self::is_self_closing_tag(chars, start, end) {
-            TagTokenKind::SelfClosing
-        } else {
-            TagTokenKind::Open
-        };
-
-        Some(TagToken {
-            name,
-            start,
-            end,
-            kind,
-        })
-    }
-
-    fn is_tag_name_char(ch: char) -> bool {
-        ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':')
-    }
-
-    fn is_self_closing_tag(chars: &[char], start: usize, end: usize) -> bool {
-        let mut idx = end;
-        while idx > start && chars[idx - 1].is_whitespace() {
-            idx -= 1;
-        }
-        idx > start && chars[idx - 1] == '/'
-    }
-
-    /// Find quote text object boundaries
-    fn find_quote_object(
-        &self,
-        modifier: TextObjectModifier,
-        quote: char,
-    ) -> Option<(usize, usize, usize, usize)> {
-        let line = self.cursor.line;
-        let col = self.cursor.col;
-        let line_text: String = self.buffers[self.current_buffer_idx]
-            .line(line)?
-            .chars()
-            .collect();
-
-        let chars: Vec<char> = line_text.chars().collect();
-
-        // Find opening quote (search backward and forward from cursor)
-        let mut open_pos = None;
-        let mut close_pos = None;
-
-        // Check if we're inside quotes by finding quote pairs
-        let mut in_quotes = false;
-        let mut last_quote = None;
-
-        for (i, &c) in chars.iter().enumerate() {
-            if c == quote {
-                if !in_quotes {
-                    last_quote = Some(i);
-                    in_quotes = true;
-                } else {
-                    // Found a pair. Vim takes the pair containing the cursor
-                    // OR the first pair after it — quote objects seek
-                    // forward on the line (:h a').
-                    if let Some(start) = last_quote {
-                        if col <= i {
-                            open_pos = Some(start);
-                            close_pos = Some(i);
-                            break;
-                        }
-                    }
-                    in_quotes = false;
-                    last_quote = None;
-                }
-            }
-        }
-
-        let open = open_pos?;
-        let close = close_pos?;
-
-        match modifier {
-            TextObjectModifier::Inner => {
-                if close > open + 1 {
-                    Some((line, open + 1, line, close - 1))
-                } else {
-                    // Empty quotes
-                    None
-                }
-            }
-            TextObjectModifier::Around => {
-                // Vim's a" spans through trailing whitespace, or leading
-                // whitespace when there is none trailing (:h a').
-                let mut end = close;
-                while chars.get(end + 1).is_some_and(|c| *c == ' ' || *c == '\t') {
-                    end += 1;
-                }
-                let mut start = open;
-                if end == close {
-                    while start > 0
-                        && chars
-                            .get(start - 1)
-                            .is_some_and(|c| *c == ' ' || *c == '\t')
-                    {
-                        start -= 1;
-                    }
-                }
-                Some((line, start, line, end))
-            }
-        }
-    }
-
-    /// Find bracket text object boundaries with nesting support
-    fn find_bracket_object(
-        &self,
-        modifier: TextObjectModifier,
-        open_bracket: char,
-        close_bracket: char,
-    ) -> Option<(usize, usize, usize, usize)> {
-        let cursor_line = self.cursor.line;
-        let cursor_col = self.cursor.col;
-
-        // Search backward for opening bracket
-        let mut open_pos = None;
-        let mut depth = 0;
-
-        // First, search backward from cursor
-        'outer: for line_idx in (0..=cursor_line).rev() {
-            let line_text: String = self.buffers[self.current_buffer_idx]
-                .line(line_idx)?
-                .chars()
-                .collect();
-            let chars: Vec<char> = line_text.chars().collect();
-
-            let start_col = if line_idx == cursor_line {
-                cursor_col.min(chars.len().saturating_sub(1))
-            } else {
-                chars.len().saturating_sub(1)
-            };
-
-            for col in (0..=start_col).rev() {
-                if col >= chars.len() {
-                    continue;
-                }
-                let c = chars[col];
-                if c == close_bracket {
-                    depth += 1;
-                } else if c == open_bracket {
-                    if depth == 0 {
-                        open_pos = Some((line_idx, col));
-                        break 'outer;
-                    }
-                    depth -= 1;
-                }
-            }
-        }
-
-        let (open_line, open_col) = open_pos?;
-
-        // Search forward for closing bracket
-        let mut close_pos = None;
-        depth = 0;
-
-        'outer: for line_idx in open_line..self.buffers[self.current_buffer_idx].len_lines() {
-            let line_text: String = self.buffers[self.current_buffer_idx]
-                .line(line_idx)?
-                .chars()
-                .collect();
-            let chars: Vec<char> = line_text.chars().collect();
-
-            let start_col = if line_idx == open_line { open_col } else { 0 };
-
-            for col in start_col..chars.len() {
-                let c = chars[col];
-                if c == open_bracket {
-                    depth += 1;
-                } else if c == close_bracket {
-                    if depth == 1 {
-                        close_pos = Some((line_idx, col));
-                        break 'outer;
-                    }
-                    depth -= 1;
-                }
-            }
-        }
-
-        let (close_line, close_col) = close_pos?;
-
-        match modifier {
-            TextObjectModifier::Inner => {
-                if close_line == open_line && close_col <= open_col + 1 {
-                    // Empty brackets
-                    None
-                } else if close_line == open_line {
-                    Some((open_line, open_col + 1, close_line, close_col - 1))
-                } else {
-                    // Multi-line
-                    Some((
-                        open_line,
-                        open_col + 1,
-                        close_line,
-                        close_col.saturating_sub(1),
-                    ))
-                }
-            }
-            TextObjectModifier::Around => Some((open_line, open_col, close_line, close_col)),
-        }
-    }
-
-    /// Delete text object
-    pub fn delete_text_object(
-        &mut self,
-        text_object: TextObject,
-        count: usize,
-        register: Option<char>,
-    ) {
-        if let Some((start_line, start_col, end_line, end_col)) =
-            self.find_text_object_range_with_count(text_object, count)
-        {
-            // Get text for register
-            let text = self.get_range_text(start_line, start_col, end_line, end_col);
-
-            // Record for undo
-            self.begin_change();
-            self.record_change(Change::delete(start_line, start_col, text.clone()));
-
-            // Delete the range (inclusive)
-            self.buffers[self.current_buffer_idx].delete_range(
-                start_line,
-                start_col,
-                end_line,
-                end_col + 1,
-            );
-
-            self.undo_stack.end_undo_group(start_line, start_col);
-
-            // Store in register
-            let is_small = !text.contains('\n');
-            self.registers
-                .delete(register, RegisterContent::Chars(text), is_small);
-
-            // Move cursor to start
-            self.cursor.line = start_line;
-            self.cursor.col = start_col;
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-        }
-    }
-
-    /// Change text object (delete and enter insert mode)
-    pub fn change_text_object(
-        &mut self,
-        text_object: TextObject,
-        count: usize,
-        register: Option<char>,
-    ) {
-        if let Some((start_line, start_col, end_line, end_col)) =
-            self.find_text_object_range_with_count(text_object, count)
-        {
-            // Get text for register
-            let text = self.get_range_text(start_line, start_col, end_line, end_col);
-
-            // Record for undo (will be continued in insert mode)
-            self.begin_change();
-            self.record_change(Change::delete(start_line, start_col, text.clone()));
-
-            // Delete the range (inclusive)
-            self.buffers[self.current_buffer_idx].delete_range(
-                start_line,
-                start_col,
-                end_line,
-                end_col + 1,
-            );
-
-            // Store in register
-            let is_small = !text.contains('\n');
-            self.registers
-                .delete(register, RegisterContent::Chars(text), is_small);
-
-            // Enter insert mode (undo group stays open)
-            self.enter_insert_mode_at_change(start_line, start_col);
-        }
-    }
-
-    /// Yank text object
-    pub fn yank_text_object(
-        &mut self,
-        text_object: TextObject,
-        count: usize,
-        register: Option<char>,
-    ) {
-        if let Some((start_line, start_col, end_line, end_col)) =
-            self.find_text_object_range_with_count(text_object, count)
-        {
-            let text = self.get_range_text(start_line, start_col, end_line, end_col);
-            self.registers.yank(register, RegisterContent::Chars(text));
-            self.set_yank_marks(start_line, start_col, end_line, end_col, false);
-            self.set_status("Yanked");
-        }
-    }
-
     /// `'[` and `']` around yanked text; a linewise yank spans whole lines.
     fn set_yank_marks(
         &mut self,
@@ -10351,28 +9564,6 @@ impl Editor {
             ((start_line, start_col), (end_line, end_col))
         };
         self.undo_stack.set_op_marks(start, end);
-    }
-
-    /// Select text object in visual mode
-    pub fn select_text_object(&mut self, text_object: TextObject) {
-        if let Some((start_line, start_col, end_line, end_col)) =
-            self.find_text_object_range(text_object)
-        {
-            // Set visual selection to cover the text object
-            self.visual.anchor_line = start_line;
-            self.visual.anchor_col = start_col;
-            self.cursor.line = end_line;
-            self.cursor.col = end_col;
-            self.text_object_selection =
-                Some((start_line, start_col, self.cursor, self.buffer().version()));
-
-            // Make sure we're in visual mode
-            if !self.mode.is_visual() {
-                self.mode = Mode::Visual;
-            }
-
-            self.scroll_to_cursor();
-        }
     }
 
     // ============================================
@@ -10627,12 +9818,17 @@ impl Editor {
     }
 
     /// Add surrounding to text object (ys command)
-    pub fn add_surrounding(&mut self, text_object: crate::input::TextObject, surround_char: char) {
+    pub fn add_surrounding(
+        &mut self,
+        text_object: crate::input::TextObject,
+        count: usize,
+        surround_char: char,
+    ) {
         let (open, close) = Self::get_surround_pair(surround_char);
 
         // Find the range of the text object
         if let Some((start_line, start_col, end_line, end_col)) =
-            self.find_text_object_range(text_object)
+            self.surround_text_object_range(text_object, count)
         {
             self.begin_change();
 
@@ -11234,27 +10430,6 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
-    /// Indent text object
-    pub fn indent_text_object(&mut self, text_object: TextObject) {
-        if let Some((start_line, _, end_line, _)) = self.find_text_object_range(text_object) {
-            self.indent_lines(start_line, end_line);
-        }
-    }
-
-    /// Dedent text object
-    pub fn dedent_text_object(&mut self, text_object: TextObject) {
-        if let Some((start_line, _, end_line, _)) = self.find_text_object_range(text_object) {
-            self.dedent_lines(start_line, end_line);
-        }
-    }
-
-    /// Auto-indent text object.
-    pub fn auto_indent_text_object(&mut self, text_object: TextObject) {
-        if let Some((start_line, _, end_line, _)) = self.find_text_object_range(text_object) {
-            self.auto_indent_lines(start_line, end_line);
-        }
-    }
-
     // ============================================
     // Case transformation operations
     // ============================================
@@ -11422,18 +10597,6 @@ impl Editor {
         self.cursor.line = start_line;
         self.cursor.col = self.find_first_non_blank(start_line);
         self.clamp_cursor();
-    }
-
-    /// Case transformation on text object (guiw, gUaw, etc.)
-    pub fn case_text_object(&mut self, op: CaseOperator, text_object: TextObject) {
-        if let Some((start_line, start_col, end_line, end_col)) =
-            self.find_text_object_range(text_object)
-        {
-            self.transform_case(start_line, start_col, end_line, end_col, op);
-            // Move cursor to start of text object
-            self.cursor.line = start_line;
-            self.cursor.col = start_col;
-        }
     }
 
     /// Case transformation on visual selection

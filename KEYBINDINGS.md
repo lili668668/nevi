@@ -612,6 +612,8 @@ Text objects define regions of text. Use them with operators (`d`, `c`, `y`, etc
 | `is` / `as` | Inner/around sentence |
 | `it` / `at` | Inner/around HTML/XML tag |
 
+A count takes that many objects, typed before the operator, after it, or both: `d2aw`, `2daw`, `c3i(` (the third block out). In Visual mode the count works too (`v2iw`), and another object extends the selection: `viwiw`, `vi(i(`, `vitit`, `vipip`. `ip` and `ap` work on whole lines, and in Visual mode switch to linewise selection.
+
 > **Examples:**
 > - `ci"` - Change inside double quotes
 > - `da(` - Delete around parentheses (including the parens)
@@ -687,6 +689,8 @@ Add, change, or delete surrounding pairs (quotes, brackets, etc.).
 | `cs{old}{new}` | Change surrounding pair |
 | `ys{motion}{char}` | Add surrounding pair |
 | `yss{char}` | Add surrounding pair around current line |
+
+The `{motion}` of `ys` can also be any [text object](#text-objects) with an optional count: `ysa"]`, `ys3iw)`.
 
 **In Visual Mode:**
 | Key | Action |

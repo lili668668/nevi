@@ -7302,18 +7302,11 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 .input_state
                 .take_register()
                 .or(register_before_action);
-            match op {
-                Operator::Delete => editor.delete_text_object(text_object, count, register),
-                Operator::Change => editor.change_text_object(text_object, count, register),
-                Operator::Yank => editor.yank_text_object(text_object, count, register),
-                Operator::Indent => editor.indent_text_object(text_object),
-                Operator::Dedent => editor.dedent_text_object(text_object),
-                Operator::AutoIndent => editor.auto_indent_text_object(text_object),
-            }
+            editor.operate_text_object(op, text_object, count, register);
         }
 
         KeyAction::SelectTextObject(text_object) => {
-            editor.select_text_object(text_object);
+            editor.select_text_object(text_object, 1);
         }
 
         KeyAction::CaseMotion(case_op, motion, count) => {
@@ -7324,8 +7317,12 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             editor.case_line(case_op, count);
         }
 
-        KeyAction::CaseTextObject(case_op, text_object) => {
-            editor.case_text_object(case_op, text_object);
+        KeyAction::CaseTextObject(case_op, text_object, count) => {
+            editor.case_text_object(case_op, text_object, count);
+        }
+
+        KeyAction::ToggleCommentTextObject(text_object, count) => {
+            editor.toggle_comment_text_object(text_object, count);
         }
 
         KeyAction::SetMark(name) => {
@@ -7981,8 +7978,8 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             editor.change_surrounding(old_char, new_char);
         }
 
-        KeyAction::AddSurround(text_object, surround_char) => {
-            editor.add_surrounding(text_object, surround_char);
+        KeyAction::AddSurround(text_object, count, surround_char) => {
+            editor.add_surrounding(text_object, count, surround_char);
         }
 
         KeyAction::AddSurroundMotion(motion, count, surround_char) => {
@@ -9236,6 +9233,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
     // Handle text object selection (after i or a was pressed)
     if let Some(modifier) = editor.input_state.pending_text_object.take() {
+        let count = editor.input_state.count.take().unwrap_or(1);
         let object_type = match (key.modifiers, key.code) {
             (KeyModifiers::NONE, KeyCode::Char('w')) => Some(TextObjectType::Word),
             (KeyModifiers::SHIFT, KeyCode::Char('W')) => Some(TextObjectType::BigWord),
@@ -9259,7 +9257,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
                 modifier,
                 object_type: obj_type,
             };
-            editor.select_text_object(text_object);
+            editor.select_text_object(text_object, count);
         }
         return;
     }
@@ -9521,9 +9519,11 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
         // Text object selection (i = inner, a = around)
         (KeyModifiers::NONE, KeyCode::Char('i')) => {
             editor.input_state.pending_text_object = Some(TextObjectModifier::Inner);
+            editor.input_state.count = explicit_count;
         }
         (KeyModifiers::NONE, KeyCode::Char('a')) => {
             editor.input_state.pending_text_object = Some(TextObjectModifier::Around);
+            editor.input_state.count = explicit_count;
         }
 
         // Indent/dedent selection
@@ -11390,6 +11390,7 @@ mod tests {
     mod shutdown;
     mod split_buffers;
     mod suspend;
+    mod text_objects;
     mod theme_picker;
     mod till_motions;
     mod transparent;
@@ -21808,7 +21809,7 @@ mod tests {
 
         assert_eq!(editor.buffer().content(), "one\n\nfour\n");
         assert_eq!(editor.mode, Mode::Normal);
-        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 0));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (2, 1));
     }
 
     #[test]

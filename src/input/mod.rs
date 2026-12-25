@@ -393,7 +393,7 @@ pub enum KeyAction {
     /// Change surrounding (cs)
     ChangeSurround(char, char),
     /// Add surrounding to text object (ys)
-    AddSurround(TextObject, char),
+    AddSurround(TextObject, usize, char),
     /// Add surrounding to motion range (ys{motion})
     AddSurroundMotion(Motion, usize, char),
     /// Add surrounding to current line (yss)
@@ -409,7 +409,9 @@ pub enum KeyAction {
     /// Case transformation on current line (guu, gUU, g~~)
     CaseLine(CaseOperator, usize),
     /// Case transformation on text object (guiw, gUaw, etc.)
-    CaseTextObject(CaseOperator, TextObject),
+    CaseTextObject(CaseOperator, TextObject, usize),
+    /// Toggle comments over a text object (gcip)
+    ToggleCommentTextObject(TextObject, usize),
     /// Harpoon: add current file to marks (<leader>m)
     HarpoonAdd,
     /// Harpoon: toggle menu (<leader>h)
@@ -725,15 +727,16 @@ impl InputState {
         }
 
         // Handle surround add (ys waiting for text object, then char)
-        if self.pending_surround_add {
+        if self.pending_surround_add && self.pending_text_object.is_none() {
             // First, check if we have a text object already
             if let Some(text_object) = self.surround_add_object.take() {
                 // We have the text object, now get the surround char
                 if let KeyCode::Char(c) = key.code {
                     let surround_char = Self::normalize_surround_char(c);
+                    let count = self.combined_count();
                     self.pending_surround_add = false;
                     self.reset();
-                    return KeyAction::AddSurround(text_object, surround_char);
+                    return KeyAction::AddSurround(text_object, count, surround_char);
                 }
                 self.reset();
                 return KeyAction::Unknown;
@@ -2025,8 +2028,13 @@ impl InputState {
                 self.reset();
                 KeyAction::OperatorTextObject(op, text_object, count)
             } else if let Some(case_op) = self.pending_case_operator.take() {
+                let count = self.combined_count();
                 self.reset();
-                KeyAction::CaseTextObject(case_op, text_object)
+                KeyAction::CaseTextObject(case_op, text_object, count)
+            } else if self.pending_comment {
+                let count = self.combined_count();
+                self.reset();
+                KeyAction::ToggleCommentTextObject(text_object, count)
             } else {
                 // In visual mode, just select the text object
                 self.reset();
@@ -3381,7 +3389,7 @@ mod tests {
             other => panic!("expected ChangeSurround, got {:?}", other),
         }
         match run(&[key('y'), key('s'), key('i'), key('w'), key('"')]) {
-            KeyAction::AddSurround(text_object, '"') => {
+            KeyAction::AddSurround(text_object, 1, '"') => {
                 assert_eq!(text_object.modifier, TextObjectModifier::Inner);
                 assert_eq!(text_object.object_type, TextObjectType::Word);
             }

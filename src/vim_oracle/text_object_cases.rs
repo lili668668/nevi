@@ -162,4 +162,290 @@ pub(super) const TEXT_OBJECT_CASES: &[OracleCase] = &[
         initial_text: "a \"b c\" d\n",
         keys: "fbva\"d",
     },
+    // Words.
+    OracleCase {
+        name: "counted visual inner word",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "v2iwd",
+    },
+    OracleCase {
+        name: "counted visual around word",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "v2awd",
+    },
+    OracleCase {
+        name: "repeating iw extends the selection",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "viwiwiwd",
+    },
+    OracleCase {
+        name: "iw extends a backwards selection backwards",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "wwvhiwd",
+    },
+    OracleCase {
+        name: "iw extends a selection of two characters",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "wvliwd",
+    },
+    OracleCase {
+        name: "iw turns linewise Visual characterwise",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "Viwd",
+    },
+    OracleCase {
+        name: "iw widens a block selection",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "<C-v>jiwd",
+    },
+    OracleCase {
+        name: "counts before and after the operator multiply",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "2d2aw",
+    },
+    OracleCase {
+        name: "counted yank around word",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "wy2aw$p",
+    },
+    OracleCase {
+        name: "aw on the last word keeps the line break",
+        initial_text: "one two\nthree four five\n",
+        keys: "wdaw",
+    },
+    OracleCase {
+        name: "aw on the only word of a line keeps the line",
+        initial_text: "one\ntwo\n",
+        keys: "daw",
+    },
+    OracleCase {
+        name: "visual aw on the last word keeps the line break",
+        initial_text: "one two\nthree four five\n",
+        keys: "wvawd",
+    },
+    OracleCase {
+        name: "counted aw runs over the line break",
+        initial_text: "one two\nthree four five\n",
+        keys: "wd3aw",
+    },
+    OracleCase {
+        name: "iw after v$ takes the next line",
+        initial_text: "one two\nthree four five\n",
+        keys: "v$iwd",
+    },
+    OracleCase {
+        name: "counted toggle case over words",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "g~2iw",
+    },
+    OracleCase {
+        name: "count before the case operator",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "2gUiw",
+    },
+    OracleCase {
+        name: "dot repeats a counted word delete",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "d2iw.",
+    },
+    OracleCase {
+        name: "dot repeats a counted word change",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "c2awX<Esc>w.",
+    },
+    OracleCase {
+        name: "register before a counted visual text object",
+        initial_text: "one two three four five\nsix seven\n",
+        keys: "v\"a2iwd\"ap",
+    },
+    // Quotes.
+    OracleCase {
+        name: "counted inner quote takes the quotes",
+        initial_text: "say \"hello there\" and \"bye\" now\n",
+        keys: "fhd2i\"",
+    },
+    OracleCase {
+        name: "repeating i-quote takes the quotes",
+        initial_text: "say \"hello there\" and \"bye\" now\n",
+        keys: "fhvi\"i\"d",
+    },
+    OracleCase {
+        name: "repeating a-quote takes the next string",
+        initial_text: "say \"hello there\" and \"bye\" now\n",
+        keys: "fhva\"a\"d",
+    },
+    // Blocks.
+    OracleCase {
+        name: "counted inner parens",
+        initial_text: "f(a, g(b, h(c), d), e) end\n",
+        keys: "fcd2i(",
+    },
+    OracleCase {
+        name: "counted around parens",
+        initial_text: "f(a, g(b, h(c), d), e) end\n",
+        keys: "fcd2a(",
+    },
+    OracleCase {
+        name: "count beyond the nesting does nothing",
+        initial_text: "f(a, g(b, h(c), d), e) end\n",
+        keys: "fcd9i(",
+    },
+    OracleCase {
+        name: "counted visual inner parens",
+        initial_text: "f(a, g(b, h(c), d), e) end\n",
+        keys: "fcv2i(d",
+    },
+    OracleCase {
+        name: "repeating i-paren grows to the outer block",
+        initial_text: "f(a, g(b, h(c), d), e) end\n",
+        keys: "fcvi(i(d",
+    },
+    OracleCase {
+        name: "repeating a-paren grows to the outer block",
+        initial_text: "f(a, g(b, h(c), d), e) end\n",
+        keys: "fcva(a(d",
+    },
+    OracleCase {
+        name: "a-paren after v$",
+        initial_text: "f(a(h)) z\nnext\n",
+        keys: "fhv$a(d",
+    },
+    OracleCase {
+        name: "change inside empty parens starts inserting",
+        initial_text: "() z\n",
+        keys: "ci(X<Esc>",
+    },
+    OracleCase {
+        name: "bracket inside a string does not close the block",
+        initial_text: "f(x, \")\") end\n",
+        keys: "fxdi(",
+    },
+    OracleCase {
+        name: "escaped bracket is not a block end",
+        initial_text: "(x \\) y) z\n",
+        keys: "fxdi(",
+    },
+    OracleCase {
+        name: "counted inner braces over lines",
+        initial_text: "{\n {\n  x\n }\n}\n",
+        keys: "jjd2i{",
+    },
+    OracleCase {
+        name: "visual inner braces selects the line break",
+        initial_text: "{\n  x\n  y\n}\nz\n",
+        keys: "jvi{dp",
+    },
+    // Tags.
+    OracleCase {
+        name: "counted inner tag",
+        initial_text: "<a><b><c>x</c></b></a> tail\n",
+        keys: "fxd2it",
+    },
+    OracleCase {
+        name: "counted around tag",
+        initial_text: "<a><b><c>x</c></b></a> tail\n",
+        keys: "fxd3at",
+    },
+    OracleCase {
+        name: "repeating it takes the tags",
+        initial_text: "<a><b><c>x</c></b></a> tail\n",
+        keys: "fxvititd",
+    },
+    OracleCase {
+        name: "repeating at grows to the parent",
+        initial_text: "<a><b><c>x</c></b></a> tail\n",
+        keys: "fxvatatd",
+    },
+    OracleCase {
+        name: "counted visual inner tag",
+        initial_text: "<a><b><c>x</c></b></a> tail\n",
+        keys: "fxv2itd",
+    },
+    OracleCase {
+        name: "inner tag over lines",
+        initial_text: "<div>\n  <p>one<br>two</p>\n</div>\nafter\n",
+        keys: "jfodit",
+    },
+    OracleCase {
+        name: "around the outer tag over lines",
+        initial_text: "<div>\n  <p>one<br>two</p>\n</div>\nafter\n",
+        keys: "jfod2at",
+    },
+    // Sentences.
+    OracleCase {
+        name: "counted inner sentence",
+        initial_text: "One here. Two here. Three here. Four here.\n\nNext para.\n",
+        keys: "d2is",
+    },
+    OracleCase {
+        name: "counted around sentence",
+        initial_text: "One here. Two here. Three here. Four here.\n\nNext para.\n",
+        keys: "d2as",
+    },
+    OracleCase {
+        name: "repeating is extends the selection",
+        initial_text: "One here. Two here. Three here. Four here.\n\nNext para.\n",
+        keys: "visisd",
+    },
+    OracleCase {
+        name: "is extends a backwards selection backwards",
+        initial_text: "One here. Two here. Three here. Four here.\n\nNext para.\n",
+        keys: "fTlvhisd",
+    },
+    OracleCase {
+        name: "counted visual around sentence",
+        initial_text: "One here. Two here. Three here. Four here.\n\nNext para.\n",
+        keys: "v2asd",
+    },
+    // Paragraphs are linewise, also in Visual mode.
+    OracleCase {
+        name: "visual inner paragraph yanks whole lines",
+        initial_text: "p one\np two\n\nq one\n\nr one\nr two\n\ns\n",
+        keys: "lvipyGp",
+    },
+    OracleCase {
+        name: "repeating ip takes the blank line",
+        initial_text: "p one\np two\n\nq one\n\nr one\nr two\n\ns\n",
+        keys: "vipipd",
+    },
+    OracleCase {
+        name: "repeating ap takes the next paragraph",
+        initial_text: "p one\np two\n\nq one\n\nr one\nr two\n\ns\n",
+        keys: "vapapd",
+    },
+    OracleCase {
+        name: "counted visual inner paragraph",
+        initial_text: "p one\np two\n\nq one\n\nr one\nr two\n\ns\n",
+        keys: "v2ipd",
+    },
+    OracleCase {
+        name: "ip extends a selection upwards",
+        initial_text: "p one\np two\n\nq one\n\nr one\nr two\n\ns\n",
+        keys: "jjjjjjvkipd",
+    },
+    OracleCase {
+        name: "counted delete around paragraphs",
+        initial_text: "p one\np two\n\nq one\n\nr one\nr two\n\ns\n",
+        keys: "d2ap",
+    },
+    OracleCase {
+        name: "paragraph delete keeps the cursor column",
+        initial_text: "p one\np two\n\nq one\n\nr one\nr two\n\ns\n",
+        keys: "jjjlldap",
+    },
+    OracleCase {
+        name: "dot repeats a paragraph delete",
+        initial_text: "p one\np two\n\nq one\n\nr one\nr two\n\ns\n",
+        keys: "dap.",
+    },
+    OracleCase {
+        name: "comment toggle over a paragraph",
+        initial_text: "p one\np two\n\nq one\n\nr one\nr two\n\ns\n",
+        keys: "gcip",
+    },
+    OracleCase {
+        name: "uppercase over a paragraph",
+        initial_text: "p one\np two\n\nq one\n\nr one\nr two\n\ns\n",
+        keys: "gUip",
+    },
 ];

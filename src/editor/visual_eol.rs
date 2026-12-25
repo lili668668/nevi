@@ -27,20 +27,6 @@ impl Editor {
         })
     }
 
-    /// Whether the selection is the one a text object made. Those paste back as
-    /// before: paragraphs are selected characterwise and rely on the clipboard
-    /// round trip to be linewise again. Any other selected line break stays
-    /// characterwise.
-    pub(super) fn selects_a_text_object(&self) -> bool {
-        self.text_object_selection
-            == Some((
-                self.visual.anchor_line,
-                self.visual.anchor_col,
-                self.cursor,
-                self.buffer().version(),
-            ))
-    }
-
     /// Put `$` into effect with the cursor where it is. A block's left edge
     /// stays the smaller of the anchor and cursor columns.
     pub fn mark_selection_to_line_end(&mut self) {
