@@ -78,6 +78,8 @@ pub struct DotRepeat {
     redo_count_keys: Vec<usize>,
     /// Next entry of `redo_pastes` to hand out during a replay.
     replay_paste_idx: usize,
+    /// Where the candidate's keys for a search prompt after an operator start.
+    search_prompt_start: Option<usize>,
 }
 
 /// Stands in for one paste in a recorded change. Terminals never send a
@@ -178,6 +180,33 @@ impl DotRepeat {
         self.candidate
             .push(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         self.settle(version, buffer_idx);
+    }
+
+    /// An operator opened a search prompt; the keys from here on are typed
+    /// in it.
+    pub fn mark_search_prompt(&mut self) {
+        if !self.replaying {
+            self.search_prompt_start = Some(self.candidate.len());
+        }
+    }
+
+    /// Vim's redo buffer holds the pattern that was searched for and `<CR>`,
+    /// not the keys that edited the prompt.
+    pub fn record_search(&mut self, typed: &str) {
+        let Some(start) = self.search_prompt_start.take() else {
+            return;
+        };
+        if self.replaying || start > self.candidate.len() {
+            return;
+        }
+        self.candidate.truncate(start);
+        self.candidate.extend(
+            typed
+                .chars()
+                .map(|ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)),
+        );
+        self.candidate
+            .push(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     }
 
     /// Commit or discard the finished candidate and start a fresh one.

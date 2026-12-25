@@ -985,6 +985,16 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "visual backward search extends to the match",
     ),
     visual_oracle(
+        "gn",
+        "Extend selection to the next match",
+        "visual gn extends to the match",
+    ),
+    visual_oracle(
+        "gN",
+        "Extend selection back to the previous match",
+        "visual gN extends backward",
+    ),
+    visual_oracle(
         "(",
         "Extend selection to the previous sentence",
         "visual sentence backward",

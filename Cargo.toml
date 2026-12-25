@@ -78,6 +78,7 @@ regex = "1.12.2"
 # Git integration
 git2 = "0.19"
 similar = "2.6"
+fancy-regex = "0.22.0"
 
 [target.'cfg(unix)'.dependencies]
 # Job-control suspend (Ctrl-Z, :suspend)

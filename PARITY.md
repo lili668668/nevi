@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **506 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **361 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 310 verified against real Neovim (v0.11.3) by the Vim oracle
+- **508 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **112 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **363 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 312 verified against real Neovim (v0.11.3) by the Vim oracle
   - 50 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **2622 oracle cases**: motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), open-line (20), playback (151), replace (31), search (89), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-prefix (111), visual-register (72), char-argument (42), block-register (139), visual-put (50), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
+- **2950 oracle cases**: motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-prefix (111), visual-register (72), char-argument (42), block-register (139), visual-put (50), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
 - **0 tracked coverage gaps**
-- **312 of 557 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **314 of 567 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -243,6 +243,8 @@ claim protection.
 | `N` | Extend selection to the previous search match | `visual N extends backward` |
 | `/` | Extend selection with a forward search | `visual search extends to the match` |
 | `?` | Extend selection with a backward search | `visual backward search extends to the match` |
+| `gn` | Extend selection to the next match | `visual gn extends to the match` |
+| `gN` | Extend selection back to the previous match | `visual gN extends backward` |
 | `(` | Extend selection to the previous sentence | `visual sentence backward` |
 | `)` | Extend selection to the next sentence | `visual sentence forward` |
 | `H` | Extend selection to the top of the screen | `visual H keeps the column` |
@@ -424,7 +426,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>245 untracked rows</summary>
+<summary>253 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -436,6 +438,14 @@ rows may already be covered compositionally.)
 | `>{motion}` | Indent with motion (e.g., `>j` indents current and next line) |
 | `<{motion}` | Dedent with motion |
 | `==` | Auto-indent current line |
+| `{n}/pat` / `{n}?pat` / `{n}n` / `{n}N` / `{n}*` / `{n}#` | Go to the {n}th match |
+| `/pat/e` / `/pat/e+1` / `/pat/e-1` | Land on the end of the match, or characters from it |
+| `/pat/s+1` / `/pat/b-1` | Land characters from the start of the match |
+| `/pat/1` / `/pat/+1` / `/pat/-1` | Land lines below or above the match |
+| `/first/;/second` | Search, then search again from there |
+| `//` / `/<CR>` / `??` / `?<CR>` | Repeat the last pattern, with a new offset if one is given |
+| `d/pat` / `c?pat` / `yn` / `gUN` / `gc/pat` / `d*` | An operator up to the match; `/pat/e` includes the match and a line offset takes whole lines |
+| `dgn` / `cgn` | Operate on the next match; `.` repeats it |
 | `Home` | Move to beginning of search input |
 | `End` | Move to end of search input |
 | `Del` | Delete the character under the cursor, or the one before it at the end of the pattern, where it acts like `Backspace` |

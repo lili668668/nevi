@@ -5,6 +5,7 @@ pub(crate) mod page_keys;
 
 pub use motion::{Motion, apply_motion};
 
+use crate::editor::SearchOperand;
 use char_argument::{char_argument, find_target, is_control_of};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -254,19 +255,19 @@ pub enum KeyAction {
     /// Enter command mode
     EnterCommand,
     /// Enter search mode (forward)
-    EnterSearchForward,
+    EnterSearchForward(usize),
     /// Enter search mode (backward)
-    EnterSearchBackward,
+    EnterSearchBackward(usize),
     /// Search next (n), repeated count times
     SearchNext(usize),
     /// Search previous (N), repeated count times
     SearchPrev(usize),
     /// Search word under cursor forward (*)
-    SearchWordForward,
+    SearchWordForward(usize),
     /// g*: like * but without word boundaries
-    SearchWordForwardAnywhere,
+    SearchWordForwardAnywhere(usize),
     /// g#: like # but without word boundaries
-    SearchWordBackwardAnywhere,
+    SearchWordBackwardAnywhere(usize),
     /// [<Space>: add count blank lines above the cursor line
     BlankLinesAbove(usize),
     /// ]<Space>: add count blank lines below the cursor line
@@ -284,11 +285,14 @@ pub enum KeyAction {
     /// [p, [P, ]P: paste before, matching the indent of the current line
     PasteBeforeAdjustIndent(usize),
     /// Search word under cursor backward (#)
-    SearchWordBackward,
+    SearchWordBackward(usize),
     /// Search forward and select the match (gn)
     SearchSelectNext(usize),
     /// Search backward and select the match (gN)
     SearchSelectPrev(usize),
+    /// One of the searches above as the motion of an operator, with the count
+    /// typed on both sides of it.
+    OperatorSearch(SearchOperand, Box<KeyAction>),
     /// Enter visual mode
     EnterVisual,
     /// Enter visual line mode
@@ -597,6 +601,36 @@ impl InputState {
         self.pending_operator = Some(op);
     }
 
+    fn search_operand(&self) -> Option<SearchOperand> {
+        if let Some(operator) = self.pending_operator {
+            Some(SearchOperand::Operator(operator))
+        } else if let Some(case_op) = self.pending_case_operator {
+            Some(SearchOperand::Case(case_op))
+        } else {
+            self.pending_comment.then_some(SearchOperand::Comment)
+        }
+    }
+
+    /// A search command with its count, as the motion of the pending operator
+    /// if there is one.
+    fn search_action(&mut self, search: fn(usize) -> KeyAction) -> KeyAction {
+        let operand = self.search_operand();
+        let count = match operand {
+            Some(_) => self.combined_count(),
+            None => self.effective_count(),
+        };
+        // The operator's register is still wanted when it runs.
+        let register = self.selected_register;
+        self.reset();
+        match operand {
+            Some(operand) => {
+                self.selected_register = register;
+                KeyAction::OperatorSearch(operand, Box::new(search(count)))
+            }
+            None => search(count),
+        }
+    }
+
     /// A count typed between `gc`, `gu`, `gU` or `g~` and the motion.
     fn accumulate_motion_count(&mut self, key: KeyEvent) -> bool {
         match (key.modifiers, key.code) {
@@ -640,7 +674,12 @@ impl InputState {
             let operator_was_pending = self.pending_operator.is_some();
             let action = self.handle_partial_sequence(partial, key, count);
             if operator_was_pending
-                && !matches!(action, KeyAction::OperatorMotion(..) | KeyAction::Pending)
+                && !matches!(
+                    action,
+                    KeyAction::OperatorMotion(..)
+                        | KeyAction::OperatorSearch(..)
+                        | KeyAction::Pending
+                )
             {
                 self.reset();
                 return KeyAction::Unknown;
@@ -841,6 +880,13 @@ impl InputState {
                 return KeyAction::Unknown;
             }
             return self.handle_text_object_type(modifier, key);
+        }
+
+        // A search after an operator is its motion (`d/pat`, `cn`, `y*`).
+        if self.search_operand().is_some()
+            && let Some(search) = search_key(key)
+        {
+            return self.search_action(search);
         }
 
         // Handle pending comment toggle (gc waiting for motion or 'c')
@@ -1451,33 +1497,13 @@ impl InputState {
             }
 
             // Search
-            (_, KeyCode::Char('/')) => {
-                self.reset();
-                KeyAction::EnterSearchForward
-            }
-            (_, KeyCode::Char('?')) => {
-                self.reset();
-                KeyAction::EnterSearchBackward
-            }
-            (KeyModifiers::NONE, KeyCode::Char('n')) => {
-                let count = self.effective_count();
-                self.reset();
-                KeyAction::SearchNext(count)
-            }
-            (KeyModifiers::SHIFT, KeyCode::Char('N')) => {
-                let count = self.effective_count();
-                self.reset();
-                KeyAction::SearchPrev(count)
-            }
+            (_, KeyCode::Char('/')) => self.search_action(KeyAction::EnterSearchForward),
+            (_, KeyCode::Char('?')) => self.search_action(KeyAction::EnterSearchBackward),
+            (KeyModifiers::NONE, KeyCode::Char('n')) => self.search_action(KeyAction::SearchNext),
+            (KeyModifiers::SHIFT, KeyCode::Char('N')) => self.search_action(KeyAction::SearchPrev),
             // Star search (* and #)
-            (_, KeyCode::Char('*')) => {
-                self.reset();
-                KeyAction::SearchWordForward
-            }
-            (_, KeyCode::Char('#')) => {
-                self.reset();
-                KeyAction::SearchWordBackward
-            }
+            (_, KeyCode::Char('*')) => self.search_action(KeyAction::SearchWordForward),
+            (_, KeyCode::Char('#')) => self.search_action(KeyAction::SearchWordBackward),
 
             // Visual mode
             (KeyModifiers::NONE, KeyCode::Char('v')) => {
@@ -1636,12 +1662,10 @@ impl InputState {
             // g^ - move to first non-blank of current display line
             // g* / g# - word search without the word boundaries
             ('g', _, KeyCode::Char('*')) => {
-                self.reset();
-                KeyAction::SearchWordForwardAnywhere
+                self.search_action(KeyAction::SearchWordForwardAnywhere)
             }
             ('g', _, KeyCode::Char('#')) => {
-                self.reset();
-                KeyAction::SearchWordBackwardAnywhere
+                self.search_action(KeyAction::SearchWordBackwardAnywhere)
             }
             ('g', KeyModifiers::NONE, KeyCode::Char('^')) => {
                 let action = self.motion_or_operator(Motion::DisplayLineFirstNonBlank, count);
@@ -1662,13 +1686,11 @@ impl InputState {
             }
             // gn - search forward and select match
             ('g', KeyModifiers::NONE, KeyCode::Char('n')) => {
-                self.reset();
-                KeyAction::SearchSelectNext(count)
+                self.search_action(KeyAction::SearchSelectNext)
             }
             // gN - search backward and select match
             ('g', KeyModifiers::SHIFT, KeyCode::Char('N')) => {
-                self.reset();
-                KeyAction::SearchSelectPrev(count)
+                self.search_action(KeyAction::SearchSelectPrev)
             }
             // gp - paste after and leave cursor after pasted text
             ('g', KeyModifiers::NONE, KeyCode::Char('p')) => {
@@ -2531,6 +2553,22 @@ impl InputState {
     }
 }
 
+/// The searches that can follow an operator and are one key.
+fn search_key(key: KeyEvent) -> Option<fn(usize) -> KeyAction> {
+    Some(match (key.modifiers, key.code) {
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(ch)) => match ch {
+            '/' => KeyAction::EnterSearchForward,
+            '?' => KeyAction::EnterSearchBackward,
+            'n' => KeyAction::SearchNext,
+            'N' => KeyAction::SearchPrev,
+            '*' => KeyAction::SearchWordForward,
+            '#' => KeyAction::SearchWordBackward,
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3288,11 +3326,11 @@ mod tests {
         }
 
         match run(&[key('/')]) {
-            KeyAction::EnterSearchForward => {}
+            KeyAction::EnterSearchForward(1) => {}
             other => panic!("expected EnterSearchForward, got {:?}", other),
         }
         match run(&[key('?')]) {
-            KeyAction::EnterSearchBackward => {}
+            KeyAction::EnterSearchBackward(1) => {}
             other => panic!("expected EnterSearchBackward, got {:?}", other),
         }
         match run(&[key('n')]) {
@@ -3312,19 +3350,19 @@ mod tests {
             other => panic!("expected SearchPrev(2), got {:?}", other),
         }
         match run(&[key('*')]) {
-            KeyAction::SearchWordForward => {}
+            KeyAction::SearchWordForward(1) => {}
             other => panic!("expected SearchWordForward, got {:?}", other),
         }
         match run(&[key('#')]) {
-            KeyAction::SearchWordBackward => {}
+            KeyAction::SearchWordBackward(1) => {}
             other => panic!("expected SearchWordBackward, got {:?}", other),
         }
         match run(&[key('g'), key('*')]) {
-            KeyAction::SearchWordForwardAnywhere => {}
+            KeyAction::SearchWordForwardAnywhere(1) => {}
             other => panic!("expected SearchWordForwardAnywhere, got {:?}", other),
         }
         match run(&[key('g'), key('#')]) {
-            KeyAction::SearchWordBackwardAnywhere => {}
+            KeyAction::SearchWordBackwardAnywhere(1) => {}
             other => panic!("expected SearchWordBackwardAnywhere, got {:?}", other),
         }
         match run(&[key('g'), key('n')]) {

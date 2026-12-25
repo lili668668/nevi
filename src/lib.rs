@@ -52,6 +52,7 @@ pub mod ui_glyphs;
 pub(crate) mod url_open;
 #[cfg(test)]
 mod vim_oracle;
+pub mod vim_regex;
 
 pub use config::{
     AutosaveMode, CopilotSettings, KeymapLookup, LeaderAction, Settings, load_config,

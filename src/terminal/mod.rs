@@ -331,6 +331,8 @@ struct RenderLineContextFactory<'a> {
     mode: &'a Mode,
     search_matches: &'a [(usize, usize, usize)],
     current_search_match: Option<(usize, usize, usize)>,
+    /// The match across lines under the cursor, as its start and end.
+    current_search_span: Option<((usize, usize), (usize, usize))>,
     colors: RenderLineColors,
     tab_width: usize,
     block: Option<BlockShade>,
@@ -352,6 +354,9 @@ impl<'a> RenderLineContextFactory<'a> {
                     line == editor.cursor.line && (start..end).contains(&editor.cursor.col)
                 },
             ),
+            current_search_span: editor.search_multiline_matches.iter().copied().find(
+                |&(start, end)| (start..end).contains(&(editor.cursor.line, editor.cursor.col)),
+            ),
             colors: RenderLineColors::from_editor(editor),
             tab_width,
             block: (visual_range.is_some() && *editor.selection_mode() == Mode::VisualBlock).then(
@@ -364,6 +369,11 @@ impl<'a> RenderLineContextFactory<'a> {
         }
     }
 
+    fn drop_current_search_match(&mut self) {
+        self.current_search_match = None;
+        self.current_search_span = None;
+    }
+
     fn context<'b>(
         &'b self,
         line_idx: usize,
@@ -374,6 +384,14 @@ impl<'a> RenderLineContextFactory<'a> {
         jump: Option<&'b [LabeledJumpTarget]>,
         diagnostics: &'b [&'b Diagnostic],
     ) -> RenderLineContext<'b> {
+        let across = self
+            .current_search_span
+            .filter(|(start, end)| (start.0..=end.0).contains(&line_idx))
+            .map(|(start, end)| {
+                let from = if line_idx == start.0 { start.1 } else { 0 };
+                let to = if line_idx == end.0 { end.1 } else { usize::MAX };
+                (line_idx, from, to)
+            });
         RenderLineContext {
             line_idx,
             col_offset,
@@ -383,7 +401,7 @@ impl<'a> RenderLineContextFactory<'a> {
             mode: self.mode,
             is_cursor_line,
             search_matches: self.search_matches,
-            current_search_match: self.current_search_match,
+            current_search_match: across.or(self.current_search_match),
             jump,
             diagnostics,
             colors: self.colors,
@@ -1379,6 +1397,17 @@ fn render_line_text_with_context<W: Write>(
         });
     if block_break || selection_end.is_some_and(|end| end > line_len) {
         execute!(writer, SetBackgroundColor(context.colors.selection_bg))?;
+        write!(writer, " ")?;
+        rendered_cols += 1;
+    } else if options.extend_visual_selection_past_line_end
+        && column < context.end_column
+        && context.jump.is_none()
+        && context.is_search_match(line_len)
+    {
+        pen.apply(
+            writer,
+            context.style_for_source_col_with_syntax(line_len, None),
+        )?;
         write!(writer, " ")?;
         rendered_cols += 1;
     }
@@ -2445,7 +2474,7 @@ impl Terminal {
         line_context_factory.colors.editor_fg = editor_fg;
         if !is_active {
             // The cursor that picks the current match belongs to the focused pane.
-            line_context_factory.current_search_match = None;
+            line_context_factory.drop_current_search_match();
         }
 
         // Pre-compute URI for diagnostic lookups (avoids repeated string allocations)
@@ -2730,7 +2759,7 @@ impl Terminal {
         line_context_factory.colors.editor_fg = editor_fg;
         if !is_active {
             // The cursor that picks the current match belongs to the focused pane.
-            line_context_factory.current_search_match = None;
+            line_context_factory.drop_current_search_match();
         }
 
         // Pre-compute URI for diagnostic lookups (avoids repeated string allocations)
@@ -7768,12 +7797,12 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             editor.enter_command_mode();
         }
 
-        KeyAction::EnterSearchForward => {
-            editor.enter_search_forward();
+        KeyAction::EnterSearchForward(count) => {
+            editor.enter_search_prompt(SearchDirection::Forward, count);
         }
 
-        KeyAction::EnterSearchBackward => {
-            editor.enter_search_backward();
+        KeyAction::EnterSearchBackward(count) => {
+            editor.enter_search_prompt(SearchDirection::Backward, count);
         }
 
         KeyAction::SearchNext(count) => {
@@ -7784,20 +7813,29 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             editor.search_prev(count);
         }
 
-        KeyAction::SearchWordForward => {
-            editor.search_word_forward();
+        KeyAction::SearchWordForward(count) => {
+            editor.search_word(SearchDirection::Forward, true, count);
         }
 
-        KeyAction::SearchWordBackward => {
-            editor.search_word_backward();
+        KeyAction::SearchWordBackward(count) => {
+            editor.search_word(SearchDirection::Backward, true, count);
         }
 
-        KeyAction::SearchWordForwardAnywhere => {
-            editor.search_word_forward_anywhere();
+        KeyAction::SearchWordForwardAnywhere(count) => {
+            editor.search_word(SearchDirection::Forward, false, count);
         }
 
-        KeyAction::SearchWordBackwardAnywhere => {
-            editor.search_word_backward_anywhere();
+        KeyAction::SearchWordBackwardAnywhere(count) => {
+            editor.search_word(SearchDirection::Backward, false, count);
+        }
+
+        KeyAction::OperatorSearch(operand, search) => {
+            let register = editor
+                .input_state
+                .take_register()
+                .or(register_before_action);
+            editor.search.operand = Some((operand, register));
+            run_normal_action(editor, *search, None);
         }
 
         KeyAction::BlankLinesAbove(count) => {
@@ -8941,6 +8979,17 @@ fn history_popup_page_rows(editor: &Editor) -> usize {
     command_popup_item_rows(editor, editor.command_line.history_popup_items.len()).max(1)
 }
 
+/// `<Esc>` that a macro or a mapping types in a `/` or `:` prompt runs it,
+/// as in Vim (`:h c_<Esc>`).
+fn escape_as_enter(editor: &Editor, key: KeyEvent) -> KeyEvent {
+    let escape = key == KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
+        || (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('['));
+    if escape && (editor.replay.playing() || editor.remap.replaying()) {
+        return KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    }
+    key
+}
+
 fn handle_command_mode(editor: &mut Editor, key: KeyEvent) {
     if editor.command_line.pending_digraph != PendingDigraph::None {
         handle_command_digraph_key(editor, key);
@@ -8972,7 +9021,7 @@ fn handle_command_mode(editor: &mut Editor, key: KeyEvent) {
         return;
     }
 
-    let key = shift_arrow_as_page_key(key);
+    let key = escape_as_enter(editor, shift_arrow_as_page_key(key));
     match (key.modifiers, key.code) {
         // Cancel command
         (KeyModifiers::NONE, KeyCode::Esc)
@@ -9239,7 +9288,7 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
         return;
     }
 
-    let key = shift_arrow_as_page_key(key);
+    let key = escape_as_enter(editor, shift_arrow_as_page_key(key));
     match (key.modifiers, key.code) {
         // Cancel search
         (KeyModifiers::NONE, KeyCode::Esc)
@@ -11509,7 +11558,11 @@ pub fn execute_leader_action(editor: &mut Editor, action: &LeaderAction) {
                 if editor.labeled_jump.is_some() {
                     handle_labeled_jump_key(editor, *key);
                 } else {
-                    handle_normal_mode(editor, *key);
+                    match editor.mode {
+                        Mode::Search => handle_search_mode(editor, *key),
+                        Mode::Command => handle_command_mode(editor, *key),
+                        _ => handle_normal_mode(editor, *key),
+                    }
                 }
             }
             crate::remap::finish(editor);
@@ -11544,6 +11597,7 @@ mod tests {
     mod remap;
     mod replay;
     mod screen_columns;
+    mod search;
     mod set_options;
     mod shutdown;
     mod side_scroll;

@@ -26,8 +26,14 @@ impl VisualExtent {
 impl Editor {
     /// Tell `.` about a key before it runs.
     pub(crate) fn observe_for_repeat(&mut self, key: KeyEvent) {
-        let mode = self.mode;
-        let pending = self.input_state.has_pending_sequence();
+        // A prompt that an operator waits for is part of the change.
+        let operator_search = self.mode == Mode::Search && self.search.operand.is_some();
+        let mode = if operator_search {
+            Mode::Normal
+        } else {
+            self.mode
+        };
+        let pending = operator_search || self.input_state.has_pending_sequence();
         let version = self.buffer().version();
         let buffer_idx = self.current_buffer_idx;
         if mode.is_visual() && !pending {

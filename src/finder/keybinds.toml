@@ -1190,6 +1190,55 @@ status = "implemented"
 vim_default = true
 
 [[normal.search]]
+key = "/pat/e"
+action = "search_end_offset"
+desc = "Search and land on the end of the match (e+1, e-1)"
+status = "implemented"
+vim_default = true
+
+[[normal.search]]
+key = "/pat/b-1"
+action = "search_start_offset"
+desc = "Search and land characters from the start of the match (s+1, b-1)"
+status = "implemented"
+vim_default = true
+
+[[normal.search]]
+key = "/pat/1"
+action = "search_line_offset"
+desc = "Search and land lines from the match (+1, -1)"
+status = "implemented"
+vim_default = true
+
+[[normal.search]]
+key = "/first/;/second"
+action = "search_then_search"
+desc = "Search, then search again from there"
+status = "implemented"
+vim_default = true
+
+[[normal.search]]
+key = "//"
+action = "search_repeat_pattern"
+desc = "Repeat the last pattern, with a new offset if one is given"
+status = "implemented"
+vim_default = true
+
+[[normal.search]]
+key = "d/pat"
+action = "operator_search"
+desc = "Operator up to a match (also c?pat, yn, gUN, d*)"
+status = "implemented"
+vim_default = true
+
+[[normal.search]]
+key = "dgn"
+action = "operator_search_select"
+desc = "Delete the next match (also cgn; . repeats it)"
+status = "implemented"
+vim_default = true
+
+[[normal.search]]
 key = "&"
 action = "repeat_substitute"
 desc = "Repeat the last :s on the current line with its flags"
@@ -2143,6 +2192,20 @@ vim_default = true
 key = "N"
 action = "search_prev"
 desc = "Extend selection to previous match"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "gn"
+action = "search_and_select"
+desc = "Extend selection to the next match"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "gN"
+action = "search_and_select_backward"
+desc = "Extend selection back to the previous match"
 status = "implemented"
 vim_default = true
 

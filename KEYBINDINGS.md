@@ -372,7 +372,49 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `&` / `{n}&` | Repeat the last `:s` on the current line (or n lines), keeping its flags like Neovim's default `&` |
 | `g&` | Repeat the last `:s` on every line, keeping its flags |
 
-> **Note:** Search matches literal text and is case sensitive, like Vim with default settings. Regex patterns are not supported yet, with one exception: the word boundary atoms `\<` and `\>` work, so `/\<abc\>` matches `abc` only as a whole word. `*` and `#` search for `\<word\>` like Vim, which is why they skip the word when it sits inside a longer one.
+Patterns are Vim's regular expressions (`:help pattern`). Search is case sensitive unless `ignorecase` or `smartcase` is set, and `\c` or `\C` in the pattern overrides both.
+
+### Counts, Offsets and Operators
+
+| Keys | Action |
+|------|--------|
+| `{n}/pat` / `{n}?pat` / `{n}n` / `{n}N` / `{n}*` / `{n}#` | Go to the {n}th match |
+| `/pat/e` / `/pat/e+1` / `/pat/e-1` | Land on the end of the match, or characters from it |
+| `/pat/s+1` / `/pat/b-1` | Land characters from the start of the match |
+| `/pat/1` / `/pat/+1` / `/pat/-1` | Land lines below or above the match |
+| `/first/;/second` | Search, then search again from there |
+| `//` / `/<CR>` / `??` / `?<CR>` | Repeat the last pattern, with a new offset if one is given |
+| `\/` in `/`, `\?` in `?` | The separator as text |
+| `d/pat` / `c?pat` / `yn` / `gUN` / `gc/pat` / `d*` | An operator up to the match; `/pat/e` includes the match and a line offset takes whole lines |
+| `dgn` / `cgn` | Operate on the next match; `.` repeats it |
+
+`n` and `N` keep the offset. `.` after an operator with a search looks for the pattern again. `*` and `#` take the word under the cursor, or the next one on the line, or else the text that is not blank.
+
+### Search Patterns
+
+| Supported | Atoms |
+|-----------|-------|
+| Magic levels | `\v` `\m` `\M` `\V` |
+| Line and word edges | `^` `$` `\_^` `\_$` `\<` `\>` `\%^` `\%$` |
+| Match edges | `\zs` `\ze` |
+| Any character, also across lines | `.` `\_.` `\n` `\_s` |
+| Repeats | `*` `\+` `\=` `\?` `\{n,m}` `\{-n,m}` |
+| Groups and choices | `\(\)` `\%(\)` `\|` `\&` `\1` to `\9` |
+| Look-around | `\@=` `\@!` `\@<=` `\@<!` `\@>` |
+| Collections | `[a-z]` `[^x]` `[[:alpha:]]` `\_[...]` |
+| Character classes | `\s` `\d` `\w` `\h` `\a` `\l` `\u` `\x` `\o` `\i` `\k` `\f` `\p`, their uppercase and `\_` forms |
+| Characters | `\t` `\e` `\r` `\b` `\%d123` `\%x2a` `\%u20ac` `\%o52` |
+| Optional sequence | `\%[]` |
+| Last substitute text | `~` |
+| Positions | `\%23l` `\%23c` `\%23v` (also with `<`, `>` and `.`), `\%V` `\%#` `\%'m` |
+
+A pattern that cannot be run shows an error instead of matching something else:
+
+- A position atom (the last row of the table) in a pattern that can match a line break, or on a line of more than 20,000 characters.
+- `\@<=` or `\@<!` looking back over more than one line break, or with a byte count that would cut a repeated item short.
+- A pattern that takes too long to match, for example one with nested repeats on a very long line.
+
+`\Z`, `\%C` and `\%#=` are accepted and change nothing. `:s` still takes its pattern as text, apart from `\<` and `\>`, and so do `:ProjectReplace`, the live grep, the explorer search and the floating terminal search.
 
 ### Search Prompt Editing
 
@@ -392,6 +434,8 @@ While typing a `/` or `?` search prompt.
 | `Ctrl+t` | Step to the previous match, without leaving the prompt |
 | `Up` / `PageUp` / `Shift+Up` | Navigate to previous search history entry |
 | `Down` / `PageDown` / `Shift+Down` | Navigate to next search history entry |
+
+An `Esc` played by a macro or a mapping runs the search or command line instead of cancelling it, as in Vim.
 
 ---
 
@@ -550,6 +594,7 @@ Moving the cursor cancels that restoration and counted replay history.
 | `Space` / `Backspace` | Extend the selection right / left, wrapping across lines |
 | `/` / `?` | Search and extend the selection to the match; `Esc` in the prompt brings the old selection back |
 | `n` / `N` | Extend the selection to the next / previous match |
+| `gn` / `gN` | Extend the selection to the end of the next match / the start of the previous one |
 | `[[` / `]]` / `][` / `[]` | Extend the selection to a section start or end |
 | `[{` / `]}` / `[(` / `])` | Extend the selection to an unmatched brace or parenthesis |
 | `[m` / `]m` / `[M` / `]M` | Extend the selection to a method/function start or end |

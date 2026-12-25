@@ -4,8 +4,7 @@ use super::OracleCase;
 /// search prompt editing keys, verified against real Neovim. Both editors
 /// default to case-sensitive search with wrapscan on, so plain-text patterns
 /// compare directly; the 'ignorecase' and 'smartcase' cases turn the options
-/// on with `:set`. Nevi's search is a literal substring match (no regex),
-/// so every pattern here is literal on both sides.
+/// on with `:set`. The atoms of a pattern are in `search_pattern_cases.rs`.
 pub(super) const SEARCH_CASES: &[OracleCase] = &[
     // Forward search basics.
     OracleCase {
@@ -515,11 +514,14 @@ six
         initial_text: "alpha\nbeta\ngamma\nbeta gamma\n",
         keys: "/beta<CR>/gamma<CR>ggG?<PageUp><PageUp><CR>",
     },
+    OracleCase {
+        name: "backward search takes a match that starts before the cursor",
+        initial_text: "abcabc\n",
+        keys: "ll?abc<CR>x",
+    },
+    OracleCase {
+        name: "hash searches from the start of the word",
+        initial_text: "x beta\n",
+        keys: "3l#x",
+    },
 ];
-
-// Known divergence, deliberately not an active case (it would fail CI):
-// backward search only considers matches that END before the cursor, Vim
-// considers matches that START before it, and `#` does not first move to
-// the word start like Vim's nv_ident does. Verified vs nvim 0.11.3:
-//   initial_text: "abcabc\n", keys: "ll?abc<CR>"  nvim (0, 0); Nevi (0, 3)
-//   initial_text: "x beta\n", keys: "3l#"         nvim (0, 2); Nevi (0, 3)

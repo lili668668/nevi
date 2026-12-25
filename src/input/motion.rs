@@ -95,6 +95,14 @@ pub enum Motion {
 
     // go - go to the [count]'th byte of the buffer (1-based, default 1)
     GoToByte,
+
+    /// Where a search after an operator ended (`d/pat`, `cn`, `y*`).
+    SearchMatch {
+        line: usize,
+        col: usize,
+        linewise: bool,
+        inclusive: bool,
+    },
 }
 
 impl Motion {
@@ -115,6 +123,7 @@ impl Motion {
                 | Motion::ScreenTop
                 | Motion::ScreenMiddle
                 | Motion::ScreenBottom
+                | Motion::SearchMatch { linewise: true, .. }
         )
     }
 
@@ -128,6 +137,7 @@ impl Motion {
                 | Motion::SentenceBackward
                 | Motion::ParagraphForward
                 | Motion::ParagraphBackward
+                | Motion::SearchMatch { .. }
         )
     }
 
@@ -457,6 +467,8 @@ fn fixed_target(
             // Editor::motion_region, which both hold self.syntax.
             None
         }
+
+        Motion::SearchMatch { line, col, .. } => Some((line, col)),
 
         Motion::GoToByte => {
             // Vim go: cursor to the [count]'th byte, newlines included.

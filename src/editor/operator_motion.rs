@@ -71,6 +71,12 @@ impl Editor {
         };
         let buffer = self.buffer();
         let (target, inclusive) = match motion {
+            Motion::SearchMatch {
+                line,
+                col,
+                inclusive,
+                ..
+            } => (Pos { line, col }, inclusive),
             // Tree-sitter motions can't be computed by the pure motion_end;
             // this keeps d]m / y[m / c]M working.
             Motion::Method(boundary) => {
@@ -113,7 +119,8 @@ impl Editor {
             let col = match motion {
                 Motion::NextLineFirstNonBlank
                 | Motion::PrevLineFirstNonBlank
-                | Motion::LinewiseFirstNonBlank => target.col,
+                | Motion::LinewiseFirstNonBlank
+                | Motion::SearchMatch { .. } => target.col,
                 _ => self.col_at_screen_column(target.line, self.curswant()),
             };
             let target = Pos { col, ..target };

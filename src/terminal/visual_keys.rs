@@ -85,8 +85,10 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
         | KeyAction::SetMark(_)
         | KeyAction::SearchNext(_)
         | KeyAction::SearchPrev(_)
-        | KeyAction::EnterSearchForward
-        | KeyAction::EnterSearchBackward
+        | KeyAction::EnterSearchForward(_)
+        | KeyAction::EnterSearchBackward(_)
+        | KeyAction::SearchSelectNext(_)
+        | KeyAction::SearchSelectPrev(_)
         | KeyAction::StartRecordMacro(_) => run_normal_action(editor, action, None),
 
         // Neovim's default `xmap @` / `xmap Q`: linewise Visual mode runs the

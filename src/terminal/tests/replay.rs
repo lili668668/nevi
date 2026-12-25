@@ -189,7 +189,7 @@ fn a_failing_command_stops_the_macro_and_says_why() {
     assert_eq!(editor.buffer().content(), "original\n");
     assert_eq!(
         editor.status_message.as_deref(),
-        Some("Pattern not found: zzz")
+        Some("E486: Pattern not found: zzz")
     );
 
     feed(&mut editor, "fzx");

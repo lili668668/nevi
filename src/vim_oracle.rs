@@ -24,6 +24,8 @@ mod playback_cases;
 mod replace_cases;
 mod screen_column_cases;
 mod search_cases;
+mod search_command_cases;
+mod search_pattern_cases;
 mod side_scroll_cases;
 mod text_object_cases;
 mod viewport_cases;
@@ -54,6 +56,8 @@ use playback_cases::PLAYBACK_CASES;
 use replace_cases::REPLACE_CASES;
 use screen_column_cases::SCREEN_COLUMN_CASES;
 use search_cases::SEARCH_CASES;
+use search_command_cases::SEARCH_COMMAND_CASES;
+use search_pattern_cases::SEARCH_PATTERN_CASES;
 use side_scroll_cases::SIDE_SCROLL_CASES;
 use text_object_cases::TEXT_OBJECT_CASES;
 use viewport_cases::VIEWPORT_CASES;
@@ -1585,6 +1589,14 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "search",
         cases: SEARCH_CASES,
+    },
+    OracleCategory {
+        name: "search-commands",
+        cases: SEARCH_COMMAND_CASES,
+    },
+    OracleCategory {
+        name: "search-patterns",
+        cases: SEARCH_PATTERN_CASES,
     },
     OracleCategory {
         name: "text-objects",
