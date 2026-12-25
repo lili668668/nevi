@@ -101,8 +101,8 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 | `g$` | Move to end of display line when wrap is enabled |
 | `g^` | Move to first non-blank of display line when wrap is enabled |
 | `gm` | Move to middle of the screen line |
-| `{` | Move to previous blank line (paragraph) |
-| `}` | Move to next blank line (paragraph) |
+| `{` | Move to previous empty line (paragraph) |
+| `}` | Move to next empty line (paragraph) |
 | `[[` | Move to previous section start (`{` in column 0) |
 | `]]` | Move to next section start (`{` in column 0) |
 | `[]` | Move to previous section end (`}` in column 0) |

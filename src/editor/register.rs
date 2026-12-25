@@ -334,6 +334,14 @@ impl Registers {
         }
     }
 
+    /// `"1` also takes a delete within one line made with `%`, `(`, `)`, `{`
+    /// or `}` (:h quote_number).
+    pub fn number_small_delete(&mut self, name: Option<char>, content: RegisterContent) {
+        if !is_black_hole_register(name) {
+            self.shift_into_numbered(content);
+        }
+    }
+
     fn shift_into_numbered(&mut self, content: RegisterContent) {
         self.numbered.rotate_right(1);
         self.numbered[0] = Some(content);

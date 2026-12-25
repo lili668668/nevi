@@ -1,5 +1,6 @@
 use super::FindCharType;
-use crate::editor::Buffer;
+use crate::editor::text_object::{NUL, Pos, Walker};
+use crate::editor::{Buffer, Mode};
 
 /// Represents a motion that can move the cursor
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +89,7 @@ pub enum Motion {
     DisplayLineMiddle,
 
     // ]m [m ]M [M - tree-sitter function boundaries (handled in
-    // Editor::apply_motion / motion_range where the parse tree lives; see
+    // Editor::apply_motion / motion_region where the parse tree lives; see
     // src/method_motion.rs for the deliberate Vim deviation)
     Method(crate::method_motion::MethodBoundary),
 
@@ -96,42 +97,235 @@ pub enum Motion {
     GoToByte,
 }
 
-/// Check if a character is a "word" character (alphanumeric or underscore)
-fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
-}
+impl Motion {
+    /// Whether the motion covers whole lines under an operator (:h linewise):
+    /// `dj` deletes two lines, `yG` yanks to the end linewise.
+    pub(crate) fn is_linewise(self) -> bool {
+        matches!(
+            self,
+            Motion::Up
+                | Motion::Down
+                | Motion::LinewiseFirstNonBlank
+                | Motion::NextLineFirstNonBlank
+                | Motion::PrevLineFirstNonBlank
+                | Motion::FileStart
+                | Motion::FileEnd
+                | Motion::GotoLine(_)
+                | Motion::GotoPercent(_)
+                | Motion::ScreenTop
+                | Motion::ScreenMiddle
+                | Motion::ScreenBottom
+        )
+    }
 
-/// Check if a character is a "keyword" character (non-blank, non-word)
-#[allow(dead_code)]
-fn is_keyword_char(ch: char) -> bool {
-    !ch.is_whitespace() && !is_word_char(ch)
-}
+    /// Whether a delete with this motion goes to `"1` however small it is
+    /// (:h quote_number).
+    pub(crate) fn numbers_small_deletes(self) -> bool {
+        matches!(
+            self,
+            Motion::MatchingBracket
+                | Motion::SentenceForward
+                | Motion::SentenceBackward
+                | Motion::ParagraphForward
+                | Motion::ParagraphBackward
+        )
+    }
 
-/// Character classification for word motion
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CharClass {
-    Whitespace,
-    Word,    // alphanumeric + underscore
-    Keyword, // punctuation, symbols
-}
-
-fn classify_char(ch: char) -> CharClass {
-    if ch.is_whitespace() {
-        CharClass::Whitespace
-    } else if is_word_char(ch) {
-        CharClass::Word
-    } else {
-        CharClass::Keyword
+    /// Whether the character the motion ends on belongs to it (:h inclusive).
+    /// Motions whose answer depends on where they land say so themselves.
+    fn is_inclusive(self) -> bool {
+        matches!(
+            self,
+            Motion::LineEnd
+                | Motion::DisplayLineEnd
+                | Motion::LastNonBlank
+                | Motion::FindChar(_)
+                | Motion::TillChar(_)
+                | Motion::RepeatTillChar(_)
+                | Motion::MatchingBracket
+        )
     }
 }
 
-/// Whether a word (or WORD) begins at `col`.
-pub(crate) fn starts_word(buffer: &Buffer, line: usize, col: usize, big_word: bool) -> bool {
-    let class = |col| match buffer.char_at(line, col).map(classify_char) {
-        Some(CharClass::Keyword) if big_word => Some(CharClass::Word),
-        class => class,
+/// What a motion is for, which decides where it can end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MotionUse {
+    /// Moving the Normal mode cursor.
+    Move,
+    /// Extending a Visual selection, which can take a line break.
+    Select,
+    /// Giving an operator its range.
+    Operate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MotionEnd {
+    pub line: usize,
+    pub col: usize,
+    pub inclusive: bool,
+}
+
+/// Where `motion` ends, or None when it fails: the cursor then stays and an
+/// operator is cancelled. A count that runs out part way through `w` or `e`
+/// still moves, and under an operator they never fail.
+pub(crate) fn motion_end(
+    buffer: &Buffer,
+    motion: Motion,
+    line: usize,
+    col: usize,
+    count: usize,
+    text_rows: usize,
+    motion_use: MotionUse,
+) -> Option<MotionEnd> {
+    let count = count.max(1);
+    let operate = motion_use == MotionUse::Operate;
+    let start = Pos { line, col };
+    let mut walker = Walker::new(buffer, start, None, Mode::Normal);
+    let big = matches!(
+        motion,
+        Motion::BigWordForward
+            | Motion::BigWordBackward
+            | Motion::BigWordEnd
+            | Motion::BigWordEndBackward
+    );
+
+    let inclusive = match motion {
+        Motion::WordForward | Motion::BigWordForward => {
+            if !walker.fwd_word(big, count, operate) && !operate && walker.cursor == start {
+                return None;
+            }
+            false
+        }
+        Motion::WordEnd | Motion::BigWordEnd => {
+            if !walker.end_word(big, count, false, false) && !operate && walker.cursor == start {
+                return None;
+            }
+            true
+        }
+        Motion::WordBackward | Motion::BigWordBackward => {
+            if !walker.bck_word(big, count, false) && (operate || walker.cursor == start) {
+                return None;
+            }
+            false
+        }
+        Motion::WordEndBackward | Motion::BigWordEndBackward => {
+            if !walker.bckend_word(big, count, false) && (operate || walker.cursor == start) {
+                return None;
+            }
+            true
+        }
+        Motion::SentenceForward | Motion::SentenceBackward => {
+            if !walker.findsent(motion == Motion::SentenceForward, count) {
+                return None;
+            }
+            false
+        }
+        Motion::ParagraphForward => {
+            return find_paragraph(&walker, line, true, count, NUL, false);
+        }
+        Motion::ParagraphBackward => {
+            return find_paragraph(&walker, line, false, count, NUL, false);
+        }
+        Motion::SectionForward
+        | Motion::SectionBackward
+        | Motion::SectionEndForward
+        | Motion::SectionEndBackward => {
+            let forward = matches!(motion, Motion::SectionForward | Motion::SectionEndForward);
+            let brace = if matches!(motion, Motion::SectionForward | Motion::SectionBackward) {
+                '{'
+            } else {
+                '}'
+            };
+            // `]]` under an operator also stops below a `}` (:h ]]).
+            let also_close = operate && motion == Motion::SectionForward;
+            let mut end = find_paragraph(&walker, line, forward, count, brace, also_close)?;
+            if !operate {
+                let last = walker.len(end.line).saturating_sub(1);
+                end.col = walker.indent(end.line).min(last);
+            }
+            return Some(end);
+        }
+        // Under an operator `l` can take the last character of the line.
+        Motion::Right if operate => {
+            return Some(MotionEnd {
+                line,
+                col: col.saturating_add(count).min(walker.len(line)),
+                inclusive: false,
+            });
+        }
+        _ => {
+            let (line, col) = fixed_target(buffer, motion, line, col, count, text_rows)?;
+            return Some(MotionEnd {
+                line,
+                col,
+                inclusive: motion.is_inclusive(),
+            });
+        }
     };
-    class(col) != Some(CharClass::Whitespace) && (col == 0 || class(col - 1) != class(col))
+
+    let mut end = MotionEnd {
+        line: walker.cursor.line,
+        col: walker.cursor.col,
+        inclusive,
+    };
+    // Neovim's `adjust_cursor`: only a selection stays on the line break.
+    if motion_use != MotionUse::Select && end.col > 0 && end.col >= walker.len(end.line) {
+        end.col -= 1;
+        end.inclusive = true;
+    }
+    Some(end)
+}
+
+/// Neovim's `findpar`: `{`, `}` and the section motions. None when the buffer
+/// ends before the count does.
+fn find_paragraph(
+    walker: &Walker,
+    line: usize,
+    forward: bool,
+    count: usize,
+    boundary: char,
+    also_close: bool,
+) -> Option<MotionEnd> {
+    let last_line = walker.line_count().saturating_sub(1);
+    let mut current = line;
+    for remaining in (0..count).rev() {
+        let mut passed_text = false;
+        let mut moved = false;
+        loop {
+            passed_text |= walker.len(current) > 0;
+            if moved && passed_text && walker.starts_block(current, boundary, also_close) {
+                break;
+            }
+            let next = if forward {
+                (current < last_line).then(|| current + 1)
+            } else {
+                current.checked_sub(1)
+            };
+            match next {
+                Some(next) => current = next,
+                None if remaining > 0 => return None,
+                None => break,
+            }
+            moved = true;
+        }
+    }
+    if also_close
+        && walker.gchar(Pos {
+            line: current,
+            col: 0,
+        }) == '}'
+    {
+        current += 1;
+    }
+
+    // Forward motions that reach the last line take all of it.
+    let len = walker.len(current.min(last_line));
+    let takes_last_line = forward && boundary != '}' && current == last_line && len > 0;
+    Some(MotionEnd {
+        line: current.min(last_line),
+        col: if takes_last_line { len - 1 } else { 0 },
+        inclusive: takes_last_line,
+    })
 }
 
 /// Find the position after applying a motion
@@ -144,8 +338,19 @@ pub fn apply_motion(
     count: usize,
     text_rows: usize,
 ) -> Option<(usize, usize)> {
-    let count = count.max(1);
+    motion_end(buffer, motion, line, col, count, text_rows, MotionUse::Move)
+        .map(|end| (end.line, end.col))
+}
 
+/// The motions that end in the same place whatever they are for.
+fn fixed_target(
+    buffer: &Buffer,
+    motion: Motion,
+    line: usize,
+    col: usize,
+    count: usize,
+    text_rows: usize,
+) -> Option<(usize, usize)> {
     match motion {
         Motion::Left => Some((line, col.saturating_sub(count))),
 
@@ -181,118 +386,6 @@ pub fn apply_motion(
         Motion::DisplayLineFirstNonBlank => {
             let first_non_blank = find_first_non_blank(buffer, line);
             Some((line, first_non_blank))
-        }
-
-        Motion::WordForward => {
-            let mut l = line;
-            let mut c = col;
-            for _ in 0..count {
-                if let Some((nl, nc)) = find_word_forward(buffer, l, c, false) {
-                    l = nl;
-                    c = nc;
-                } else {
-                    break;
-                }
-            }
-            Some((l, c))
-        }
-
-        Motion::BigWordForward => {
-            let mut l = line;
-            let mut c = col;
-            for _ in 0..count {
-                if let Some((nl, nc)) = find_word_forward(buffer, l, c, true) {
-                    l = nl;
-                    c = nc;
-                } else {
-                    break;
-                }
-            }
-            Some((l, c))
-        }
-
-        Motion::WordBackward => {
-            let mut l = line;
-            let mut c = col;
-            for _ in 0..count {
-                if let Some((nl, nc)) = find_word_backward(buffer, l, c, false) {
-                    l = nl;
-                    c = nc;
-                } else {
-                    break;
-                }
-            }
-            Some((l, c))
-        }
-
-        Motion::BigWordBackward => {
-            let mut l = line;
-            let mut c = col;
-            for _ in 0..count {
-                if let Some((nl, nc)) = find_word_backward(buffer, l, c, true) {
-                    l = nl;
-                    c = nc;
-                } else {
-                    break;
-                }
-            }
-            Some((l, c))
-        }
-
-        Motion::WordEnd => {
-            let mut l = line;
-            let mut c = col;
-            for _ in 0..count {
-                if let Some((nl, nc)) = find_word_end(buffer, l, c, false) {
-                    l = nl;
-                    c = nc;
-                } else {
-                    break;
-                }
-            }
-            Some((l, c))
-        }
-
-        Motion::BigWordEnd => {
-            let mut l = line;
-            let mut c = col;
-            for _ in 0..count {
-                if let Some((nl, nc)) = find_word_end(buffer, l, c, true) {
-                    l = nl;
-                    c = nc;
-                } else {
-                    break;
-                }
-            }
-            Some((l, c))
-        }
-
-        Motion::WordEndBackward => {
-            let mut l = line;
-            let mut c = col;
-            for _ in 0..count {
-                if let Some((nl, nc)) = find_word_end_backward(buffer, l, c, false) {
-                    l = nl;
-                    c = nc;
-                } else {
-                    break;
-                }
-            }
-            Some((l, c))
-        }
-
-        Motion::BigWordEndBackward => {
-            let mut l = line;
-            let mut c = col;
-            for _ in 0..count {
-                if let Some((nl, nc)) = find_word_end_backward(buffer, l, c, true) {
-                    l = nl;
-                    c = nc;
-                } else {
-                    break;
-                }
-            }
-            Some((l, c))
         }
 
         Motion::LineStart => Some((line, 0)),
@@ -359,78 +452,6 @@ pub fn apply_motion(
             Some((line, target.min(line_len.saturating_sub(1))))
         }
 
-        Motion::SectionForward => {
-            // Vim ]]: to the [count]'th next '{' in column 0, or end of file.
-            let last_line = last_addressable_line(buffer);
-            let mut current = line;
-            for _ in 0..count {
-                match ((current + 1)..=last_line)
-                    .find(|&candidate| buffer.char_at(candidate, 0) == Some('{'))
-                {
-                    Some(section) => current = section,
-                    None => {
-                        current = last_line;
-                        break;
-                    }
-                }
-            }
-            Some((current, 0))
-        }
-
-        Motion::SectionBackward => {
-            // Vim [[: to the [count]'th previous '{' in column 0, or start of file.
-            let mut current = line;
-            for _ in 0..count {
-                match (0..current)
-                    .rev()
-                    .find(|&candidate| buffer.char_at(candidate, 0) == Some('{'))
-                {
-                    Some(section) => current = section,
-                    None => {
-                        current = 0;
-                        break;
-                    }
-                }
-            }
-            Some((current, 0))
-        }
-
-        Motion::SectionEndForward => {
-            // Vim ][: to the [count]'th next '}' in column 0, or end of file.
-            let last_line = last_addressable_line(buffer);
-            let mut current = line;
-            for _ in 0..count {
-                match ((current + 1)..=last_line)
-                    .find(|&candidate| buffer.char_at(candidate, 0) == Some('}'))
-                {
-                    Some(section) => current = section,
-                    None => {
-                        current = last_line;
-                        break;
-                    }
-                }
-            }
-            Some((current, 0))
-        }
-
-        Motion::SectionEndBackward => {
-            // Vim []: to the [count]'th previous '}' in column 0, or start of file.
-            let mut current = line;
-            for _ in 0..count {
-                match (0..current)
-                    .rev()
-                    .find(|&candidate| buffer.char_at(candidate, 0) == Some('}'))
-                {
-                    Some(section) => current = section,
-                    None => {
-                        current = 0;
-                        break;
-                    }
-                }
-            }
-            Some((current, 0))
-        }
-
         Motion::DisplayLineMiddle => {
             // Screen-aware handling lives in Editor::apply_motion; operator
             // ranges would need the pane width, so the motion fails there
@@ -440,7 +461,7 @@ pub fn apply_motion(
 
         Motion::Method(_) => {
             // Needs the parse tree; resolved in Editor::apply_motion and
-            // Editor::motion_range, which both hold self.syntax.
+            // Editor::motion_region, which both hold self.syntax.
             None
         }
 
@@ -596,186 +617,28 @@ pub fn apply_motion(
             Some((bottom, col))
         }
 
-        Motion::ParagraphForward => {
-            // } - move to next paragraph (next blank line after non-blank content)
-            let mut l = line;
-            let total_lines = buffer.addressable_line_count();
-
-            // Apply count times
-            for _ in 0..count {
-                // Skip current blank lines
-                while l < total_lines && is_blank_line(buffer, l) {
-                    l += 1;
-                }
-                // Skip non-blank lines until we find a blank line
-                while l < total_lines && !is_blank_line(buffer, l) {
-                    l += 1;
-                }
-            }
-
-            let target_line = l.min(total_lines.saturating_sub(1));
-            Some((target_line, 0))
-        }
-
-        Motion::ParagraphBackward => {
-            // { - move to previous paragraph (previous blank line before non-blank content)
-            let mut l = line;
-
-            // Apply count times
-            for _ in 0..count {
-                // If we're on line 0, stay there
-                if l == 0 {
-                    break;
-                }
-
-                // Move back one line to start
-                l = l.saturating_sub(1);
-
-                // Vim stops at the first blank line above the cursor: if the
-                // line immediately above is blank, that IS the boundary.
-                // Only non-blank lines are skipped on the way up.
-                while l > 0 && !is_blank_line(buffer, l) {
-                    l -= 1;
-                }
-            }
-
-            Some((l, 0))
-        }
-
-        Motion::SentenceForward => {
-            find_sentence_start(buffer, line, col, count, SentenceDirection::Forward)
-        }
-
-        Motion::SentenceBackward => {
-            find_sentence_start(buffer, line, col, count, SentenceDirection::Backward)
-        }
-
         Motion::MatchingBracket => {
             // % - jump to matching bracket
             find_matching_bracket(buffer, line, col)
         }
+
+        Motion::WordForward
+        | Motion::WordBackward
+        | Motion::WordEnd
+        | Motion::WordEndBackward
+        | Motion::BigWordForward
+        | Motion::BigWordBackward
+        | Motion::BigWordEnd
+        | Motion::BigWordEndBackward
+        | Motion::ParagraphForward
+        | Motion::ParagraphBackward
+        | Motion::SentenceForward
+        | Motion::SentenceBackward
+        | Motion::SectionForward
+        | Motion::SectionBackward
+        | Motion::SectionEndForward
+        | Motion::SectionEndBackward => None,
     }
-}
-
-/// Check if a line is blank (empty or only whitespace)
-fn is_blank_line(buffer: &Buffer, line: usize) -> bool {
-    let line_len = buffer.line_len(line);
-    if line_len == 0 {
-        return true;
-    }
-    for c in 0..line_len {
-        if let Some(ch) = buffer.char_at(line, c) {
-            if !ch.is_whitespace() {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-enum SentenceDirection {
-    Forward,
-    Backward,
-}
-
-fn find_sentence_start(
-    buffer: &Buffer,
-    line: usize,
-    col: usize,
-    count: usize,
-    direction: SentenceDirection,
-) -> Option<(usize, usize)> {
-    let content = buffer.content();
-    let chars: Vec<char> = content.chars().collect();
-    if chars.is_empty() {
-        return Some((0, 0));
-    }
-
-    let current_idx = buffer
-        .line_col_to_char(line, col)
-        .min(chars.len().saturating_sub(1));
-    let starts = sentence_starts(&chars);
-    if starts.is_empty() {
-        return Some(char_index_to_line_col(buffer, current_idx));
-    }
-
-    let mut idx = current_idx;
-    for _ in 0..count {
-        match direction {
-            SentenceDirection::Forward => {
-                if let Some(next) = starts.iter().copied().find(|start| *start > idx) {
-                    idx = next;
-                }
-            }
-            SentenceDirection::Backward => {
-                if let Some(prev) = starts.iter().rev().copied().find(|start| *start < idx) {
-                    idx = prev;
-                } else {
-                    idx = starts[0];
-                }
-            }
-        }
-    }
-
-    Some(char_index_to_line_col(buffer, idx))
-}
-
-fn sentence_starts(chars: &[char]) -> Vec<usize> {
-    let mut starts = Vec::new();
-    if let Some(first) = skip_sentence_space(chars, 0) {
-        starts.push(first);
-    }
-
-    for idx in 0..chars.len() {
-        if !is_sentence_end(chars[idx]) {
-            continue;
-        }
-
-        let after_closers = skip_sentence_closers(chars, idx + 1);
-        if after_closers < chars.len() && !chars[after_closers].is_whitespace() {
-            continue;
-        }
-
-        if let Some(start) = skip_sentence_space(chars, after_closers) {
-            if starts.last().copied() != Some(start) {
-                starts.push(start);
-            }
-        }
-    }
-
-    starts
-}
-
-fn is_sentence_end(ch: char) -> bool {
-    matches!(ch, '.' | '!' | '?')
-}
-
-fn skip_sentence_closers(chars: &[char], mut idx: usize) -> usize {
-    while idx < chars.len() && matches!(chars[idx], '"' | '\'' | ')' | ']' | '}') {
-        idx += 1;
-    }
-    idx
-}
-
-fn skip_sentence_space(chars: &[char], mut idx: usize) -> Option<usize> {
-    while idx < chars.len() && chars[idx].is_whitespace() {
-        idx += 1;
-    }
-    (idx < chars.len()).then_some(idx)
-}
-
-fn char_index_to_line_col(buffer: &Buffer, char_idx: usize) -> (usize, usize) {
-    let mut remaining = char_idx;
-    for line in 0..buffer.len_lines() {
-        let len = buffer.line_len_including_newline(line);
-        if remaining < len {
-            return (line, remaining.min(buffer.line_len(line)));
-        }
-        remaining = remaining.saturating_sub(len);
-    }
-
-    let last_line = buffer.len_lines().saturating_sub(1);
-    (last_line, buffer.line_len(last_line).saturating_sub(1))
 }
 
 /// Find the matching bracket for the character at (line, col)
@@ -827,9 +690,9 @@ fn is_bracket(ch: char) -> bool {
 }
 
 /// Vim [{ / [(: scan backward from before the cursor for the [count]'th
-/// unmatched `open`. Pairs that close between the cursor and the candidate
-/// cancel out; like Vim, the motion fails (None) when nothing encloses the
-/// cursor. Purely textual — strings and comments are not special.
+/// unmatched `open`, or the outermost one when there are fewer. Pairs that
+/// close between the cursor and the candidate cancel out; like Vim, the motion
+/// fails (None) when nothing encloses the cursor. Purely textual — strings and comments are not special.
 fn find_unmatched_backward(
     buffer: &Buffer,
     line: usize,
@@ -840,6 +703,7 @@ fn find_unmatched_backward(
 ) -> Option<(usize, usize)> {
     let mut depth = 0usize;
     let mut remaining = count.max(1);
+    let mut outermost = None;
     let mut current_line = line;
     // Exclusive upper bound: the char under the cursor is never a candidate.
     let mut end_col = col;
@@ -850,8 +714,9 @@ fn find_unmatched_backward(
                 Some(ch) if ch == open => {
                     if depth == 0 {
                         remaining -= 1;
+                        outermost = Some((current_line, c));
                         if remaining == 0 {
-                            return Some((current_line, c));
+                            return outermost;
                         }
                     } else {
                         depth -= 1;
@@ -861,7 +726,7 @@ fn find_unmatched_backward(
             }
         }
         if current_line == 0 {
-            return None;
+            return outermost;
         }
         current_line -= 1;
         end_col = buffer.line_len(current_line);
@@ -881,6 +746,7 @@ fn find_unmatched_forward(
     let total_lines = buffer.len_lines();
     let mut depth = 0usize;
     let mut remaining = count.max(1);
+    let mut outermost = None;
     for current_line in line..total_lines {
         // The char under the cursor is never a candidate.
         let start_col = if current_line == line { col + 1 } else { 0 };
@@ -890,8 +756,9 @@ fn find_unmatched_forward(
                 Some(ch) if ch == close => {
                     if depth == 0 {
                         remaining -= 1;
+                        outermost = Some((current_line, c));
                         if remaining == 0 {
-                            return Some((current_line, c));
+                            return outermost;
                         }
                     } else {
                         depth -= 1;
@@ -901,7 +768,7 @@ fn find_unmatched_forward(
             }
         }
     }
-    None
+    outermost
 }
 
 /// Search forward for matching bracket
@@ -973,182 +840,6 @@ fn find_matching_backward(
     None
 }
 
-/// Find the start of the next word (w motion)
-fn find_word_forward(
-    buffer: &Buffer,
-    line: usize,
-    col: usize,
-    big_word: bool,
-) -> Option<(usize, usize)> {
-    let mut l = line;
-    let mut c = col;
-    let total_lines = buffer.addressable_line_count();
-
-    // Vim `w` with no next word stops on the buffer's LAST character
-    // (:h w), never at column 0 of the last line.
-    let end_of_buffer = {
-        let last_line = total_lines.saturating_sub(1);
-        (last_line, buffer.line_len(last_line).saturating_sub(1))
-    };
-
-    // Get current character class
-    let start_class = buffer.char_at(l, c).map(|ch| classify_char(ch));
-
-    // Phase 1: Move past current word (same class characters)
-    loop {
-        if l >= total_lines {
-            return Some(end_of_buffer);
-        }
-
-        let line_len = buffer.line_len(l);
-
-        if c >= line_len {
-            // Move to next line
-            l += 1;
-            c = 0;
-            break;
-        }
-
-        if let Some(ch) = buffer.char_at(l, c) {
-            let class = classify_char(ch);
-            let same_class = if big_word {
-                // For WORD, only whitespace breaks
-                class != CharClass::Whitespace
-                    && start_class.map_or(false, |sc| sc != CharClass::Whitespace)
-            } else {
-                // For word, same class continues
-                Some(class) == start_class && class != CharClass::Whitespace
-            };
-
-            if same_class {
-                c += 1;
-            } else {
-                break;
-            }
-        } else {
-            l += 1;
-            c = 0;
-            break;
-        }
-    }
-
-    // Phase 2: Skip whitespace
-    loop {
-        if l >= total_lines {
-            return Some(end_of_buffer);
-        }
-
-        let line_len = buffer.line_len(l);
-
-        if c >= line_len {
-            // Move to next line
-            l += 1;
-            c = 0;
-            continue;
-        }
-
-        if let Some(ch) = buffer.char_at(l, c) {
-            if ch.is_whitespace() && ch != '\n' {
-                c += 1;
-            } else {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-
-    // Clamp to valid position
-    if l >= total_lines {
-        return Some(end_of_buffer);
-    }
-
-    Some((l, c))
-}
-
-/// Find the start of the previous word (b motion)
-fn find_word_backward(
-    buffer: &Buffer,
-    line: usize,
-    col: usize,
-    big_word: bool,
-) -> Option<(usize, usize)> {
-    let mut l = line;
-    let mut c = col;
-
-    // Move back one character to start
-    if c == 0 {
-        if l == 0 {
-            return Some((0, 0));
-        }
-        l -= 1;
-        c = buffer.line_len(l).saturating_sub(1);
-    } else {
-        c -= 1;
-    }
-
-    // Phase 1: Skip whitespace going backward
-    loop {
-        if let Some(ch) = buffer.char_at(l, c) {
-            if ch.is_whitespace() && ch != '\n' {
-                if c == 0 {
-                    if l == 0 {
-                        return Some((0, 0));
-                    }
-                    l -= 1;
-                    c = buffer.line_len(l).saturating_sub(1);
-                } else {
-                    c -= 1;
-                }
-            } else if ch == '\n' || buffer.line_len(l) == 0 {
-                if l == 0 {
-                    return Some((0, 0));
-                }
-                l -= 1;
-                c = buffer.line_len(l).saturating_sub(1);
-            } else {
-                break;
-            }
-        } else {
-            if l == 0 {
-                return Some((0, 0));
-            }
-            l -= 1;
-            c = buffer.line_len(l).saturating_sub(1);
-        }
-    }
-
-    // Get the class of the character we landed on
-    let target_class = buffer.char_at(l, c).map(|ch| classify_char(ch))?;
-
-    // Phase 2: Move back through same-class characters
-    loop {
-        if c == 0 {
-            break;
-        }
-
-        let prev_c = c - 1;
-        if let Some(ch) = buffer.char_at(l, prev_c) {
-            let class = classify_char(ch);
-            let same_class = if big_word {
-                class != CharClass::Whitespace
-            } else {
-                class == target_class
-            };
-
-            if same_class {
-                c = prev_c;
-            } else {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-
-    Some((l, c))
-}
-
 /// Inclusive end position for the `cw`/`cW` special case (:h cw): when the
 /// cursor is on a non-blank, change stops at the end of the word instead of
 /// covering the trailing whitespace `w` spans. Not the same as `ce` — Vim's
@@ -1163,128 +854,14 @@ pub fn change_word_end(
     count: usize,
     big_word: bool,
 ) -> Option<(usize, usize)> {
-    let ch = buffer.char_at(line, col)?;
-    if ch.is_whitespace() {
+    let mut walker = Walker::new(buffer, Pos { line, col }, None, Mode::Normal);
+    if walker.class(big_word) == 0 {
         return None;
     }
-
-    let cursor_class = classify_char(ch);
-    let at_word_end = match buffer.char_at(line, col + 1) {
-        None => true,
-        Some(next) => {
-            let next_class = classify_char(next);
-            if big_word {
-                next_class == CharClass::Whitespace
-            } else {
-                next_class != cursor_class
-            }
-        }
-    };
-
-    let mut l = line;
-    let mut c = col;
-    let reps = count.max(1) - usize::from(at_word_end);
-    for _ in 0..reps {
-        if let Some((nl, nc)) = find_word_end(buffer, l, c, big_word) {
-            l = nl;
-            c = nc;
-        } else {
-            break;
-        }
-    }
-    Some((l, c))
-}
-
-/// Find the end of the current/next word (e motion)
-fn find_word_end(
-    buffer: &Buffer,
-    line: usize,
-    col: usize,
-    big_word: bool,
-) -> Option<(usize, usize)> {
-    let mut l = line;
-    let mut c = col;
-    let total_lines = buffer.addressable_line_count();
-
-    // Move forward one character first
-    c += 1;
-    let line_len = buffer.line_len(l);
-    if c >= line_len {
-        l += 1;
-        c = 0;
-    }
-
-    if l >= total_lines {
-        return Some((
-            total_lines.saturating_sub(1),
-            buffer
-                .line_len(total_lines.saturating_sub(1))
-                .saturating_sub(1),
-        ));
-    }
-
-    // Phase 1: Skip whitespace
-    loop {
-        if l >= total_lines {
-            return Some((total_lines.saturating_sub(1), 0));
-        }
-
-        let line_len = buffer.line_len(l);
-        if c >= line_len {
-            l += 1;
-            c = 0;
-            continue;
-        }
-
-        if let Some(ch) = buffer.char_at(l, c) {
-            if ch.is_whitespace() && ch != '\n' {
-                c += 1;
-            } else if ch == '\n' || line_len == 0 {
-                l += 1;
-                c = 0;
-            } else {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-
-    if l >= total_lines {
-        return Some((total_lines.saturating_sub(1), 0));
-    }
-
-    // Get the class of the character we're on
-    let target_class = buffer.char_at(l, c).map(|ch| classify_char(ch))?;
-
-    // Phase 2: Move forward through same-class characters
-    loop {
-        let next_c = c + 1;
-        let line_len = buffer.line_len(l);
-
-        if next_c >= line_len {
-            break;
-        }
-
-        if let Some(ch) = buffer.char_at(l, next_c) {
-            let class = classify_char(ch);
-            let same_class = if big_word {
-                class != CharClass::Whitespace
-            } else {
-                class == target_class
-            };
-
-            if same_class {
-                c = next_c;
-            } else {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-
-    Some((l, c))
+    walker.end_word(big_word, count.max(1), true, false);
+    let end = walker.cursor;
+    let last = walker.len(end.line).saturating_sub(1);
+    Some((end.line, end.col.min(last)))
 }
 
 /// Find the first non-blank character on a line
@@ -1352,50 +929,6 @@ fn find_char(
         }
     };
     found.map(|found| (line, found))
-}
-
-/// Find the end of the previous word (ge/gE motion)
-fn find_word_end_backward(
-    buffer: &Buffer,
-    line: usize,
-    col: usize,
-    big_word: bool,
-) -> Option<(usize, usize)> {
-    // Vim's bck_end_word: leave the word under the cursor, then skip blanks.
-    // An empty line counts as a word, a line break as a blank.
-    let class = |(line, col): (usize, usize)| match buffer.char_at(line, col) {
-        Some(ch) if ch != '\n' => match classify_char(ch) {
-            CharClass::Keyword if big_word => CharClass::Word,
-            class => class,
-        },
-        _ => CharClass::Whitespace,
-    };
-    let previous = |(line, col): (usize, usize)| {
-        if col > 0 {
-            Some((line, col - 1))
-        } else {
-            line.checked_sub(1)
-                .map(|above| (above, buffer.line_len(above)))
-        }
-    };
-
-    let start = class((line, col));
-    let Some(mut position) = previous((line, col)) else {
-        return Some((0, 0));
-    };
-    while start != CharClass::Whitespace && class(position) == start {
-        let Some(before) = previous(position) else {
-            return Some((0, 0));
-        };
-        position = before;
-    }
-    while class(position) == CharClass::Whitespace && buffer.line_len(position.0) > 0 {
-        let Some(before) = previous(position) else {
-            return Some((0, 0));
-        };
-        position = before;
-    }
-    Some(position)
 }
 
 #[cfg(test)]

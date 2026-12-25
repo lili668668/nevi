@@ -50,6 +50,9 @@ pub struct DotRepeat {
     /// buffer is unchanged (`i<Esc>`), because Vim records those too and a
     /// stale earlier change must not survive as "the last change".
     ran_insert_session: bool,
+    /// The candidate ran an operator, which Vim records even when it covers
+    /// nothing, as `d0` in column 0 does. A yank is not recorded.
+    ran_operator: bool,
     /// The candidate is an insert or replace session resumed after Ctrl-O or
     /// a cursor move.
     /// Unlike `i<Esc>`, it only becomes the last change if the buffer
@@ -163,7 +166,7 @@ impl DotRepeat {
 
     /// Commit or discard the finished candidate and start a fresh one.
     fn settle(&mut self, version: u64, buffer_idx: usize) {
-        let changed = version != self.start_version || self.ran_insert_session;
+        let changed = version != self.start_version || self.ran_insert_session || self.ran_operator;
         let same_buffer = buffer_idx == self.start_buffer_idx;
         if !self.candidate.is_empty() && changed && same_buffer && !self.poisoned {
             self.redo_keys = std::mem::take(&mut self.candidate);
@@ -179,8 +182,16 @@ impl DotRepeat {
         self.start_version = version;
         self.start_buffer_idx = buffer_idx;
         self.ran_insert_session = false;
+        self.ran_operator = false;
         self.resumed_insert = false;
         self.poisoned = false;
+    }
+
+    /// The keys ran an operator other than a yank.
+    pub fn mark_operator(&mut self) {
+        if !self.replaying {
+            self.ran_operator = true;
+        }
     }
 
     /// The key just observed was part of a count.
@@ -290,6 +301,7 @@ impl DotRepeat {
         self.candidate_count_keys.clear();
         self.candidate_visual = None;
         self.ran_insert_session = false;
+        self.ran_operator = false;
         self.resumed_insert = false;
         self.poisoned = false;
     }

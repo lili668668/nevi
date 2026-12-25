@@ -4,7 +4,7 @@
 
 use super::{Cursor, Editor, Mode};
 use crate::input::Motion;
-use crate::input::motion::{apply_motion, last_addressable_line, starts_word};
+use crate::input::motion::last_addressable_line;
 
 impl Editor {
     /// Whether `$` is still in effect (Vim's curswant at MAXCOL), so vertical
@@ -92,41 +92,8 @@ impl Editor {
                 self.restore_curswant(count.saturating_sub(1).min(line_len));
                 true
             }
-            Motion::WordForward | Motion::BigWordForward => {
-                self.move_visual_word_forward(motion, count);
-                true
-            }
             _ => false,
         }
-    }
-
-    /// `w`/`W`, which with no further word run past the buffer's last
-    /// character instead of stopping on it.
-    fn move_visual_word_forward(&mut self, motion: Motion, count: usize) {
-        let big_word = motion == Motion::BigWordForward;
-        let rows = self.active_pane_text_rows();
-        for _ in 0..count.max(1) {
-            let from = (self.cursor.line, self.cursor.col);
-            let Some((line, mut col)) =
-                apply_motion(self.buffer(), motion, from.0, from.1, 1, rows)
-            else {
-                break;
-            };
-            let buffer = self.buffer();
-            if line == last_addressable_line(buffer)
-                && col + 1 == buffer.line_len(line)
-                && (from >= (line, col) || !starts_word(buffer, line, col, big_word))
-            {
-                col += 1;
-            }
-            if (line, col) == from {
-                break;
-            }
-            (self.cursor.line, self.cursor.col) = (line, col);
-        }
-        self.clamp_cursor();
-        self.desired_col = Some(self.desired_col_record(self.cursor.col));
-        self.scroll_to_cursor();
     }
 
     /// The cursor and curswant before a Visual page motion, which keeps the

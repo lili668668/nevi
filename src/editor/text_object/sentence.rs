@@ -16,7 +16,7 @@ impl Walker<'_> {
         let mut seen = [None; 2];
         while count > 0 {
             count -= 1;
-            self.findsent(true);
+            self.findsent(true, 1);
             if at_start {
                 let mut pos = self.cursor;
                 self.find_first_blank(&mut pos);
@@ -38,7 +38,7 @@ impl Walker<'_> {
     pub(super) fn current_sent(&mut self, count: usize, include: bool) -> bool {
         let mut start = self.cursor;
         let mut pos = start;
-        self.findsent(true);
+        self.findsent(true, 1);
 
         if self.anchor.is_some_and(|anchor| anchor != start) {
             self.extend_sentence(start, pos, count, include);
@@ -52,7 +52,7 @@ impl Walker<'_> {
         if start_blank {
             self.find_first_blank(&mut start);
         } else {
-            self.findsent(false);
+            self.findsent(false, 1);
             start = self.cursor;
         }
         let ncount = if include {
@@ -109,11 +109,11 @@ impl Walker<'_> {
                 self.incl(&mut pos);
             }
             if !at_start {
-                self.findsent(false);
+                self.findsent(false, 1);
                 if self.cursor == start {
                     at_start = true;
                 } else {
-                    self.findsent(true);
+                    self.findsent(true, 1);
                 }
             }
             while count > 0 {
@@ -126,7 +126,7 @@ impl Walker<'_> {
                 }
                 let c = self.gchar_cursor();
                 if !at_start || (!include && !is_blank(c)) {
-                    self.findsent(false);
+                    self.findsent(false, 1);
                 }
                 at_start = !at_start;
                 if before == self.cursor && before == Pos::default() {
@@ -146,7 +146,7 @@ impl Walker<'_> {
                     self.incl(&mut pos);
                 }
                 if at_start {
-                    self.findsent(false);
+                    self.findsent(false, 1);
                 } else {
                     self.cursor = start;
                 }

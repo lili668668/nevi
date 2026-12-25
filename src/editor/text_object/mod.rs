@@ -8,20 +8,12 @@ mod tag;
 mod walker;
 mod word;
 
-use walker::{Pos, Walker, is_blank};
+pub(crate) use walker::{NUL, Pos, Walker, is_blank};
 
+use super::operator_motion::Region;
 use super::shift::Shift;
-use super::{CaseOperator, Editor, Mode, RegisterContent};
+use super::{CaseOperator, Editor, Mode};
 use crate::input::{Operator, TextObject, TextObjectModifier, TextObjectType};
-
-/// What an operator covers: `start..end`, or those whole lines.
-struct Region {
-    start: Pos,
-    end: Pos,
-    linewise: bool,
-    /// The exclusive end was pulled back from column 0 (`:h exclusive-linewise`).
-    end_adjusted: bool,
-}
 
 impl Walker<'_> {
     fn select(&mut self, object: TextObject, count: usize) -> bool {
@@ -45,7 +37,7 @@ impl Walker<'_> {
 }
 
 impl Editor {
-    fn text_object_walker(&self, anchor: Option<(usize, usize)>) -> Walker<'_> {
+    pub(super) fn text_object_walker(&self, anchor: Option<(usize, usize)>) -> Walker<'_> {
         let buffer = self.buffer();
         let pos = |line: usize, col: usize| {
             let line = line.min(buffer.addressable_line_count() - 1);
@@ -75,56 +67,20 @@ impl Editor {
         }
 
         // Vim's `adjust_cursor_col` after a text object.
-        if walker.cursor.col > 0 && walker.gchar_cursor() == walker::NUL {
+        if walker.cursor.col > 0 && walker.gchar_cursor() == NUL {
             walker.cursor.col -= 1;
         }
         let (mut start, mut end) = (walker.start, walker.cursor);
         if end < start {
             std::mem::swap(&mut start, &mut end);
         }
-        let mut inclusive = walker.inclusive;
-        let mut linewise = walker.linewise;
-        let mut end_adjusted = false;
-        if !walker.keep_end && !linewise && !inclusive && end.col == 0 && end.line > start.line {
-            end_adjusted = true;
-            end.line -= 1;
-            if start.col <= walker.indent(start.line) {
-                linewise = true;
-            } else {
-                end.col = walker.len(end.line);
-                if end.col > 0 {
-                    end.col -= 1;
-                    inclusive = true;
-                }
-            }
-        }
-        if inclusive && end.col < walker.len(end.line) {
-            end.col += 1;
-        }
-        Some(Region {
+        Some(walker.operator_region(
             start,
             end,
-            linewise,
-            end_adjusted,
-        })
-    }
-
-    /// The last position inside `start..end`, or `None` if it is empty.
-    fn region_last(&self, start: Pos, end: Pos) -> Option<(usize, usize)> {
-        if end <= start {
-            None
-        } else if end.col > 0 {
-            Some((end.line, end.col - 1))
-        } else {
-            Some((end.line - 1, self.buffer().line_len(end.line - 1)))
-        }
-    }
-
-    fn move_to(&mut self, line: usize, col: usize) {
-        self.cursor.line = line;
-        self.cursor.col = col;
-        self.clamp_cursor();
-        self.scroll_to_cursor();
+            walker.inclusive,
+            walker.linewise,
+            walker.keep_end,
+        ))
     }
 
     /// Run `d`, `c`, `y`, `>`, `<` or `=` over a text object.
@@ -137,32 +93,13 @@ impl Editor {
     ) {
         // Vim's curswant, which linewise delete and shift go back to.
         let curswant = self.curswant();
-        let Some(mut region) = self.text_object_region(object, count) else {
+        let Some(region) = self.text_object_region(object, count) else {
             return;
         };
-
-        // `:h d-special`: deleting all but white space takes the whole lines.
-        if op == Operator::Delete && !region.linewise && region.end.line > region.start.line {
-            let white = |pos: Pos, after: bool| {
-                self.buffer().line(pos.line).is_none_or(|line| {
-                    let mut chars = line.chars().take(self.buffer().line_len(pos.line));
-                    if after {
-                        chars.skip(pos.col).all(is_blank)
-                    } else {
-                        chars.by_ref().take(pos.col).all(is_blank)
-                    }
-                })
-            };
-            region.linewise = white(region.end, true) && white(region.start, false);
+        if op != Operator::Yank {
+            self.dot_repeat.mark_operator();
         }
-
-        let Region {
-            start,
-            end,
-            linewise,
-            end_adjusted,
-        } = region;
-        let lines = end.line - start.line + 1;
+        let Region { start, end, .. } = region;
 
         match op {
             Operator::Indent => {
@@ -176,55 +113,8 @@ impl Editor {
                 self.cursor.line = start.line;
                 self.restore_curswant(curswant);
             }
-            Operator::Delete if linewise => {
-                self.cursor.line = start.line;
-                self.cursor.col = 0;
-                self.delete_line(lines, register);
-                if end_adjusted {
-                    let line = self.cursor.line;
-                    let indent = self.text_object_walker(None).indent(line);
-                    self.move_to(line, indent);
-                } else {
-                    self.restore_curswant(curswant);
-                }
-            }
-            Operator::Change if linewise => {
-                self.change_whole_lines(start.line, end.line, 0, register);
-            }
-            Operator::Yank if linewise => {
-                self.cursor.line = start.line;
-                self.yank_line(lines, register);
-                self.move_to(start.line, start.col);
-            }
-            Operator::Delete => {
-                if let Some(last) = self.region_last(start, end) {
-                    self.cursor.line = start.line;
-                    self.cursor.col = start.col;
-                    self.delete_span((start.line, start.col), last, register);
-                    self.registers.keep_unnamed_charwise(register);
-                }
-                self.move_to(start.line, start.col);
-            }
-            Operator::Change => {
-                self.cursor.line = start.line;
-                self.cursor.col = start.col;
-                if let Some(last) = self.region_last(start, end) {
-                    self.change_span((start.line, start.col), last, register);
-                    self.registers.keep_unnamed_charwise(register);
-                } else {
-                    self.begin_change();
-                    self.enter_insert_mode_at_change(start.line, start.col);
-                }
-            }
-            Operator::Yank => {
-                if let Some(last) = self.region_last(start, end) {
-                    self.yank_span((start.line, start.col), last, register);
-                    self.registers.keep_unnamed_charwise(register);
-                } else {
-                    self.registers
-                        .yank(register, RegisterContent::Chars(String::new()));
-                }
-                self.move_to(start.line, start.col);
+            Operator::Delete | Operator::Change | Operator::Yank => {
+                self.delete_change_or_yank(op, region, register, curswant)
             }
         }
     }
@@ -234,6 +124,7 @@ impl Editor {
         let Some(region) = self.text_object_region(object, count) else {
             return;
         };
+        self.dot_repeat.mark_operator();
         let (mut start, mut end) = (region.start, region.end);
         if region.linewise {
             start.col = 0;
@@ -250,6 +141,7 @@ impl Editor {
         let Some(region) = self.text_object_region(object, count) else {
             return;
         };
+        self.dot_repeat.mark_operator();
         self.toggle_comment_lines(region.start.line, region.end.line);
         self.move_to(region.start.line, region.start.col);
     }
@@ -271,10 +163,10 @@ impl Editor {
         } else if !walker.inclusive && walker.decl(&mut end) == -1 {
             return None;
         }
-        while end > start && (is_blank(walker.gchar(end)) || walker.gchar(end) == walker::NUL) {
+        while end > start && (is_blank(walker.gchar(end)) || walker.gchar(end) == NUL) {
             walker.decl(&mut end);
         }
-        (end >= start && walker.gchar(end) != walker::NUL)
+        (end >= start && walker.gchar(end) != NUL)
             .then_some((start.line, start.col, end.line, end.col))
     }
 

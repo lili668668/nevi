@@ -2,7 +2,7 @@
 //! measured in screen columns while a tab is one character, and the blanks a
 //! line already has are kept as far as they fit (:h 'preserveindent').
 
-use super::{Change, Editor, Mode, last_addressable_line};
+use super::{Change, Editor, Mode};
 use crate::indent::{advance_column, indent_of_width, indent_width};
 use crate::input::Motion;
 
@@ -77,9 +77,10 @@ impl Editor {
     }
 
     fn shift_motion(&mut self, motion: Motion, count: usize, shift: Shift) {
-        let Some((start_line, _, end_line, _)) = self.motion_range(motion, count) else {
+        let Some(region) = self.motion_region(motion, count) else {
             return;
         };
+        self.dot_repeat.mark_operator();
         // These motions set curswant themselves; the rest keep it.
         let column = match motion {
             Motion::LineEnd | Motion::LastNonBlank => usize::MAX,
@@ -90,15 +91,11 @@ impl Editor {
             }
             _ => self.curswant_screen_column(),
         };
-        self.shift_lines(start_line, end_line, shift, column, None);
+        self.shift_lines(region.start.line, region.end.line, shift, column, None);
     }
 
-    /// A count that would go below the last line from the last line fails.
     fn shift_counted_lines(&mut self, count: usize, shift: Shift) {
         let start_line = self.cursor.line;
-        if count > 1 && start_line >= last_addressable_line(self.buffer()) {
-            return;
-        }
         let column = self.curswant_screen_column();
         let end_line = start_line + count.saturating_sub(1);
         self.shift_lines(start_line, end_line, shift, column, None);

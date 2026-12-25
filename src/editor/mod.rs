@@ -12,6 +12,7 @@ mod macros;
 mod marks;
 mod mouse;
 mod mouse_operator;
+mod operator_motion;
 pub(crate) use mouse_operator::ClickOperator;
 mod paste_text;
 mod reference_rows;
@@ -22,7 +23,7 @@ pub(crate) mod save_test_support;
 mod search_pattern;
 pub(crate) mod set_options;
 mod shift;
-mod text_object;
+pub(crate) mod text_object;
 mod topline;
 mod undo;
 mod visual_eol;
@@ -54,7 +55,7 @@ use crate::finder::{FinderInputMode, FuzzyFinder};
 use crate::frecency::FrecencyDb;
 use crate::input::{
     CaseOperator, InputState, Motion, apply_motion,
-    motion::{change_word_end, last_addressable_line},
+    motion::{MotionUse, last_addressable_line, motion_end},
 };
 use crate::lsp::types::{
     CodeActionItem, CompletionItem, Diagnostic, Location, PrepareRenameOutcome, TextEdit,
@@ -5362,51 +5363,6 @@ impl Editor {
         text
     }
 
-    /// Delete from cursor to motion target
-    pub fn delete_motion(&mut self, motion: Motion, count: usize, register: Option<char>) {
-        if self.motion_is_empty(motion, count) {
-            return;
-        }
-        if let Some((start_line, start_col, end_line, mut end_col)) =
-            self.motion_range(motion, count)
-        {
-            // A linewise motion is dd over the covered lines; the cursor
-            // keeps its column like Neovim's nostartofline.
-            if Self::motion_is_linewise(motion) {
-                let original_col = self.cursor.col;
-                self.cursor.line = start_line;
-                self.delete_line(end_line - start_line + 1, register);
-                self.cursor.col = original_col;
-                self.clamp_cursor();
-                self.scroll_to_cursor();
-                return;
-            }
-            // Neovim promotes a counted d$ from column zero to a linewise
-            // deletion, including the target line's trailing newline.
-            let counted_line_end_is_linewise =
-                motion == Motion::LineEnd && count > 1 && start_col == 0;
-            let linewise = counted_line_end_is_linewise;
-            if counted_line_end_is_linewise {
-                end_col = self.buffers[self.current_buffer_idx]
-                    .line_len_including_newline(end_line)
-                    .saturating_sub(1);
-            }
-            let start = (start_line, start_col);
-            let end = (end_line, end_col);
-            if linewise {
-                let original_col = self.cursor.col;
-                let deleted = self.cut_span(start, end);
-                self.cursor.col = original_col;
-                self.clamp_cursor();
-                self.scroll_to_cursor();
-                self.registers
-                    .delete(register, RegisterContent::Lines(deleted), false);
-            } else {
-                self.delete_span(start, end, register);
-            }
-        }
-    }
-
     /// Delete an inclusive charwise range into a register.
     fn delete_span(&mut self, start: (usize, usize), end: (usize, usize), register: Option<char>) {
         let deleted = self.cut_span(start, end);
@@ -5452,28 +5408,6 @@ impl Editor {
             .delete(register, RegisterContent::Lines(deleted), false);
     }
 
-    /// Yank from cursor to motion target
-    pub fn yank_motion(&mut self, motion: Motion, count: usize, register: Option<char>) {
-        if self.motion_is_empty(motion, count) {
-            self.registers
-                .yank(register, RegisterContent::Chars(String::new()));
-            return;
-        }
-        if let Some((start_line, start_col, end_line, end_col)) = self.motion_range(motion, count) {
-            // A linewise motion is yy over the covered lines; like Vim the
-            // cursor moves to the first of them (yk goes up) and keeps its
-            // column.
-            if Self::motion_is_linewise(motion) {
-                self.cursor.line = start_line;
-                self.yank_line(end_line - start_line + 1, register);
-                self.clamp_cursor();
-                self.scroll_to_cursor();
-                return;
-            }
-            self.yank_span((start_line, start_col), (end_line, end_col), register);
-        }
-    }
-
     fn yank_span(&mut self, start: (usize, usize), end: (usize, usize), register: Option<char>) {
         let text = self.get_range_text(start.0, start.1, end.0, end.1);
         self.registers.yank(register, RegisterContent::Chars(text));
@@ -5498,45 +5432,6 @@ impl Editor {
             format!("{} lines yanked", count)
         };
         self.set_status(msg);
-    }
-
-    /// Change from cursor to motion target (delete + insert mode)
-    pub fn change_motion(&mut self, motion: Motion, count: usize, register: Option<char>) {
-        if self.motion_is_empty(motion, count) {
-            self.begin_change();
-            self.enter_insert_mode_at_change(self.cursor.line, self.cursor.col);
-            return;
-        }
-        // Vim's cw/cW special case (:h cw): on a non-blank, the change stops
-        // at the end of the word rather than including the trailing
-        // whitespace the w motion would cover.
-        let range = match motion {
-            Motion::WordForward | Motion::BigWordForward => change_word_end(
-                &self.buffers[self.current_buffer_idx],
-                self.cursor.line,
-                self.cursor.col,
-                count,
-                motion == Motion::BigWordForward,
-            )
-            .map(|(end_line, end_col)| (self.cursor.line, self.cursor.col, end_line, end_col)),
-            _ => None,
-        }
-        .or_else(|| self.motion_range(motion, count));
-
-        if let Some((start_line, start_col, end_line, end_col)) = range {
-            // A linewise motion is cc over the covered lines: they collapse
-            // to one line that keeps the first line's indent.
-            if Self::motion_is_linewise(motion) {
-                // `-` lands on the first non-blank; the others keep the column.
-                let col = match motion {
-                    Motion::PrevLineFirstNonBlank => self.find_first_non_blank(start_line),
-                    _ => self.cursor.col,
-                };
-                self.change_whole_lines(start_line, end_line, col, register);
-                return;
-            }
-            self.change_span((start_line, start_col), (end_line, end_col), register);
-        }
     }
 
     fn change_span(&mut self, start: (usize, usize), end: (usize, usize), register: Option<char>) {
@@ -5619,6 +5514,9 @@ impl Editor {
         cursor_after: bool,
         preferred_redo_cursor: Option<(usize, usize)>,
     ) {
+        if matches!(&content, RegisterContent::Chars(text) if text.is_empty()) {
+            return;
+        }
         self.begin_change();
         if let Some((line, col)) = preferred_redo_cursor {
             self.undo_stack.prefer_current_cursor_after(line, col);
@@ -5805,6 +5703,9 @@ impl Editor {
         cursor_after: bool,
         preferred_redo_cursor: Option<(usize, usize)>,
     ) {
+        if matches!(&content, RegisterContent::Chars(text) if text.is_empty()) {
+            return;
+        }
         self.begin_change();
         if let Some((line, col)) = preferred_redo_cursor {
             self.undo_stack.prefer_current_cursor_after(line, col);
@@ -9699,7 +9600,22 @@ impl Editor {
     pub fn add_surrounding_motion(&mut self, motion: Motion, count: usize, surround_char: char) {
         let (open, close) = Self::get_surround_pair(surround_char);
 
-        if let Some((start_line, start_col, end_line, end_col)) = self.motion_range(motion, count) {
+        let Some(region) = self.motion_region(motion, count) else {
+            return;
+        };
+        let (start_line, start_col) = if region.linewise {
+            (region.start.line, 0)
+        } else {
+            (region.start.line, region.start.col)
+        };
+        let last = if region.linewise {
+            let past_last = self.buffer().line_len_including_newline(region.end.line);
+            Some((region.end.line, past_last.saturating_sub(1)))
+        } else {
+            self.region_last(region.start, region.end)
+        };
+
+        if let Some((end_line, end_col)) = last {
             self.begin_change();
             self.record_change(Change::insert(end_line, end_col + 1, close.to_string()));
             self.buffers[self.current_buffer_idx].insert_char(end_line, end_col + 1, close);
@@ -10074,8 +9990,9 @@ impl Editor {
     pub fn auto_indent_motion(&mut self, motion: Motion, count: usize) {
         // Same range as > and <: the pure apply_motion has no viewport, so
         // =H, =M and =L would reindent from the top of the file.
-        if let Some((start_line, _, end_line, _)) = self.motion_range(motion, count) {
-            self.auto_indent_lines(start_line, end_line);
+        if let Some(region) = self.motion_region(motion, count) {
+            self.dot_repeat.mark_operator();
+            self.auto_indent_lines(region.start.line, region.end.line);
         }
     }
 
@@ -10150,26 +10067,6 @@ impl Editor {
             .end_undo_group(self.cursor.line, self.cursor.col);
         self.mark_buffer_modified(self.current_buffer_idx);
         self.clamp_cursor();
-    }
-
-    /// Case transformation with motion (gu{motion}, gU{motion}, g~{motion})
-    pub fn case_motion(&mut self, op: CaseOperator, motion: Motion, count: usize) {
-        if self.motion_is_empty(motion, count) {
-            return;
-        }
-        if let Some((start_line, start_col, end_line, end_col)) = self.motion_range(motion, count) {
-            let original_col = self.cursor.col;
-            self.transform_case(start_line, start_col, end_line, end_col, op);
-            // Move cursor to start of range; a linewise motion keeps the
-            // column (gUj leaves the cursor where it was).
-            self.cursor.line = start_line;
-            self.cursor.col = if Self::motion_is_linewise(motion) {
-                original_col
-            } else {
-                start_col
-            };
-            self.clamp_cursor();
-        }
     }
 
     /// Toggle case for count characters from cursor (~ command).
@@ -10839,7 +10736,11 @@ impl Editor {
                 | Motion::ParagraphBackward
                 | Motion::MatchingBracket
         );
-        if is_jump_motion {
+        let is_screen_motion = matches!(
+            motion,
+            Motion::ScreenTop | Motion::ScreenMiddle | Motion::ScreenBottom
+        );
+        if is_jump_motion && is_screen_motion {
             self.record_jump();
         }
 
@@ -10928,16 +10829,26 @@ impl Editor {
                     self.cursor.col
                 };
                 // Use standard motion handling
-                if let Some((new_line, new_col)) = apply_motion(
+                let motion_use = if self.mode.is_visual() {
+                    MotionUse::Select
+                } else {
+                    MotionUse::Move
+                };
+                if let Some(end) = motion_end(
                     &self.buffers[self.current_buffer_idx],
                     motion,
                     self.cursor.line,
                     self.cursor.col,
                     count,
                     self.active_pane_text_rows(),
+                    motion_use,
                 ) {
-                    self.cursor.line = new_line;
-                    self.cursor.col = if vertical { goal } else { new_col };
+                    // A motion that fails is not a jump.
+                    if is_jump_motion {
+                        self.record_jump();
+                    }
+                    self.cursor.line = end.line;
+                    self.cursor.col = if vertical { goal } else { end.col };
                     self.clamp_cursor();
                     self.desired_col = if vertical {
                         Some(self.desired_col_record(goal))
@@ -12053,56 +11964,6 @@ impl Editor {
         true
     }
 
-    fn motion_is_inclusive(motion: Motion) -> bool {
-        matches!(
-            motion,
-            Motion::WordEnd
-                | Motion::BigWordEnd
-                | Motion::LineEnd
-                | Motion::LastNonBlank
-                | Motion::FindChar(_)
-                | Motion::FindCharBack(_)
-                | Motion::TillChar(_)
-                | Motion::RepeatTillChar(_)
-                | Motion::MatchingBracket
-        )
-    }
-
-    /// `T` right after its target covers no text (:h exclusive), yet it
-    /// succeeds: `c` still inserts and `>` still indents the line.
-    fn motion_is_empty(&self, motion: Motion, count: usize) -> bool {
-        let cursor = (self.cursor.line, self.cursor.col);
-        matches!(motion, Motion::TillCharBack(_))
-            && apply_motion(
-                &self.buffers[self.current_buffer_idx],
-                motion,
-                cursor.0,
-                cursor.1,
-                count,
-                self.text_rows(),
-            ) == Some(cursor)
-    }
-
-    /// Motions that cover whole lines under an operator (:h linewise):
-    /// `dj` deletes two lines, `yG` yanks to the end linewise.
-    fn motion_is_linewise(motion: Motion) -> bool {
-        matches!(
-            motion,
-            Motion::Up
-                | Motion::Down
-                | Motion::LinewiseFirstNonBlank
-                | Motion::NextLineFirstNonBlank
-                | Motion::PrevLineFirstNonBlank
-                | Motion::FileStart
-                | Motion::FileEnd
-                | Motion::GotoLine(_)
-                | Motion::GotoPercent(_)
-                | Motion::ScreenTop
-                | Motion::ScreenMiddle
-                | Motion::ScreenBottom
-        )
-    }
-
     /// Resolve `]m`-family targets against the background parse tree.
     ///
     /// Never parses on the keypress: no tree (unsupported language,
@@ -12124,107 +11985,6 @@ impl Editor {
         let line = line.min(last_addressable_line(buffer));
         let col = col.min(buffer.line_len(line).saturating_sub(1));
         Some((line, col))
-    }
-
-    fn motion_range(&self, motion: Motion, count: usize) -> Option<(usize, usize, usize, usize)> {
-        let (target_line, target_col) = if let Motion::Method(boundary) = motion {
-            // Tree-sitter motions can't be computed by the pure
-            // apply_motion; this keeps d]m / y[m / c]M working.
-            self.method_motion_target(boundary, count)?
-        } else if matches!(
-            motion,
-            Motion::ScreenTop | Motion::ScreenMiddle | Motion::ScreenBottom
-        ) {
-            // The pure apply_motion has no viewport; resolve H, M and L
-            // here so dH, yM and cL cover the lines on screen.
-            (
-                self.screen_motion_target_line(motion, count, false),
-                self.cursor.col,
-            )
-        } else {
-            apply_motion(
-                &self.buffers[self.current_buffer_idx],
-                motion,
-                self.cursor.line,
-                self.cursor.col,
-                count,
-                self.text_rows(),
-            )?
-        };
-
-        if Self::motion_is_linewise(motion) {
-            // j, k, + and - fail when they cannot move, which cancels the
-            // operator (dj on the last line does nothing). G, gg, H, M and
-            // L still act on the line they land on (dG on the last line
-            // deletes it).
-            let fails_in_place = matches!(
-                motion,
-                Motion::Up
-                    | Motion::Down
-                    | Motion::NextLineFirstNonBlank
-                    | Motion::PrevLineFirstNonBlank
-            );
-            if fails_in_place && target_line == self.cursor.line {
-                return None;
-            }
-
-            let start_line = self.cursor.line.min(target_line);
-            let end_line = self.cursor.line.max(target_line);
-            let end_col = self.buffers[self.current_buffer_idx]
-                .line_len_including_newline(end_line)
-                .saturating_sub(1);
-            return Some((start_line, 0, end_line, end_col));
-        }
-
-        let forward = (target_line, target_col) >= (self.cursor.line, self.cursor.col);
-        let mut inclusive = forward && Self::motion_is_inclusive(motion);
-
-        // :h w special case: an operator with `w` on the last word of the
-        // buffer operates through the end of that word. The motion itself
-        // clamps to the buffer's last character; treat that as inclusive,
-        // but only when no whitespace separates cursor and target (a real
-        // landing on a short final word stays exclusive).
-        if matches!(motion, Motion::WordForward | Motion::BigWordForward)
-            && target_line == self.cursor.line
-        {
-            let buffer = &self.buffers[self.current_buffer_idx];
-            let last_line = last_addressable_line(buffer);
-            let last_col = buffer.line_len(last_line).saturating_sub(1);
-            let crossed_whitespace = (self.cursor.col..=target_col).any(|c| {
-                buffer
-                    .char_at(target_line, c)
-                    .is_some_and(char::is_whitespace)
-            });
-            if (target_line, target_col) == (last_line, last_col) && !crossed_whitespace {
-                inclusive = true;
-            }
-        }
-
-        let (start_line, start_col, mut end_line, mut end_col) =
-            if (target_line, target_col) < (self.cursor.line, self.cursor.col) {
-                (target_line, target_col, self.cursor.line, self.cursor.col)
-            } else {
-                (self.cursor.line, self.cursor.col, target_line, target_col)
-            };
-
-        if !inclusive {
-            if end_line == start_line {
-                end_col = end_col.saturating_sub(1).max(start_col);
-            } else if end_col == 0 {
-                // Vim :h exclusive: an exclusive motion ending in column 1
-                // moves its end to the last character of the previous line
-                // and becomes inclusive — the line break survives, so d[{
-                // and d} never join lines.
-                let prev_line = end_line.saturating_sub(1);
-                let prev_len = self.buffers[self.current_buffer_idx].line_len(prev_line);
-                end_line = prev_line;
-                end_col = prev_len.saturating_sub(1);
-            } else {
-                end_col = end_col.saturating_sub(1);
-            }
-        }
-
-        Some((start_line, start_col, end_line, end_col))
     }
 
     /// Parse the current buffer now, unless its last parse ran out of time.
@@ -12378,6 +12138,7 @@ mod tests {
     mod linewise_operators;
     mod lsp_rename;
     mod macro_lens;
+    mod motion_boundaries;
     mod named_keys;
     mod open_line;
     mod parse_time_limit;
@@ -14072,18 +13833,15 @@ six
     }
 
     #[test]
-    fn delete_to_next_method_start_is_exclusive() {
+    fn delete_to_next_method_start_from_column_zero_is_linewise() {
         use crate::method_motion::MethodBoundary;
         let mut editor = editor_with_parsed_rust(METHOD_RS);
 
-        // d]m from the top deletes alpha but leaves beta's line intact
-        // (exclusive motion ending in column 0 stops at the previous line's
-        // last character, per :h exclusive).
+        // d]m from the top deletes alpha's lines: an exclusive motion ending
+        // in column 0 and starting in the indent is linewise
+        // (:h exclusive-linewise).
         editor.delete_motion(Motion::Method(MethodBoundary::NextStart), 1, None);
-        assert_eq!(
-            editor.buffers[0].content(),
-            "\nfn beta() {\n    two();\n}\n"
-        );
+        assert_eq!(editor.buffers[0].content(), "fn beta() {\n    two();\n}\n");
     }
 
     #[test]
@@ -14097,9 +13855,10 @@ six
 
         editor.apply_motion(Motion::Method(MethodBoundary::NextStart), 1);
         assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
-        assert_eq!(
-            editor.motion_range(Motion::Method(MethodBoundary::NextStart), 1),
-            None
+        assert!(
+            editor
+                .motion_region(Motion::Method(MethodBoundary::NextStart), 1)
+                .is_none()
         );
     }
 

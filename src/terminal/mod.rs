@@ -7291,6 +7291,12 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 .input_state
                 .take_register()
                 .or(register_before_action);
+            if editor.line_count_fails(count) {
+                return;
+            }
+            if op != Operator::Yank {
+                editor.dot_repeat.mark_operator();
+            }
             match op {
                 Operator::Delete => editor.delete_line(count, register),
                 Operator::Change => editor.change_line(count, register),
@@ -7318,7 +7324,10 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         }
 
         KeyAction::CaseLine(case_op, count) => {
-            editor.case_line(case_op, count);
+            if !editor.line_count_fails(count) {
+                editor.dot_repeat.mark_operator();
+                editor.case_line(case_op, count);
+            }
         }
 
         KeyAction::CaseTextObject(case_op, text_object, count) => {
@@ -7412,6 +7421,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 .input_state
                 .take_register()
                 .or(register_before_action);
+            editor.dot_repeat.mark_operator();
             editor.delete_chars_at(count, register);
         }
 
@@ -7420,6 +7430,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 .input_state
                 .take_register()
                 .or(register_before_action);
+            editor.dot_repeat.mark_operator();
             editor.delete_chars_before_normal(count, register);
         }
 
@@ -7999,37 +8010,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         }
 
         KeyAction::ToggleCommentMotion(motion, count) => {
-            // Calculate the line range based on the motion
-            let start_line = editor.cursor.line;
-            let target = crate::input::apply_motion(
-                editor.buffer(),
-                motion,
-                editor.cursor.line,
-                editor.cursor.col,
-                count,
-                editor.text_rows(),
-            );
-
-            // A motion that fails cancels the operator.
-            if let Some((end_line, end_col)) = target {
-                let (first, last) = if start_line <= end_line {
-                    (start_line, end_line)
-                } else {
-                    (end_line, start_line)
-                };
-
-                // Like any operator, gc leaves the cursor on the start of
-                // the range; a backward `%` also gives it the column.
-                if motion == crate::input::Motion::MatchingBracket
-                    && (end_line, end_col) < (start_line, editor.cursor.col)
-                {
-                    editor.cursor.col = end_col;
-                }
-                editor.cursor.line = first;
-                editor.clamp_cursor();
-                editor.scroll_to_cursor();
-                editor.toggle_comment_lines(first, last);
-            }
+            editor.toggle_comment_motion(motion, count);
         }
 
         KeyAction::ToggleCommentVisual => {

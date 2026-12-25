@@ -13,11 +13,11 @@ impl Walker<'_> {
             self.back_in_line(big);
             start = self.cursor;
             if (self.class(big) == 0) == include {
-                if !self.end_word(big) {
+                if !self.end_word(big, 1, true, true) {
                     return false;
                 }
             } else {
-                self.fwd_word(big);
+                self.fwd_word(big, 1, true);
                 if self.cursor.col == 0 {
                     self.decl_cursor();
                 } else {
@@ -40,11 +40,11 @@ impl Walker<'_> {
                     return false;
                 }
                 if include != (self.class(big) != 0) {
-                    if !self.bck_word(big) {
+                    if !self.bck_word(big, 1, true) {
                         return false;
                     }
                 } else {
-                    if !self.bckend_word(big) {
+                    if !self.bckend_word(big, 1, true) {
                         return false;
                     }
                     self.incl_cursor();
@@ -54,13 +54,13 @@ impl Walker<'_> {
                     return false;
                 }
                 if include != (self.class(big) == 0) {
-                    if !self.fwd_word(big) && count > 1 {
+                    if !self.fwd_word(big, 1, true) && count > 1 {
                         return false;
                     }
                     if !self.oneleft() {
                         inclusive = false;
                     }
-                } else if !self.end_word(big) {
+                } else if !self.end_word(big, 1, true, true) {
                     return false;
                 }
             }

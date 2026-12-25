@@ -4,15 +4,15 @@
 use crate::editor::{Buffer, Mode};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Pos {
+pub(crate) struct Pos {
     pub line: usize,
     pub col: usize,
 }
 
 /// What Vim reads just past the last character of a line.
-pub(super) const NUL: char = '\0';
+pub(crate) const NUL: char = '\0';
 
-pub(super) fn is_blank(c: char) -> bool {
+pub(crate) fn is_blank(c: char) -> bool {
     c == ' ' || c == '\t'
 }
 
@@ -58,7 +58,7 @@ fn char_class(c: char) -> u32 {
     }
 }
 
-pub(super) struct Walker<'a> {
+pub(crate) struct Walker<'a> {
     pub buf: &'a Buffer,
     pub cursor: Pos,
     /// Vim's `VIsual`, the other end of the selection; `None` after an operator.
@@ -90,8 +90,9 @@ impl<'a> Walker<'a> {
         self.buf.addressable_line_count()
     }
 
+    /// The characters on `line`, without the line break of a CRLF file.
     pub fn len(&self, line: usize) -> usize {
-        self.buf.line_len(line)
+        self.buf.line_len(line) - usize::from(self.buf.has_dos_cr(line))
     }
 
     /// The line without its line break, read into `into`.
@@ -118,6 +119,7 @@ impl<'a> Walker<'a> {
         match self.buf.line(pos.line) {
             Some(line) if pos.col < line.len_chars() => match line.char(pos.col) {
                 '\n' => NUL,
+                '\r' if pos.col >= self.len(pos.line) => NUL,
                 c => c,
             },
             _ => NUL,
@@ -220,16 +222,25 @@ impl<'a> Walker<'a> {
         self.indent(line) >= self.len(line)
     }
 
-    /// Vim's `startPS`: an empty line, a form feed, or an nroff macro from the
-    /// default 'paragraphs' and 'sections'.
+    /// Vim's `startPS` for a paragraph: an empty line, a form feed, or an
+    /// nroff macro from the default 'paragraphs' and 'sections'.
     pub fn starts_paragraph(&self, line: usize) -> bool {
+        self.starts_block(line, NUL, false)
+    }
+
+    /// Vim's `startPS`. `first` is what a boundary line starts with: NUL for a
+    /// paragraph, `{` or `}` for a section, which only counts 'sections'
+    /// macros. `also_close` adds lines starting with `}`.
+    pub fn starts_block(&self, line: usize, first: char, also_close: bool) -> bool {
         const MACROS: [&str; 2] = ["SHNHH HUnhsh", "IPLPPPQPP TPHPLIPpLpItpplpipbp"];
         let at = |col| self.gchar(Pos { line, col });
         match at(0) {
-            NUL | '\u{c}' => true,
+            start if start == first || start == '\u{c}' => true,
+            '}' if also_close => true,
             '.' => {
+                let sets = if first == NUL { MACROS.len() } else { 1 };
                 let (first, second) = (at(1), at(2));
-                MACROS.iter().any(|set| {
+                MACROS.iter().take(sets).any(|set| {
                     set.as_bytes().chunks(2).any(|pair| {
                         let a = pair[0] as char;
                         let b = pair.get(1).map_or(NUL, |b| *b as char);
@@ -263,135 +274,162 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// `w`, stopping at the end of the line as it does for an operator.
-    pub fn fwd_word(&mut self, big: bool) -> bool {
-        let class = self.class(big);
-        let last_line = self.cursor.line + 1 == self.line_count();
-        let mut i = self.inc_cursor();
-        if i == -1 || (i >= 1 && last_line) {
-            return false;
-        }
-        if i >= 1 {
-            return true;
-        }
-        if class != 0 {
-            while self.class(big) == class {
+    /// Neovim's `fwd_word` (`w`). With `stop_at_line_end`, as for an operator,
+    /// the last word of the count does not go past the end of its line. False
+    /// when the buffer ends first.
+    pub fn fwd_word(&mut self, big: bool, count: usize, stop_at_line_end: bool) -> bool {
+        for remaining in (0..count).rev() {
+            let class = self.class(big);
+            let last_line = self.cursor.line + 1 == self.line_count();
+            let stops = stop_at_line_end && remaining == 0;
+            let mut i = self.inc_cursor();
+            if i == -1 || (i >= 1 && last_line) {
+                return false;
+            }
+            if i >= 1 && stops {
+                return true;
+            }
+            if class != 0 {
+                while self.class(big) == class {
+                    i = self.inc_cursor();
+                    if i == -1 || (i >= 1 && stops) {
+                        return true;
+                    }
+                }
+            }
+            while self.class(big) == 0 && !self.on_empty_line() {
                 i = self.inc_cursor();
-                if i == -1 || i >= 1 {
+                if i == -1 || (i >= 1 && stops) {
                     return true;
                 }
             }
         }
-        while self.class(big) == 0 {
-            if self.cursor.col == 0 && self.len(self.cursor.line) == 0 {
-                break;
+        true
+    }
+
+    /// Neovim's `bck_word` (`b`). With `stop`, a cursor already at the start
+    /// of a word uses up the first count where it is.
+    pub fn bck_word(&mut self, big: bool, count: usize, mut stop: bool) -> bool {
+        for _ in 0..count {
+            let class = self.class(big);
+            if self.dec_cursor() == -1 {
+                return false;
             }
-            i = self.inc_cursor();
-            if i == -1 || i >= 1 {
+            if !stop || class == self.class(big) || class == 0 {
+                while self.class(big) == 0 && !self.on_empty_line() {
+                    if self.dec_cursor() == -1 {
+                        return true;
+                    }
+                }
+                if !self.on_empty_line() {
+                    let class = self.class(big);
+                    while self.class(big) == class {
+                        if self.dec_cursor() == -1 {
+                            return true;
+                        }
+                    }
+                    self.inc_cursor();
+                }
+            } else {
+                self.inc_cursor();
+            }
+            stop = false;
+        }
+        true
+    }
+
+    /// Neovim's `end_word` (`e`). With `stop`, a cursor already at the end of
+    /// a word uses up the first count where it is; `stop_on_empty` is for text
+    /// objects.
+    pub fn end_word(
+        &mut self,
+        big: bool,
+        count: usize,
+        mut stop: bool,
+        stop_on_empty: bool,
+    ) -> bool {
+        for _ in 0..count {
+            let class = self.class(big);
+            if self.inc_cursor() == -1 {
+                return false;
+            }
+            let mut on_empty_stop = false;
+            if self.class(big) == class && class != 0 {
+                while self.class(big) == class {
+                    if self.inc_cursor() == -1 {
+                        return false;
+                    }
+                }
+            } else if !stop || class == 0 {
+                while self.class(big) == 0 {
+                    if stop_on_empty && self.on_empty_line() {
+                        on_empty_stop = true;
+                        break;
+                    }
+                    if self.inc_cursor() == -1 {
+                        return false;
+                    }
+                }
+                if !on_empty_stop {
+                    let class = self.class(big);
+                    while self.class(big) == class {
+                        if self.inc_cursor() == -1 {
+                            return false;
+                        }
+                    }
+                }
+            }
+            if !on_empty_stop {
+                self.dec_cursor();
+            }
+            stop = false;
+        }
+        true
+    }
+
+    /// Neovim's `bckend_word` (`ge`). With `stop_at_line_start`, as for text
+    /// objects, it does not leave the line.
+    pub fn bckend_word(&mut self, big: bool, count: usize, stop_at_line_start: bool) -> bool {
+        for _ in 0..count {
+            let class = self.class(big);
+            let mut i = self.dec_cursor();
+            if i == -1 {
+                return false;
+            }
+            if stop_at_line_start && i == 1 {
                 return true;
             }
-        }
-        true
-    }
-
-    /// `b` that does not move if already at the start of a word.
-    pub fn bck_word(&mut self, big: bool) -> bool {
-        let class = self.class(big);
-        if self.dec_cursor() == -1 {
-            return false;
-        }
-        if class == self.class(big) || class == 0 {
-            while self.class(big) == 0 {
-                if self.cursor.col == 0 && self.len(self.cursor.line) == 0 {
-                    return true;
-                }
-                if self.dec_cursor() == -1 {
-                    return true;
+            if class != 0 {
+                while self.class(big) == class {
+                    i = self.dec_cursor();
+                    if i == -1 || (stop_at_line_start && i == 1) {
+                        return true;
+                    }
                 }
             }
-            let class = self.class(big);
-            while self.class(big) == class {
-                if self.dec_cursor() == -1 {
-                    return true;
-                }
-            }
-        }
-        self.inc_cursor();
-        true
-    }
-
-    /// `e` that does not move if already at the end of a word, and stops on an
-    /// empty line.
-    pub fn end_word(&mut self, big: bool) -> bool {
-        let class = self.class(big);
-        if self.inc_cursor() == -1 {
-            return false;
-        }
-        if self.class(big) == class && class != 0 {
-            while self.class(big) == class {
-                if self.inc_cursor() == -1 {
-                    return false;
-                }
-            }
-        } else if class == 0 {
-            while self.class(big) == 0 {
-                if self.cursor.col == 0 && self.len(self.cursor.line) == 0 {
-                    return true;
-                }
-                if self.inc_cursor() == -1 {
-                    return false;
-                }
-            }
-            let class = self.class(big);
-            while self.class(big) == class {
-                if self.inc_cursor() == -1 {
-                    return false;
-                }
-            }
-        }
-        self.dec_cursor();
-        true
-    }
-
-    /// `ge`, stopping at the start of the line.
-    pub fn bckend_word(&mut self, big: bool) -> bool {
-        let class = self.class(big);
-        let mut i = self.dec_cursor();
-        if i == -1 {
-            return false;
-        }
-        if i == 1 {
-            return true;
-        }
-        if class != 0 {
-            while self.class(big) == class {
+            while self.class(big) == 0 && !self.on_empty_line() {
                 i = self.dec_cursor();
-                if i == -1 || i == 1 {
+                if i == -1 || (stop_at_line_start && i == 1) {
                     return true;
                 }
-            }
-        }
-        while self.class(big) == 0 {
-            if self.cursor.col == 0 && self.len(self.cursor.line) == 0 {
-                break;
-            }
-            i = self.dec_cursor();
-            if i == -1 || i == 1 {
-                return true;
             }
         }
         true
     }
 
-    /// Vim's `findsent` for one sentence: move to the next sentence start.
-    pub fn findsent(&mut self, forward: bool) -> bool {
+    fn on_empty_line(&self) -> bool {
+        self.cursor.col == 0 && self.len(self.cursor.line) == 0
+    }
+
+    /// Vim's `findsent`: move `count` sentence starts. The cursor stays put
+    /// when the buffer ends before the count does.
+    pub fn findsent(&mut self, forward: bool, mut count: usize) -> bool {
         const CLOSERS: [char; 4] = [')', ']', '"', '\''];
         let step: fn(&Self, &mut Pos) -> i32 = if forward { Self::incl } else { Self::decl };
         let is_end = |c: char| matches!(c, '.' | '!' | '?');
         let is_punct = |c: char| is_end(c) || CLOSERS.contains(&c);
         let mut pos = self.cursor;
         let mut noskip = false;
-        let mut count = 1;
 
         while count > 0 {
             count -= 1;

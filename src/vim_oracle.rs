@@ -14,6 +14,7 @@ mod indent_cases;
 mod insert_entry_cases;
 mod linewise_cases;
 mod mark_cases;
+mod motion_boundary_cases;
 mod neovim_process;
 mod open_line_cases;
 mod replace_cases;
@@ -35,6 +36,7 @@ use indent_cases::INDENT_CASES;
 use insert_entry_cases::INSERT_ENTRY_CASES;
 use linewise_cases::LINEWISE_CASES;
 use mark_cases::MARK_CASES;
+use motion_boundary_cases::MOTION_BOUNDARY_CASES;
 pub(crate) use neovim_process::run_neovim;
 use open_line_cases::OPEN_LINE_CASES;
 use replace_cases::REPLACE_CASES;
@@ -1135,9 +1137,8 @@ const MOTION_CASES: &[OracleCase] = &[
         initial_text: "fn main() {\n    if x {\n        inner\n    }\n    tail\n}\n",
         keys: "2jd[{",
     },
-    // Pre-existing motion_range bug: an exclusive motion ending in column 1
-    // must stop at the last char of the previous line (Vim :h exclusive)
-    // instead of eating the line break — d} was joining lines.
+    // An exclusive motion ending in column 1 stops at the last char of the
+    // previous line (:h exclusive) instead of eating the line break.
     OracleCase {
         name: "delete to next paragraph keeps line break",
         initial_text: "aaa bbb\nccc\n\nddd\n",
@@ -1536,6 +1537,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "marks",
         cases: MARK_CASES,
+    },
+    OracleCategory {
+        name: "motion-boundaries",
+        cases: MOTION_BOUNDARY_CASES,
     },
     OracleCategory {
         name: "open-line",
