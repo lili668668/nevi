@@ -177,7 +177,7 @@ fn counted(editor: &Editor, lines: Lines, count: Option<usize>) -> Lines {
 
 /// The address after `:m` and `:t`, as the line to put the lines below.
 fn destination(editor: &mut Editor, address: &[Step]) -> Result<usize, ExError> {
-    let line = editor.resolve_address(address)?;
+    let line = editor.resolve_address(address, false)?;
     if line < 0 || line > editor.last_ex_line() {
         return Err(ExError::invalid_range());
     }
@@ -190,8 +190,12 @@ fn run_on_lines(
     range: &Range,
     command: ExCommand,
 ) -> Result<(), ExError> {
-    let resolved = editor.resolve_range(range)?;
+    let mut resolved = editor.resolve_range(range)?;
     let whole_file = (0, editor.last_ex_line() as usize - 1);
+    let takes_whole_folds = !matches!(command, ExCommand::Normal(_) | ExCommand::FoldDo { .. });
+    if takes_whole_folds || resolved.count >= 2 {
+        resolved = editor.cover_folds_in_range(resolved);
+    }
     match command {
         ExCommand::Substitute(substitute) => {
             let lines = lines_of(editor, resolved)?;
@@ -233,6 +237,21 @@ fn run_on_lines(
                 run.tasks.clear();
                 editor.set_status("Interrupted");
             }
+        }
+        ExCommand::Fold => {
+            let (first, last) = lines_of(editor, resolved)?;
+            editor.create_ex_fold(first, last);
+        }
+        ExCommand::SetFolds { open, recursive } => {
+            let (first, last) = lines_of(editor, resolved)?;
+            editor.set_ex_folds(first, last, open, recursive)?;
+        }
+        ExCommand::FoldDo { closed, command } => {
+            let lines = match range.is_empty() {
+                true => whole_file,
+                false => lines_of(editor, resolved)?,
+            };
+            fold_do(editor, run, lines, closed, command)?;
         }
         ExCommand::Global {
             invert,
@@ -323,6 +342,26 @@ fn global(
     if command.is_empty() {
         editor.visit_global_lines();
     } else {
+        run.tasks.push(Task::Global(command));
+    }
+    Ok(())
+}
+
+/// `:folddoopen` and `:folddoclosed`, which run like `:g` on the lines that
+/// are outside or inside closed folds.
+fn fold_do(
+    editor: &mut Editor,
+    run: &mut ExRun,
+    lines: Lines,
+    closed: bool,
+    command: String,
+) -> Result<(), ExError> {
+    if editor.global_lines.is_some() {
+        return Err(ExError::new("E147: Cannot do :global recursive"));
+    }
+    run.global_column = editor.ex_column();
+    if editor.mark_fold_lines(lines, closed) {
+        run.owns_global = true;
         run.tasks.push(Task::Global(command));
     }
     Ok(())

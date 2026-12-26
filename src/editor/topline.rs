@@ -1,5 +1,6 @@
 //! Where the view goes when the cursor moves: a port of Neovim's
-//! update_topline() (move.c) for a window whose lines each take one row.
+//! update_topline() (move.c) for a window whose lines each take one row. With
+//! closed folds the caller passes rows for lines, a closed fold being one.
 //!
 //! A cursor that lands a little past the window scrolls it the minimum,
 //! keeping 'scrolloff' lines of context. One that lands about half a screen
@@ -8,8 +9,8 @@
 //! last line is on screen, and a centered view near the end shows the last
 //! line at the bottom instead of empty rows. The loops mirror Neovim's own
 //! (scroll_cursor_top, scroll_cursor_bot, scroll_cursor_halfway) so their
-//! thresholds match exactly; folds, filler lines, 'scrolljump' and
-//! 'smoothscroll' are left out because Nevi has none of them.
+//! thresholds match exactly; filler lines, 'scrolljump' and 'smoothscroll'
+//! are left out because Nevi has none of them.
 //!
 //! ponytail: one row per line. With 'wrap' the caller still fixes up long
 //! lines afterwards; pass a row count per line here if that gets in the way.

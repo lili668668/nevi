@@ -272,9 +272,12 @@ impl Editor {
         self.begin_change();
         self.undo_stack.anchor_first_change_at(line, start_col);
         self.record_change(Change::delete(line, start_col, removed));
+        let effect = match replacement.contains('\n') {
+            true => MarkEffect::Typed,
+            false => MarkEffect::Charwise,
+        };
         self.record_change(
-            Change::insert(line, start_col, replacement.to_string())
-                .with_mark_effect(MarkEffect::Charwise),
+            Change::insert(line, start_col, replacement.to_string()).with_mark_effect(effect),
         );
 
         self.buffers[self.current_buffer_idx].delete_range(

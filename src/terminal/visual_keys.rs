@@ -143,6 +143,11 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
                 editor.input_state.reset();
                 editor.format_selection(keep_cursor);
             }
+            Some(Operator::Fold) => {
+                editor.remember_operated_area(OperatedArea::AsSelected);
+                editor.input_state.reset();
+                editor.create_visual_fold();
+            }
             _ => {}
         }
         return;
@@ -159,6 +164,10 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
             editor.join_visual(false);
         }
         KeyAction::ReselectVisual => editor.swap_visual_selection(),
+        KeyAction::OperatorLine(Operator::Fold, _) => {
+            editor.remember_operated_area(OperatedArea::AsSelected);
+            editor.create_visual_fold();
+        }
         KeyAction::EnterSelect(mode, _) => editor.switch_to_select_mode(mode),
         KeyAction::PasteAfterMove(_)
         | KeyAction::PasteBeforeMove(_)
@@ -166,6 +175,7 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
         | KeyAction::PasteBeforeAdjustIndent(_) => put(editor, register, &action),
 
         KeyAction::ScrollCenter(..)
+        | KeyAction::Fold(..)
         | KeyAction::ScrollTop(..)
         | KeyAction::ScrollBottom(..)
         | KeyAction::ScrollColumns(_)

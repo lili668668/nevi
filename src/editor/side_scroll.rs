@@ -81,7 +81,7 @@ impl Editor {
     /// Scroll as little as needed to show the cursor's character.
     pub(super) fn follow_cursor_sideways(&mut self) {
         let width = self.text_area_width();
-        if width > 0 {
+        if width > 0 && !self.cursor_is_folded() {
             self.h_offset = left_showing(self.h_offset, self.cursor_cells(), width);
         }
     }
@@ -90,7 +90,7 @@ impl Editor {
     /// cursor that was left of the view at its right edge.
     pub(super) fn follow_cursor_sideways_after_page(&mut self) {
         let width = self.text_area_width();
-        if width == 0 {
+        if width == 0 || self.cursor_is_folded() {
             return;
         }
         let cells = self.cursor_cells();
@@ -125,7 +125,7 @@ impl Editor {
             (self.h_offset, width),
             self.get_effective_tab_width(),
         );
-        if col != self.cursor.col {
+        if col != self.cursor.col && !self.cursor_is_folded() {
             self.cursor.col = col;
             self.expire_curswant();
         }
@@ -142,7 +142,7 @@ impl Editor {
 
     /// `zs`: scroll so the cursor column is the left edge of the screen.
     pub fn scroll_cursor_to_screen_start(&mut self) {
-        if self.settings.editor.wrap {
+        if self.settings.editor.wrap || self.cursor_is_folded() {
             return;
         }
         self.h_offset = self.cursor_cells().0;
@@ -151,7 +151,7 @@ impl Editor {
 
     /// `ze`: scroll so the cursor column is the right edge of the screen.
     pub fn scroll_cursor_to_screen_end(&mut self) {
-        if self.settings.editor.wrap {
+        if self.settings.editor.wrap || self.cursor_is_folded() {
             return;
         }
         self.h_offset = self.h_offset_ending_at_cursor();
@@ -171,10 +171,14 @@ impl Editor {
         let buffer_idx = self.panes[pane_idx].buffer_idx;
         let rows = (self.panes[pane_idx].rect.height as usize).max(1);
         let top = self.panes[pane_idx].viewport_offset;
+        let folds = self.pane_closed_folds(&self.panes[pane_idx]);
         let buffer = &self.buffers[buffer_idx];
-        let last_line = last_addressable_line(buffer);
+        let count = last_addressable_line(buffer) + 1;
         // Bounded scan: visible rows only, per the hot-path rules.
-        let longest_visible = (top..=(top + rows - 1).min(last_line))
+        let longest_visible = folds
+            .shown_runs(top, rows, count)
+            .into_iter()
+            .flatten()
             .filter_map(|line| line_slice(buffer, line))
             .map(|text| screen_column::column_of(text, text.len_chars(), tab_width))
             .max()
@@ -194,7 +198,7 @@ impl Editor {
                 (offset, width),
                 tab_width,
             );
-            if col != self.cursor.col {
+            if col != self.cursor.col && folds.containing(self.cursor.line).is_none() {
                 self.cursor.col = col;
                 self.expire_curswant();
             }

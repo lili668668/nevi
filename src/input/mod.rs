@@ -7,6 +7,7 @@ pub(crate) mod replace_argument;
 
 pub use motion::{Motion, apply_motion};
 
+use crate::editor::FoldCommand;
 use crate::editor::Mode;
 use char_argument::{find_target, is_control_of};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -121,6 +122,32 @@ pub struct InputState {
     pub pending_play_macro: bool,
 }
 
+/// The command a key after `z` gives the folds.
+fn fold_command(key: char) -> Option<FoldCommand> {
+    Some(match key {
+        'o' => FoldCommand::Open,
+        'O' => FoldCommand::OpenRecursive,
+        'c' => FoldCommand::Close,
+        'C' => FoldCommand::CloseRecursive,
+        'a' => FoldCommand::Toggle,
+        'A' => FoldCommand::ToggleRecursive,
+        'd' => FoldCommand::Delete,
+        'D' => FoldCommand::DeleteRecursive,
+        'E' => FoldCommand::DeleteAll,
+        'v' => FoldCommand::View,
+        'x' => FoldCommand::Update,
+        'X' => FoldCommand::Reapply,
+        'm' => FoldCommand::More,
+        'M' => FoldCommand::CloseAll,
+        'r' => FoldCommand::Less,
+        'R' => FoldCommand::OpenAll,
+        'n' => FoldCommand::Disable,
+        'N' => FoldCommand::Enable,
+        'i' => FoldCommand::Invert,
+        _ => return None,
+    })
+}
+
 /// Operators that can be combined with motions
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operator {
@@ -138,6 +165,7 @@ pub enum Operator {
     Format {
         keep_cursor: bool,
     },
+    Fold, // zf
 }
 
 impl Operator {
@@ -157,6 +185,7 @@ impl Operator {
             Operator::Case(CaseOperator::Rot13) => '?',
             Operator::Format { keep_cursor: false } => 'q',
             Operator::Format { keep_cursor: true } => 'w',
+            Operator::Fold => '\0',
         }
     }
 
@@ -220,6 +249,8 @@ pub enum KeyAction {
     PageMotion(Motion, Option<usize>),
     /// Execute an operator on a motion range
     OperatorMotion(Operator, Motion, usize),
+    /// A `z` key that opens, closes, deletes or recomputes folds
+    Fold(FoldCommand, usize),
     /// Execute an operator on the current line (dd, yy, cc)
     OperatorLine(Operator, usize),
     /// Execute an operator on a text object (diw, ca", etc.)
@@ -1879,6 +1910,40 @@ impl InputState {
             ('z', KeyModifiers::NONE, KeyCode::Char('e')) => {
                 self.reset();
                 KeyAction::ScrollCursorToScreenEnd
+            }
+            ('z', KeyModifiers::NONE, KeyCode::Char('f')) if self.pending_operator.is_none() => {
+                self.set_operator(Operator::Fold);
+                KeyAction::Pending
+            }
+            ('z', KeyModifiers::SHIFT, KeyCode::Char('F')) if self.pending_operator.is_none() => {
+                self.reset();
+                KeyAction::OperatorLine(Operator::Fold, count)
+            }
+            ('z', _, KeyCode::Char(c @ ('j' | 'k'))) => {
+                let motion = if c == 'j' {
+                    Motion::NextFold
+                } else {
+                    Motion::PreviousFold
+                };
+                let action = self.motion_or_operator(motion, count);
+                self.reset();
+                action
+            }
+            (prefix @ ('[' | ']'), KeyModifiers::NONE, KeyCode::Char('z')) => {
+                let motion = if prefix == '[' {
+                    Motion::FoldStart
+                } else {
+                    Motion::FoldEnd
+                };
+                let action = self.motion_or_operator(motion, count);
+                self.reset();
+                action
+            }
+            ('z', _, KeyCode::Char(c)) if fold_command(c).is_some() => {
+                self.reset();
+                fold_command(c).map_or(KeyAction::Unknown, |command| {
+                    KeyAction::Fold(command, count)
+                })
             }
             // ZZ - write if modified and quit
             ('Z', KeyModifiers::SHIFT, KeyCode::Char('Z')) => {

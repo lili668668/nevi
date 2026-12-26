@@ -2,6 +2,7 @@
 //! motion (`:h <LeftMouse>`), inclusive when it lands past the end of a line.
 
 use super::reflow::Format;
+use super::text_object::Pos;
 use super::{Cursor, Editor};
 use crate::input::Operator;
 
@@ -28,7 +29,14 @@ impl Editor {
             return;
         };
         let cursor = (self.cursor.line, self.cursor.col);
-        let (start, end) = (cursor.min(target), cursor.max(target));
+        let (mut start, mut end) = (cursor.min(target), cursor.max(target));
+        let mut past_end = past_end;
+        if target > cursor {
+            let at = |(line, col)| Pos { line, col };
+            let (from, to, inclusive) = self.cover_folds(at(start), at(end), past_end, false);
+            (start, end) = ((from.line, from.col), (to.line, to.col));
+            past_end = inclusive;
+        }
         let mut span = self.click_span(start, end, past_end);
         if matches!(op, Operator::Delete) {
             span = self.whole_lines_for_delete(span, end, past_end);
@@ -125,6 +133,13 @@ impl Editor {
                     end_adjusted: false,
                     keep_cursor,
                 });
+            }
+            Operator::Fold => {
+                self.create_fold(first, last);
+                self.cursor = Cursor {
+                    line: first,
+                    col: start.1,
+                };
             }
             Operator::Comment => {
                 if !matches!(span, Span::Empty) {

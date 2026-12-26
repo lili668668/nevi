@@ -342,6 +342,10 @@ background = "bg"
 foreground = "#abb2bf"
 cursor_line = "#2c313c"
 
+[ui.folded]                 # the row of a closed fold
+foreground = "#abb2bf"
+background = "#2c313c"
+
 [ui.statusline]
 mode_normal = "blue"
 mode_insert = "green"

@@ -524,6 +524,36 @@ const COMMAND_SPECS: &[CommandSpec] = &[
         takes_args: true,
     },
     CommandSpec {
+        command: "fold",
+        aliases: &["fo"],
+        description: "Make a fold of the lines",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "foldopen",
+        aliases: &["foldo"],
+        description: "Open folds",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "foldclose",
+        aliases: &["foldc"],
+        description: "Close folds",
+        takes_args: false,
+    },
+    CommandSpec {
+        command: "folddoopen",
+        aliases: &["foldd"],
+        description: "Run a command outside closed folds",
+        takes_args: true,
+    },
+    CommandSpec {
+        command: "folddoclosed",
+        aliases: &["folddoc"],
+        description: "Run a command in closed folds",
+        takes_args: true,
+    },
+    CommandSpec {
         command: "ProjectReplace",
         aliases: &["projectreplace", "PReplace", "preplace"],
         description: "Preview project-wide replace",

@@ -73,6 +73,9 @@ pub struct UiToml {
     pub line_number_active: Option<String>,
     pub visual_bg: Option<String>,
 
+    #[serde(default)]
+    pub folded: FoldedToml,
+
     // Status line (nested table)
     #[serde(default)]
     pub statusline: StatuslineToml,
@@ -140,6 +143,12 @@ pub struct FinderToml {
     #[serde(rename = "match")]
     pub match_: Option<String>,
     pub prompt: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct FoldedToml {
+    pub foreground: Option<String>,
+    pub background: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -282,6 +291,12 @@ fn load_theme_from_toml_inner(name: &str, toml: &ThemeToml) -> Theme {
         .as_ref()
         .and_then(|v| resolve_color(v, palette))
         .unwrap_or(base.ui.cursor_line);
+    let line_number_active = toml
+        .ui
+        .line_number_active
+        .as_ref()
+        .and_then(|v| resolve_color(v, palette))
+        .unwrap_or(base.ui.line_number_active);
     // Hoisted so a theme without `current_*` keys falls back to its own match
     // colors, not the base theme's: the current match then looks like any other.
     let search_match_bg = toml
@@ -339,12 +354,22 @@ fn load_theme_from_toml_inner(name: &str, toml: &ThemeToml) -> Theme {
             .as_ref()
             .and_then(|v| resolve_color(v, palette))
             .unwrap_or(base.ui.line_number),
-        line_number_active: toml
+        line_number_active,
+
+        folded_fg: toml
             .ui
-            .line_number_active
+            .folded
+            .foreground
             .as_ref()
             .and_then(|v| resolve_color(v, palette))
-            .unwrap_or(base.ui.line_number_active),
+            .unwrap_or(line_number_active),
+        folded_bg: toml
+            .ui
+            .folded
+            .background
+            .as_ref()
+            .and_then(|v| resolve_color(v, palette))
+            .unwrap_or(cursor_line),
 
         statusline_bg,
         statusline_fg: toml
@@ -759,6 +784,12 @@ selection = "#3e4451"                    # selected text background
 line_number = "gray"                     # line numbers
 line_number_active = "fg"                # current line number
 visual_bg = "#3e4451"                    # visual mode selection
+
+# Closed folds (Vim's Folded). Without these the text takes
+# line_number_active and the row takes cursor_line.
+[ui.folded]
+foreground = "fg"
+background = "#2c313c"
 
 # Status line colors
 [ui.statusline]

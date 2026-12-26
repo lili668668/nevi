@@ -77,13 +77,15 @@ impl Editor {
         if end < start {
             std::mem::swap(&mut start, &mut end);
         }
-        Some(walker.operator_region(
-            start,
-            end,
-            walker.inclusive,
-            walker.linewise,
-            walker.keep_end,
-        ))
+        let (linewise, keep_end) = (walker.linewise, walker.keep_end);
+        let mut inclusive = walker.inclusive;
+        if linewise || start < end {
+            (start, end, inclusive) = self.cover_folds(start, end, inclusive, linewise);
+        }
+        Some(
+            self.text_object_walker(None)
+                .operator_region(start, end, inclusive, linewise, keep_end),
+        )
     }
 
     /// Run an operator over a text object.
@@ -99,7 +101,7 @@ impl Editor {
         let Some(region) = self.text_object_region(object, count) else {
             return;
         };
-        if !matches!(op, Operator::Yank | Operator::Filter) {
+        if !matches!(op, Operator::Yank | Operator::Filter | Operator::Fold) {
             self.dot_repeat.mark_operator();
         }
         let Region {
@@ -147,6 +149,10 @@ impl Editor {
                 end_adjusted,
                 keep_cursor,
             }),
+            Operator::Fold => {
+                self.create_fold(start.line, end.line);
+                self.move_to(start.line, start.col);
+            }
         }
     }
 

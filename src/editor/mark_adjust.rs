@@ -1,10 +1,12 @@
 //! Vim's `mark_adjust()` and `mark_col_adjust()`: remembered positions follow
 //! their text when lines are added or removed (`:h mark-motions`).
 
+use super::folds::FoldShift;
 use super::marks::Marks;
 use super::reflow::Reflow;
 use super::undo::Change;
 use super::{ChangeList, Editor, JumpList, LastVisualSelection, MarkedLines, Mode};
+use std::cmp::Ordering;
 use std::path::Path;
 
 /// How the lines of a change move the positions around it.
@@ -16,12 +18,18 @@ pub enum MarkEffect {
     Auto,
     /// Text that splits or joins lines. The first line keeps its marks.
     Charwise,
+    /// A line break `r<CR>` typed, which is [`MarkEffect::Charwise`] but to
+    /// folds is one of Insert mode.
+    Typed,
     /// Whole lines were inserted, deleted or changed where the change starts.
     Linewise,
     /// Whole lines were put below the line the change starts on.
     Appended,
     /// Lines were deleted and others put in their place, as Visual `p` does.
     Replaced,
+    /// A filter's output took the place of its lines, which is
+    /// [`MarkEffect::Linewise`] to everything but folds.
+    Filtered,
     /// An edit made by a program: lines it leaves as they were keep their marks.
     Rewrite,
     /// `J`: the next line lost `trimmed` columns of indent, net of the space.
@@ -232,7 +240,9 @@ fn edit_adjustments(change: &Change) -> Vec<Adjustment<'static>> {
             to,
         }],
         MarkEffect::Placed | MarkEffect::Reflowed => Vec::new(),
-        MarkEffect::Linewise => vec![lines(line, removed, added, removed.min(added))],
+        MarkEffect::Linewise | MarkEffect::Filtered => {
+            vec![lines(line, removed, added, removed.min(added))]
+        }
         MarkEffect::Appended => vec![lines(line + 1, removed, added, removed.min(added))],
         MarkEffect::Replaced => vec![lines(line, removed, added, 0)],
         MarkEffect::Rewrite => {
@@ -243,7 +253,7 @@ fn edit_adjustments(change: &Change) -> Vec<Adjustment<'static>> {
         MarkEffect::Auto | MarkEffect::Charwise if added == 0 => {
             vec![lines(line + 1, removed - 1, 0, 0), join(0)]
         }
-        MarkEffect::Auto | MarkEffect::Charwise => {
+        MarkEffect::Auto | MarkEffect::Charwise | MarkEffect::Typed => {
             vec![lines(line + 1, removed, added, removed.min(added))]
         }
     }
@@ -266,6 +276,7 @@ pub(super) fn replayed_block(change: &Change, undo: bool) -> (usize, usize, usiz
     }
     match effect {
         MarkEffect::Linewise
+        | MarkEffect::Filtered
         | MarkEffect::Replaced
         | MarkEffect::Rewrite
         | MarkEffect::Moved { .. }
@@ -274,6 +285,7 @@ pub(super) fn replayed_block(change: &Change, undo: bool) -> (usize, usize, usiz
         MarkEffect::Appended => first += 1,
         MarkEffect::Auto
         | MarkEffect::Charwise
+        | MarkEffect::Typed
         | MarkEffect::Joined { .. }
         | MarkEffect::Substituted => {
             removed += 1;
@@ -319,6 +331,119 @@ fn replay_adjustment(change: &Change, undo: bool) -> Option<Adjustment<'static>>
         added,
         kept: 0,
     })
+}
+
+/// The `foldMarkAdjust()` call for `removed` lines from `first` that made
+/// way for `added`: only the lines past the shorter count come or go.
+fn fold_block(first: usize, removed: usize, added: usize) -> Option<FoldShift> {
+    let (first, removed, added) = (first as isize, removed as isize, added as isize);
+    match removed.cmp(&added) {
+        Ordering::Equal => None,
+        Ordering::Greater => Some(FoldShift {
+            first,
+            last: first + removed - 1,
+            amount: None,
+            after: added - removed,
+        }),
+        Ordering::Less => Some(FoldShift {
+            first: first + removed,
+            last: isize::MAX,
+            amount: Some(added - removed),
+            after: 0,
+        }),
+    }
+}
+
+/// The calls of Vim's `do_filter`: `read` lines are read below the `count`
+/// filtered ones, which hand their folds over to them and go.
+fn filter_shifts(first: usize, count: usize, read: usize) -> Vec<FoldShift> {
+    let (first, count, read) = (first as isize, count as isize, read as isize);
+    let shift = |first, last, amount, after| FoldShift {
+        first,
+        last,
+        amount,
+        after,
+    };
+    let mut shifts = vec![shift(first + count, isize::MAX, Some(read), 0)];
+    let handed_over = count.min(read);
+    shifts.push(shift(first, first + handed_over - 1, Some(count), 0));
+    if read < count {
+        shifts.push(shift(first + read, first + count - 1, None, 0));
+    }
+    shifts.push(shift(first, first + count - 1, None, -count));
+    shifts
+}
+
+/// The call for a block of `removed` lines from `first` that undo or redo
+/// swaps for `added`.
+fn replayed_shift(first: usize, removed: usize, added: usize) -> FoldShift {
+    let (first, removed, added) = (first as isize, removed as isize, added as isize);
+    FoldShift {
+        first,
+        last: first + removed - 1,
+        amount: None,
+        after: added - removed,
+    }
+}
+
+/// A filter is two blocks to undo: the lines filtered come back above the
+/// ones read, which then go. Redo reads them again first.
+fn replayed_filter(change: &Change, undo: bool) -> [FoldShift; 2] {
+    let first = change.start_line;
+    let count = line_breaks(&change.old_text);
+    let read = line_breaks(&change.new_text);
+    match undo {
+        true => [
+            replayed_shift(first, 0, count),
+            replayed_shift(first + count, read, 0),
+        ],
+        false => [
+            replayed_shift(first + count, 0, read),
+            replayed_shift(first, count, 0),
+        ],
+    }
+}
+
+/// The call for `added` line breaks typed in `line`.
+fn typed_break(line: usize, added: usize) -> FoldShift {
+    FoldShift {
+        first: line as isize,
+        last: isize::MAX,
+        amount: Some(added as isize),
+        after: 0,
+    }
+}
+
+/// The `foldMarkAdjust()` calls Vim makes for `change`, and whether the line
+/// break was typed in Insert mode, which the fold it splits takes in.
+fn fold_shifts(change: &Change, typing: bool) -> (Vec<FoldShift>, bool) {
+    let line = change.start_line;
+    let removed = line_breaks(&change.old_text);
+    let added = line_breaks(&change.new_text);
+    let block = |first, removed, added| fold_block(first, removed, added).into_iter().collect();
+    let shifts = match change.mark_effect {
+        MarkEffect::Moved { .. } | MarkEffect::Placed | MarkEffect::Reflowed => Vec::new(),
+        MarkEffect::Linewise => block(line, removed, added),
+        MarkEffect::Filtered => filter_shifts(line, removed, added),
+        MarkEffect::Appended => block(line + 1, removed, added),
+        MarkEffect::Replaced => fold_block(line, removed, 0)
+            .into_iter()
+            .chain(fold_block(line, 0, added))
+            .collect(),
+        MarkEffect::Rewrite => {
+            let (first, removed, added) = rewritten_lines(change);
+            block(first, removed, added)
+        }
+        MarkEffect::Joined { .. } => block(line + 1, 1, 0),
+        MarkEffect::Auto | MarkEffect::Charwise if typing && removed == 0 && added > 0 => {
+            return (vec![typed_break(line, added)], true);
+        }
+        MarkEffect::Typed => return (vec![typed_break(line, added)], true),
+        MarkEffect::Auto | MarkEffect::Charwise | MarkEffect::Substituted => {
+            block(line + 1, removed, added)
+        }
+    };
+    (shifts, false)
 }
 
 /// The `a`-`z` marks and Visual area an undo step brings back, which Vim
@@ -410,6 +535,7 @@ impl Editor {
         let typing = matches!(self.mode, Mode::Insert | Mode::Replace);
         change.mark_effect = resolved_effect(change, typing);
         let adjustments = edit_adjustments(change);
+        self.follow_folds_through(change, typing);
         if !adjustments.is_empty() {
             if let Some(marked) = &mut self.global_lines {
                 adjustments
@@ -422,8 +548,49 @@ impl Editor {
         saved
     }
 
+    /// Move the folds of every window on the buffer with the lines of
+    /// `change`.
+    fn follow_folds_through(&mut self, change: &Change, typing: bool) {
+        if let MarkEffect::Moved { from, to } = change.mark_effect {
+            let count = line_breaks(&change.new_text);
+            self.move_folds(from, count, to);
+        } else {
+            let (shifts, typed_line) = fold_shifts(change, typing);
+            self.shift_folds(&shifts, typed_line);
+        }
+    }
+
+    fn shift_folds(&mut self, shifts: &[FoldShift], typed_line: bool) {
+        for folds in self.buffers[self.current_buffer_idx].folds.each_mut() {
+            for &by in shifts {
+                folds.mark_adjust(by, typed_line);
+            }
+        }
+    }
+
+    /// `:m` took `count` lines from `from` to `to`, counted without them.
+    fn move_folds(&mut self, from: usize, count: usize, to: usize) {
+        if count == 0 || from == to {
+            return;
+        }
+        let (first, last, dest) = if to > from {
+            (from, from + count - 1, to + count - 1)
+        } else {
+            (to, from - 1, from + count - 1)
+        };
+        for folds in self.buffers[self.current_buffer_idx].folds.each_mut() {
+            folds.move_lines(first, last, dest);
+        }
+    }
+
     /// Move the remembered positions with the text of `reflow`.
     pub(super) fn follow_reflow(&mut self, reflow: &Reflow) {
+        let shift = fold_block(
+            reflow.first + 1,
+            reflow.old_len().saturating_sub(1),
+            reflow.new_len().saturating_sub(1),
+        );
+        self.shift_folds(shift.as_slice(), false);
         let adjustments = [Adjustment::Reflow(reflow)];
         if let Some(marked) = &mut self.global_lines {
             adjustments[0].follow_marked(marked);
@@ -433,6 +600,12 @@ impl Editor {
 
     /// Move the remembered positions as `change` is undone or redone.
     pub(super) fn follow_replayed_change(&mut self, change: &Change, undo: bool) {
+        let (first, removed, added) = replayed_block(change, undo);
+        if change.mark_effect == MarkEffect::Filtered {
+            self.shift_folds(&replayed_filter(change, undo), false);
+        } else if removed != added {
+            self.shift_folds(&[replayed_shift(first, removed, added)], false);
+        }
         if let Some(adjustment) = replay_adjustment(change, undo) {
             self.move_remembered_positions(&[adjustment], false);
         }
@@ -443,6 +616,7 @@ impl Editor {
         let mut change = Change::new(0, 0, old, new).with_mark_effect(MarkEffect::Rewrite);
         change.mark_effect = resolved_effect(&change, false);
         let current = std::mem::replace(&mut self.current_buffer_idx, idx);
+        self.follow_folds_through(&change, false);
         self.move_remembered_positions(&edit_adjustments(&change), true);
         self.current_buffer_idx = current;
     }

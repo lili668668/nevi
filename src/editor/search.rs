@@ -478,6 +478,12 @@ impl Editor {
         let first_direction = direction;
         let (mut typed, mut direction) = (typed.to_string(), direction);
         let (mut from, mut count) = (from, count);
+        if let Some((first, last)) = self.closed_folds().containing(from.0) {
+            from = match direction {
+                SearchDirection::Forward => (last, self.buffer().line_len(last)),
+                SearchDirection::Backward => (first, 0),
+            };
+        }
         let mut wrapped = false;
         loop {
             let mut next = None;
@@ -644,10 +650,14 @@ impl Editor {
             accept_start: false,
             wrap: true,
         };
+        let folds = self.closed_folds();
         let start = match from {
             None => Start::Top,
-            Some(line) if forward => Start::At(line, self.buffer().line_len(line)),
-            Some(line) => Start::At(line, 0),
+            Some(line) if forward => {
+                let line = folds.end(line);
+                Start::At(line, self.buffer().line_len(line))
+            }
+            Some(line) => Start::At(folds.start(line), 0),
         };
         let direction = if forward {
             SearchDirection::Forward
@@ -721,6 +731,7 @@ impl Editor {
             self.record_jump_at(origin.0, origin.1);
         }
         self.move_to_match(found.position);
+        self.open_fold_at_cursor();
         self.refresh_highlights_for_last_pattern();
         self.update_search_match_stats(found.match_start);
     }
@@ -1095,11 +1106,8 @@ impl Editor {
             return;
         };
         let context = self.match_context();
-        let (top, rows) = self.visible_text_region();
+        let runs = self.visible_line_runs();
         let buffer = self.buffer();
-        let end = top
-            .saturating_add(rows)
-            .min(buffer.addressable_line_count());
         let above = if pattern.spans_lines() {
             LINES_ABOVE_WINDOW
         } else {
@@ -1108,32 +1116,38 @@ impl Editor {
         let mut matcher = Matcher::new(&pattern, buffer, &context, HIGHLIGHT_TIME_LIMIT);
         let (mut segments, mut across) = (Vec::new(), Vec::new());
         // A pattern that takes too long is simply not highlighted further.
-        let _ = matcher.matches_in(top.saturating_sub(above)..end, |matcher, found| {
-            let (first, start) = (
-                found.start.0,
-                matcher.char_col(found.start.0, found.start.1),
-            );
-            let (last, stop) = (found.end.0, matcher.char_col(found.end.0, found.end.1));
-            if last > first {
-                across.push(((first, start), (last, stop)));
-            }
-            for line in first.max(top)..=last.min(end.saturating_sub(1)) {
-                let from = if line == first { start } else { 0 };
-                let to = if line < last {
-                    let len = matcher.line_len(line);
-                    // Past the end stands for the line break.
-                    matcher.char_col(line, len) + 1
-                } else if first == last {
-                    stop.max(from + 1)
-                } else {
-                    stop
-                };
-                if to > from {
-                    segments.push((line, from, to));
+        for run in runs {
+            let (top, end) = (run.start, run.end);
+            let scanned = matcher.matches_in(top.saturating_sub(above)..end, |matcher, found| {
+                let (first, start) = (
+                    found.start.0,
+                    matcher.char_col(found.start.0, found.start.1),
+                );
+                let (last, stop) = (found.end.0, matcher.char_col(found.end.0, found.end.1));
+                if last > first {
+                    across.push(((first, start), (last, stop)));
                 }
+                for line in first.max(top)..=last.min(end.saturating_sub(1)) {
+                    let from = if line == first { start } else { 0 };
+                    let to = if line < last {
+                        let len = matcher.line_len(line);
+                        // Past the end stands for the line break.
+                        matcher.char_col(line, len) + 1
+                    } else if first == last {
+                        stop.max(from + 1)
+                    } else {
+                        stop
+                    };
+                    if to > from {
+                        segments.push((line, from, to));
+                    }
+                }
+                segments.len() < MAX_VISIBLE_SEARCH_MATCHES
+            });
+            if scanned.is_err() || segments.len() >= MAX_VISIBLE_SEARCH_MATCHES {
+                break;
             }
-            segments.len() < MAX_VISIBLE_SEARCH_MATCHES
-        });
+        }
         self.search_matches = segments;
         self.search_multiline_matches = across;
     }
@@ -1431,6 +1445,7 @@ impl Editor {
             Operator::Filter => {}
             Operator::Case(case) => self.case_visual(case),
             Operator::Format { keep_cursor } => self.format_selection(keep_cursor),
+            Operator::Fold => self.create_visual_fold(),
             Operator::Comment => {
                 let (first, col, last, _) = self.get_visual_range();
                 self.exit_visual_mode();

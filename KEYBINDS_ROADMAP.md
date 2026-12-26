@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 584 keybinds implemented, 76 planned Vim/Neovim parity defaults.**
+**Status: 623 keybinds implemented, 59 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -44,7 +44,7 @@ immediately. The ones most hands reach for first:
    normal mode. People who are new to Vim press these first.
 2. The small keys that are still missing. Each is a small, self-contained
    change.
-3. Among the larger areas, folds and quickfix before tabs and tags.
+3. Among the larger areas, quickfix before tabs and tags.
 
 ### Editor
 
@@ -120,7 +120,6 @@ infrastructure rather than just a key handler.
 | Area | Planned defaults |
 |------|------------------|
 | Tabs | `gt`, `gT`, `{n}gt`, `Ctrl+w T`, `:tabnew`, `:tabclose`, `:tabnext`, `:tabprev` |
-| Folds | `za`, `zo`, `zc`, `zO`, `zC`, `zM`, `zR`, `zf`, `zd`, `zE`, `zj`, `zk`, `zv`, `zx`, `zn`, `zN`, `zi` |
 | Tags / tag stack | `Ctrl+]`, `Ctrl+t`, `:tag`, `:tags` |
 | Quickfix list | `:copen`, `:cclose`, `:cnext`, `:cprev`, `:cfirst`, `:clast`, `[q`, `]q`, `[Q`, `]Q` |
 | Location list | `:lopen`, `:lclose`, `:lnext`, `:lprev`, `[l`, `]l` |

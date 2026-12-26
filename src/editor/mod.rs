@@ -22,10 +22,14 @@ mod case;
 mod comment;
 mod cursor;
 mod file_info;
+mod folds;
 mod formatting;
 mod man_window;
 mod save;
 mod visual_count;
+pub(crate) use folds::ClosedFolds;
+pub use folds::FoldCommand;
+use folds::motion_opens_folds;
 pub use formatting::{BufferFormatOutcome, FormatPolicy};
 use jumps::is_jump_motion;
 pub use jumps::{ChangeList, ChangeLocation, JumpList, JumpLocation};
@@ -2364,9 +2368,15 @@ impl Editor {
         );
     }
 
-    fn visible_text_region(&self) -> (usize, usize) {
+    /// The runs of lines on screen in the active window, closed folds left out.
+    fn visible_line_runs(&self) -> Vec<std::ops::Range<usize>> {
+        let count = self.buffer().addressable_line_count();
         let Some(pane) = self.panes.get(self.active_pane) else {
-            return (self.viewport_offset, self.text_rows());
+            return ClosedFolds::default().shown_runs(
+                self.viewport_offset,
+                self.text_rows(),
+                count,
+            );
         };
 
         let rows = if pane.rect.height == 0 {
@@ -2375,7 +2385,8 @@ impl Editor {
             pane.rect.height as usize
         };
 
-        (pane.viewport_offset, rows)
+        self.pane_closed_folds(pane)
+            .shown_runs(pane.viewport_offset, rows, count)
     }
 
     /// Close the floating Markdown preview.
@@ -2627,9 +2638,11 @@ impl Editor {
                 continue;
             }
 
-            let first_visible_line = pane.viewport_offset;
+            let folds = self.pane_closed_folds(pane);
+            let top = folds.row_of(pane.viewport_offset);
+            let first_visible_line = folds.start(pane.viewport_offset);
             let last_visible_line =
-                pane.viewport_offset + pane.rect.height.saturating_sub(1) as usize;
+                folds.end(folds.line_at_row(top + pane.rect.height.saturating_sub(1) as usize));
 
             for diag in old_diags.unwrap_or(&[]).iter().chain(new_diags.iter()) {
                 let diag_start = diag.line;
@@ -2641,7 +2654,7 @@ impl Editor {
                 }
 
                 for line in visible_start..=visible_end {
-                    rows.insert(pane.rect.y as usize + line - pane.viewport_offset);
+                    rows.insert(pane.rect.y as usize + folds.row_of(line) - top);
                 }
             }
         }
@@ -2865,6 +2878,7 @@ impl Editor {
         self.cursor.col = self.lsp_utf16_col_to_buffer_col(line, utf16_col);
         self.clamp_cursor();
         self.scroll_to_cursor();
+        self.reveal_cursor_line();
     }
 
     fn lsp_utf16_col_to_buffer_col(&self, line: usize, utf16_col: usize) -> usize {
@@ -2998,14 +3012,7 @@ impl Editor {
             target.map(|d| (d.line, d.col_start))
         };
 
-        if let Some((line, col)) = target_pos {
-            self.cursor.line = line;
-            self.cursor.col = col;
-            self.scroll_to_cursor();
-            true
-        } else {
-            false
-        }
+        self.goto_diagnostic_position(target_pos)
     }
 
     /// Go to previous diagnostic before cursor position
@@ -3031,14 +3038,7 @@ impl Editor {
             target.map(|d| (d.line, d.col_start))
         };
 
-        if let Some((line, col)) = target_pos {
-            self.cursor.line = line;
-            self.cursor.col = col;
-            self.scroll_to_cursor();
-            true
-        } else {
-            false
-        }
+        self.goto_diagnostic_position(target_pos)
     }
 
     /// Go to the first diagnostic in the buffer, if it starts before the cursor.
@@ -3076,6 +3076,7 @@ impl Editor {
         self.cursor.line = line;
         self.cursor.col = col;
         self.scroll_to_cursor();
+        self.reveal_cursor_line();
         true
     }
 
@@ -3399,6 +3400,7 @@ impl Editor {
         // Replace content
         let was_dirty = self.buffer().dirty;
         self.buffer_mut().set_content(content);
+        self.buffer_mut().folds.clear();
         self.mark_bufferline_if_dirty_changed(self.current_buffer_idx, was_dirty);
         self.reset_current_undo_stack();
 
@@ -3691,6 +3693,11 @@ impl Editor {
 
         // Create new pane
         let new_pane = Pane::new(new_buffer_idx);
+        if let Some(pane) = self.panes.get(self.active_pane) {
+            self.buffers[new_buffer_idx]
+                .folds
+                .copy(pane.id, new_pane.id);
+        }
         self.panes.push(new_pane);
         self.reset_window_size_weights();
 
@@ -4493,12 +4500,7 @@ impl Editor {
     /// Clamp cursor to valid buffer positions
     pub fn clamp_cursor(&mut self) {
         // Clamp line
-        let max_line = self.buffers[self.current_buffer_idx]
-            .addressable_line_count()
-            .saturating_sub(1);
-        if self.cursor.line > max_line {
-            self.cursor.line = max_line;
-        }
+        self.cursor.line = self.line_within_buffer(self.cursor.line);
 
         // Clamp column to line length
         let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
@@ -4562,13 +4564,15 @@ impl Editor {
 
     fn scroll_to_cursor_with_margin(&mut self, scroll_off: usize) {
         let text_rows = self.active_pane_text_rows();
-        self.viewport_offset = topline::follow_cursor(
-            self.viewport_offset,
-            self.cursor.line,
+        let folds = self.closed_folds();
+        let top = topline::follow_cursor(
+            folds.row_of(self.viewport_offset),
+            folds.row_of(self.cursor.line),
             text_rows,
             scroll_off,
-            last_addressable_line(self.buffer()),
+            folds.row_of(last_addressable_line(self.buffer())),
         );
+        self.viewport_offset = folds.line_at_row(top);
 
         if self.settings.editor.wrap {
             // A centered cursor sits (rows - 1) / 2 rows from an edge, so a
@@ -4598,12 +4602,14 @@ impl Editor {
         }
 
         let tab_width = self.get_effective_tab_width();
+        let folds = self.closed_folds();
+        let cursor_row_start = folds.start(self.cursor.line);
         let cursor_segment_idx = self.cursor_wrapped_segment_idx(wrap_width, tab_width);
         let cursor_visual_row =
             self.cursor_wrapped_visual_row_from_viewport(cursor_segment_idx, wrap_width, tab_width);
 
         if cursor_visual_row < scroll_off {
-            if self.cursor.line == self.viewport_offset {
+            if cursor_row_start == self.viewport_offset {
                 self.h_offset = cursor_segment_idx.saturating_sub(scroll_off);
             } else {
                 self.h_offset = 0;
@@ -4613,27 +4619,31 @@ impl Editor {
 
         // As in follow_cursor, the margin stops at the last line, so the last
         // line may sit on the bottom row.
-        let lines_below = last_addressable_line(self.buffer()).saturating_sub(self.cursor.line);
+        let lines_below = folds
+            .row_of(last_addressable_line(self.buffer()))
+            .saturating_sub(folds.row_of(self.cursor.line));
         let bottom_margin = scroll_off.min(lines_below);
         if cursor_visual_row + bottom_margin >= text_rows {
-            self.viewport_offset = self.cursor.line;
+            self.viewport_offset = cursor_row_start;
             let bottom_margin = bottom_margin.min(text_rows.saturating_sub(1));
             let rows_above_cursor = text_rows.saturating_sub(bottom_margin + 1);
             self.h_offset = cursor_segment_idx.saturating_sub(rows_above_cursor);
             return;
         }
 
-        if self.cursor.line != self.viewport_offset {
+        if cursor_row_start != self.viewport_offset {
             self.h_offset = 0;
         }
     }
 
     fn pack_viewport_at_eof(&mut self) {
         let text_rows = self.active_pane_text_rows();
-        let last_line = last_addressable_line(self.buffer());
+        let folds = self.closed_folds();
+        let last_line = folds.start(last_addressable_line(self.buffer()));
 
         if !self.settings.editor.wrap {
-            self.viewport_offset = last_line.saturating_add(1).saturating_sub(text_rows);
+            let top_row = (folds.row_of(last_line) + 1).saturating_sub(text_rows);
+            self.viewport_offset = folds.line_at_row(top_row);
             self.h_offset = self.h_offset_ending_at_cursor();
             return;
         }
@@ -4659,8 +4669,11 @@ impl Editor {
                 self.h_offset = 0;
                 return;
             };
-            let (segment_count, capped) =
-                Self::capped_wrapped_segment_rows(line, wrap_width, tab_width, remaining_rows);
+            let (segment_count, capped) = if folds.containing(line_idx).is_some() {
+                (1, false)
+            } else {
+                Self::capped_wrapped_segment_rows(line, wrap_width, tab_width, remaining_rows)
+            };
 
             if capped {
                 self.viewport_offset = last_line;
@@ -4680,7 +4693,7 @@ impl Editor {
                 self.h_offset = 0;
                 return;
             }
-            line_idx -= 1;
+            line_idx = folds.start(line_idx - 1);
         }
     }
 
@@ -4767,6 +4780,9 @@ impl Editor {
     }
 
     fn cursor_wrapped_segment_idx(&self, wrap_width: usize, tab_width: usize) -> usize {
+        if self.closed_folds().containing(self.cursor.line).is_some() {
+            return 0;
+        }
         let line = self
             .buffers
             .get(self.current_buffer_idx)
@@ -4785,27 +4801,35 @@ impl Editor {
         wrap_width: usize,
         tab_width: usize,
     ) -> usize {
-        if self.cursor.line < self.viewport_offset {
+        let folds = self.closed_folds();
+        let cursor_line = folds.start(self.cursor.line);
+        if cursor_line < self.viewport_offset {
             return 0;
         }
 
         let mut visual_row = 0usize;
-        for line_idx in self.viewport_offset..self.cursor.line {
-            let line = self
-                .buffers
-                .get(self.current_buffer_idx)
-                .and_then(|buffer| buffer.line(line_idx))
-                .map(|line| line.to_string())
-                .unwrap_or_default();
-            let segment_count = Self::display_line_segments(&line, wrap_width, tab_width).len();
+        let mut line_idx = self.viewport_offset;
+        while line_idx < cursor_line {
+            let segment_count = if folds.containing(line_idx).is_some() {
+                1
+            } else {
+                let line = self
+                    .buffers
+                    .get(self.current_buffer_idx)
+                    .and_then(|buffer| buffer.line(line_idx))
+                    .map(|line| line.to_string())
+                    .unwrap_or_default();
+                Self::display_line_segments(&line, wrap_width, tab_width).len()
+            };
             if line_idx == self.viewport_offset {
                 visual_row = visual_row.saturating_add(segment_count.saturating_sub(self.h_offset));
             } else {
                 visual_row = visual_row.saturating_add(segment_count);
             }
+            line_idx = folds.end(line_idx) + 1;
         }
 
-        if self.cursor.line == self.viewport_offset {
+        if cursor_line == self.viewport_offset {
             visual_row.saturating_add(cursor_segment_idx.saturating_sub(self.h_offset))
         } else {
             visual_row.saturating_add(cursor_segment_idx)
@@ -5333,6 +5357,9 @@ impl Editor {
         if matches!(&content, RegisterContent::Chars(text) if text.is_empty()) {
             return;
         }
+        if matches!(content, RegisterContent::Lines(_)) {
+            self.go_to_fold_edge(true);
+        }
         self.begin_change();
         if let Some((line, col)) = preferred_redo_cursor {
             self.undo_stack.anchor_first_change_at(line, col);
@@ -5557,6 +5584,9 @@ impl Editor {
     ) {
         if matches!(&content, RegisterContent::Chars(text) if text.is_empty()) {
             return;
+        }
+        if matches!(content, RegisterContent::Lines(_)) {
+            self.go_to_fold_edge(false);
         }
         self.begin_change();
         if let Some((line, col)) = preferred_redo_cursor {
@@ -6202,6 +6232,12 @@ impl Editor {
     /// Delete count characters at cursor (x with count)
     pub fn delete_chars_at(&mut self, count: usize, register: Option<char>) {
         let count = count.max(1);
+        if self.closed_folds().containing(self.cursor.line).is_some()
+            && self.cursor.col + 1 < self.buffer().line_len(self.cursor.line)
+        {
+            self.delete_motion(Motion::Right, count, register);
+            return;
+        }
         let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
         if line_len == 0 || self.cursor.col >= line_len {
             self.keep_undo_step();
@@ -6388,6 +6424,7 @@ impl Editor {
     /// Open a new line below and enter insert mode
     pub fn open_line_below(&mut self) {
         let redo_cursor = (self.cursor.line, self.cursor.col);
+        self.go_to_fold_edge(true);
         let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
 
         // Calculate indent for new line
@@ -6430,6 +6467,7 @@ impl Editor {
     /// Open a new line above and enter insert mode
     pub fn open_line_above(&mut self) {
         let redo_cursor = (self.cursor.line, self.cursor.col);
+        self.go_to_fold_edge(false);
         // Calculate indent for new line (match current line's indent)
         let indent = if self.settings.editor.auto_indent {
             let buffer = &self.buffers[self.current_buffer_idx];
@@ -8718,16 +8756,20 @@ impl Editor {
         Some((start_pos, end_pos?))
     }
 
+    /// Scroll so that the cursor is `row` rows down, or as near as the start
+    /// of the buffer allows.
+    fn put_cursor_on_row(&mut self, row: usize) {
+        let folds = self.closed_folds();
+        let top = folds.row_of(self.cursor.line).saturating_sub(row);
+        self.viewport_offset = folds.line_at_row(top);
+    }
+
     /// Scroll viewport so cursor is at center of screen (zz command)
     pub fn scroll_cursor_center(&mut self) {
         let text_rows = self.active_pane_text_rows();
         let half = text_rows.saturating_sub(1) / 2;
 
-        if self.cursor.line >= half {
-            self.viewport_offset = self.cursor.line - half;
-        } else {
-            self.viewport_offset = 0;
-        }
+        self.put_cursor_on_row(half);
         // Sync to active pane for rendering
         if self.active_pane < self.panes.len() {
             self.panes[self.active_pane].viewport_offset = self.viewport_offset;
@@ -8742,7 +8784,7 @@ impl Editor {
             .editor
             .scroll_off
             .min(text_rows.saturating_sub(1) / 2);
-        self.viewport_offset = self.cursor.line.saturating_sub(scroll_off);
+        self.put_cursor_on_row(scroll_off);
         // Sync to active pane for rendering
         if self.active_pane < self.panes.len() {
             self.panes[self.active_pane].viewport_offset = self.viewport_offset;
@@ -8758,7 +8800,7 @@ impl Editor {
             .scroll_off
             .min(text_rows.saturating_sub(1) / 2);
         let target_row = text_rows.saturating_sub(1).saturating_sub(scroll_off);
-        self.viewport_offset = self.cursor.line.saturating_sub(target_row);
+        self.put_cursor_on_row(target_row);
         // Sync to active pane for rendering
         if self.active_pane < self.panes.len() {
             self.panes[self.active_pane].viewport_offset = self.viewport_offset;
@@ -8798,14 +8840,15 @@ impl Editor {
         honour_scroll_off: bool,
     ) -> usize {
         let text_rows = self.active_pane_text_rows();
-        let top = self.viewport_offset;
-        let last = last_addressable_line(self.buffer());
+        let folds = self.closed_folds();
+        let top = folds.row_of(self.viewport_offset);
+        let last = folds.row_of(last_addressable_line(self.buffer()));
         let (safe_top, safe_bottom) = if honour_scroll_off {
-            self.screen_motion_safe_line_range()
+            self.screen_motion_safe_rows()
         } else {
             (0, last)
         };
-        match motion {
+        let row = match motion {
             Motion::ScreenTop => top
                 .saturating_add(count.saturating_sub(1))
                 .clamp(safe_top, safe_bottom),
@@ -8818,6 +8861,25 @@ impl Editor {
                 let shown = text_rows.min(last.saturating_sub(top) + 1).max(1);
                 (top + (shown + 1) / 2 - 1).min(last)
             }
+        };
+        match motion {
+            Motion::ScreenBottom => {
+                let top_line = folds.line_at_row(top);
+                let mut line =
+                    folds.end(folds.line_at_row(top.saturating_add(text_rows - 1).min(last)));
+                for _ in 1..count {
+                    line = folds.start(line);
+                    if line > top_line {
+                        line -= 1;
+                    }
+                }
+                if folds.row_of(line) == row {
+                    line
+                } else {
+                    folds.line_at_row(row)
+                }
+            }
+            _ => folds.line_at_row(row),
         }
     }
 
@@ -8840,7 +8902,7 @@ impl Editor {
             }
             Motion::Up | Motion::PrevLineFirstNonBlank => line == 0,
             Motion::Down | Motion::NextLineFirstNonBlank => {
-                line >= last_addressable_line(self.buffer())
+                self.closed_folds().end(line) >= last_addressable_line(self.buffer())
             }
             _ => false,
         }
@@ -8851,10 +8913,14 @@ impl Editor {
     pub fn apply_motion(&mut self, motion: Motion, count: usize) {
         if self.cannot_move(motion) {
             self.fail_command();
-            if matches!(
-                motion,
-                Motion::NextLineFirstNonBlank | Motion::PrevLineFirstNonBlank
-            ) {
+            let stays = matches!(motion, Motion::Up | Motion::Down)
+                && self.closed_folds().containing(self.cursor.line).is_some();
+            if stays
+                || matches!(
+                    motion,
+                    Motion::NextLineFirstNonBlank | Motion::PrevLineFirstNonBlank
+                )
+            {
                 return;
             }
         }
@@ -8871,6 +8937,8 @@ impl Editor {
             return;
         }
         let kept = self.curswant_kept_through(motion);
+        let line_before = self.cursor.line;
+        let mut arrived = !self.cannot_move(motion);
 
         // Handle screen-relative motions specially
         match motion {
@@ -8976,12 +9044,17 @@ impl Editor {
                         self.scroll_to_cursor();
                     }
                     if end.fails {
+                        arrived = false;
                         self.fail_command();
                     }
                 } else {
+                    arrived = false;
                     self.fail_command();
                 }
             }
+        }
+        if arrived && motion_opens_folds(motion, self.cursor.line != line_before) {
+            self.open_fold_at_cursor();
         }
         if let Some(kept) = kept {
             self.keep_curswant(kept);
@@ -8992,11 +9065,12 @@ impl Editor {
     /// fails in a buffer of one line.
     fn cannot_page(&self, motion: Motion) -> bool {
         let last_line = last_addressable_line(self.buffer());
+        let folds = self.closed_folds();
         match motion {
             Motion::PageUp => self.viewport_offset == 0,
             Motion::PageDown => last_line == 0,
-            Motion::HalfPageUp => self.cursor.line == 0,
-            Motion::HalfPageDown => self.cursor.line >= last_line,
+            Motion::HalfPageUp => folds.row_of(self.cursor.line) == 0,
+            Motion::HalfPageDown => folds.end(self.cursor.line) >= last_line,
             _ => false,
         }
     }
@@ -9093,8 +9167,9 @@ impl Editor {
             2 => 2,
             _ => text_rows.saturating_sub(2).max(3),
         };
-        let last_line = last_addressable_line(self.buffer());
         let scroll_off = self.settings.editor.scroll_off;
+        let rows = self.view_in_rows();
+        let last_line = rows.last;
 
         for _ in 0..count.max(1) {
             let previous_top = self.viewport_offset;
@@ -9151,6 +9226,7 @@ impl Editor {
             }
         }
 
+        self.view_from_rows(rows);
         self.finish_page_scroll();
     }
 
@@ -9165,7 +9241,8 @@ impl Editor {
 
     fn scroll_half_page_by(&mut self, down: bool, distance: usize) {
         let text_rows = self.active_pane_text_rows();
-        let last_line = last_addressable_line(self.buffer());
+        let view = self.view_in_rows();
+        let last_line = view.last;
         let last_packed_top = last_line.saturating_add(1).saturating_sub(text_rows);
         if down {
             self.cursor.line = self.cursor.line.saturating_add(distance).min(last_line);
@@ -9179,6 +9256,7 @@ impl Editor {
             self.viewport_offset = self.viewport_offset.saturating_sub(distance);
         }
 
+        self.view_from_rows(view);
         self.finish_page_scroll();
     }
 
@@ -9193,12 +9271,13 @@ impl Editor {
             return;
         }
         let buffer_idx = self.panes[pane_idx].buffer_idx;
-        let last_line = last_addressable_line(&self.buffers[buffer_idx]);
+        let folds = self.pane_closed_folds(&self.panes[pane_idx]);
+        let last_line = folds.row_of(last_addressable_line(&self.buffers[buffer_idx]));
         let rows = (self.panes[pane_idx].rect.height as usize).max(1);
         let scroll_off = self.settings.editor.scroll_off;
 
-        let offset = self.panes[pane_idx]
-            .viewport_offset
+        let offset = folds
+            .row_of(self.panes[pane_idx].viewport_offset)
             .saturating_add_signed(delta)
             .min(last_line);
         // Vim relaxes the scrolloff margin at the buffer boundaries: with the
@@ -9218,10 +9297,20 @@ impl Editor {
         let lo = offset.saturating_add(top_margin).min(visible_bottom);
         let hi = visible_bottom.saturating_sub(bottom_margin).max(lo);
 
+        let clamped = |line: usize| {
+            let row = folds.row_of(line);
+            if (lo..=hi).contains(&row) {
+                line
+            } else {
+                folds.line_at_row(row.clamp(lo, hi))
+            }
+        };
+        let offset = folds.line_at_row(offset);
+
         if pane_idx == self.active_pane {
             let curswant = self.curswant();
             self.viewport_offset = offset;
-            let line = self.cursor.line.clamp(lo, hi);
+            let line = clamped(self.cursor.line);
             if line != self.cursor.line {
                 self.cursor.line = line;
                 self.cursor.col = self.col_at_screen_column(line, curswant);
@@ -9230,7 +9319,7 @@ impl Editor {
             }
             self.finish_page_scroll();
         } else {
-            let line = self.panes[pane_idx].cursor.line.clamp(lo, hi);
+            let line = clamped(self.panes[pane_idx].cursor.line);
             let max_col = self.buffers[buffer_idx].line_len(line).saturating_sub(1);
             let pane = &mut self.panes[pane_idx];
             pane.viewport_offset = offset;
@@ -9251,11 +9340,13 @@ impl Editor {
         }
     }
 
-    fn screen_motion_safe_line_range(&self) -> (usize, usize) {
+    /// The rows H, M and L keep to, inside 'scrolloff'.
+    fn screen_motion_safe_rows(&self) -> (usize, usize) {
         let text_rows = self.active_pane_text_rows();
         let scroll_off = self.settings.editor.scroll_off.min(text_rows / 2);
-        let last_line = last_addressable_line(self.buffer());
-        let viewport_top = self.viewport_offset.min(last_line);
+        let folds = self.closed_folds();
+        let last_line = folds.row_of(last_addressable_line(self.buffer()));
+        let viewport_top = folds.row_of(self.viewport_offset).min(last_line);
         let viewport_bottom = viewport_top
             .saturating_add(text_rows.saturating_sub(1))
             .min(last_line);
@@ -9299,13 +9390,16 @@ impl Editor {
     fn move_display_line_once(&mut self, down: bool) -> bool {
         let tab_width = self.get_effective_tab_width();
         let wrap_width = self.effective_wrap_width();
-        let current_line = self.cursor.line;
-        let current_text = self
-            .buffers
-            .get(self.current_buffer_idx)
-            .and_then(|buffer| buffer.line(current_line))
-            .map(|line| line.to_string())
-            .unwrap_or_default();
+        let folds = self.closed_folds();
+        let current_line = folds.start(self.cursor.line);
+        let line_text = |line: usize| {
+            self.buffers[self.current_buffer_idx]
+                .line(line)
+                .filter(|_| folds.containing(line).is_none())
+                .map(|line| line.to_string())
+                .unwrap_or_default()
+        };
+        let current_text = line_text(current_line);
         let current_segments = Self::display_line_segments(&current_text, wrap_width, tab_width);
         let (segment_idx, _) = Self::display_segment_for_col(
             &current_text,
@@ -9321,17 +9415,11 @@ impl Editor {
             segment.indent_width + curswant.saturating_sub(segment.start_column)
         };
 
-        let line_text = |line: usize| {
-            self.buffers[self.current_buffer_idx]
-                .line(line)
-                .map(|line| line.to_string())
-                .unwrap_or_default()
-        };
         let (line, text, target) = if down && segment_idx + 1 < current_segments.len() {
             let target = current_segments[segment_idx + 1];
             (current_line, current_text.clone(), target)
         } else if down {
-            let next_line = current_line + 1;
+            let next_line = folds.end(current_line) + 1;
             if next_line >= self.buffers[self.current_buffer_idx].len_lines() {
                 return false;
             }
@@ -9345,6 +9433,7 @@ impl Editor {
             let Some(prev_line) = current_line.checked_sub(1) else {
                 return false;
             };
+            let prev_line = folds.start(prev_line);
             let text = line_text(prev_line);
             let segments = Self::display_line_segments(&text, wrap_width, tab_width);
             let target = segments[segments.len().saturating_sub(1)];

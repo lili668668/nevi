@@ -194,6 +194,7 @@ impl Editor {
         self.clamp_cursor();
         self.desired_col = None;
         self.scroll_to_cursor();
+        self.open_fold_at_cursor();
     }
 
     /// `'[` and `']` around whole lines, from the first column to the last

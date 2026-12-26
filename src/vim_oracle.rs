@@ -16,6 +16,12 @@ mod dot_undo_cases;
 mod editing_cases;
 mod ex_range_cases;
 mod filter_cases;
+mod fold_command_cases;
+mod fold_edge_cases;
+mod fold_edit_cases;
+mod fold_ex_cases;
+mod fold_motion_cases;
+mod fold_operator_cases;
 mod increment_cases;
 mod indent_cases;
 mod insert_entry_cases;
@@ -70,6 +76,18 @@ use dot_undo_cases::DOT_UNDO_CASES;
 use editing_cases::EDITING_CASES;
 use ex_range_cases::EX_RANGE_CASES;
 use filter_cases::FILTER_CASES;
+use fold_command_cases::{FOLD_CREATE_CASES, FOLD_OPEN_CASES, FOLD_VISUAL_CASES};
+use fold_edge_cases::{FOLD_COLUMN_CASES, FOLD_EDGE_CASES};
+use fold_edit_cases::{
+    FOLD_EDIT_CLOSED_CASES, FOLD_EDIT_NESTED_CASES, FOLD_EDIT_OPEN_CASES, FOLD_SPLIT_CASES,
+};
+use fold_ex_cases::{FOLD_COMMAND_CASES, FOLD_DO_CASES, FOLD_RANGE_CASES};
+use fold_motion_cases::{
+    FOLD_MOTION_CASES, FOLD_PARAGRAPH_CASES, FOLD_SCROLL_CASES, FOLD_STEP_CASES,
+};
+use fold_operator_cases::{
+    FOLD_INSERT_CASES, FOLD_OPERATOR_CASES, FOLD_PUT_CASES, FOLD_SELECTION_CASES,
+};
 use increment_cases::INCREMENT_CASES;
 use indent_cases::INDENT_CASES;
 use insert_entry_cases::INSERT_ENTRY_CASES;
@@ -128,6 +146,8 @@ struct OracleCategory {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct EditorSnapshot {
+    /// The fold level of every line and the closed folds, empty without folds.
+    folds: String,
     lines: Vec<String>,
     cursor_line: usize,
     cursor_col: usize,
@@ -1782,6 +1802,86 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
         name: "select-mode",
         cases: SELECT_MODE_CASES,
     },
+    OracleCategory {
+        name: "fold-create",
+        cases: FOLD_CREATE_CASES,
+    },
+    OracleCategory {
+        name: "fold-open",
+        cases: FOLD_OPEN_CASES,
+    },
+    OracleCategory {
+        name: "fold-visual",
+        cases: FOLD_VISUAL_CASES,
+    },
+    OracleCategory {
+        name: "fold-motion",
+        cases: FOLD_MOTION_CASES,
+    },
+    OracleCategory {
+        name: "fold-step",
+        cases: FOLD_STEP_CASES,
+    },
+    OracleCategory {
+        name: "fold-paragraph",
+        cases: FOLD_PARAGRAPH_CASES,
+    },
+    OracleCategory {
+        name: "fold-scroll",
+        cases: FOLD_SCROLL_CASES,
+    },
+    OracleCategory {
+        name: "fold-operator",
+        cases: FOLD_OPERATOR_CASES,
+    },
+    OracleCategory {
+        name: "fold-put",
+        cases: FOLD_PUT_CASES,
+    },
+    OracleCategory {
+        name: "fold-selection",
+        cases: FOLD_SELECTION_CASES,
+    },
+    OracleCategory {
+        name: "fold-insert",
+        cases: FOLD_INSERT_CASES,
+    },
+    OracleCategory {
+        name: "fold-edge",
+        cases: FOLD_EDGE_CASES,
+    },
+    OracleCategory {
+        name: "fold-column",
+        cases: FOLD_COLUMN_CASES,
+    },
+    OracleCategory {
+        name: "fold-split",
+        cases: FOLD_SPLIT_CASES,
+    },
+    OracleCategory {
+        name: "fold-edit-closed",
+        cases: FOLD_EDIT_CLOSED_CASES,
+    },
+    OracleCategory {
+        name: "fold-edit-open",
+        cases: FOLD_EDIT_OPEN_CASES,
+    },
+    OracleCategory {
+        name: "fold-edit-nested",
+        cases: FOLD_EDIT_NESTED_CASES,
+    },
+    OracleCategory {
+        name: "fold-command",
+        cases: FOLD_COMMAND_CASES,
+    },
+    OracleCategory {
+        name: "fold-range",
+        cases: FOLD_RANGE_CASES,
+    },
+    OracleCategory {
+        name: "fold-do",
+        cases: FOLD_DO_CASES,
+    },
 ];
 
 fn oracle_categories() -> &'static [OracleCategory] {
@@ -1868,8 +1968,28 @@ fn run_nevi_case_with_options(
     Ok(snapshot_nevi(&editor))
 }
 
+fn nevi_folds(editor: &Editor) -> String {
+    let Some(folds) = editor.window_folds().filter(|folds| folds.enabled()) else {
+        return String::new();
+    };
+    let lines = 0..editor.buffer().addressable_line_count();
+    let levels: Vec<usize> = lines.clone().map(|line| folds.level_of(line)).collect();
+    if levels.iter().all(|&level| level == 0) {
+        return String::new();
+    }
+    let closed: Vec<String> = lines
+        .filter_map(|line| {
+            let (first, last) = folds.closed().containing(line)?;
+            (first == line).then(|| format!("{}-{}", first + 1, last + 1))
+        })
+        .collect();
+    let levels: String = levels.iter().map(usize::to_string).collect();
+    format!("{levels} [{}]", closed.join(" "))
+}
+
 fn snapshot_nevi(editor: &Editor) -> EditorSnapshot {
     EditorSnapshot {
+        folds: nevi_folds(editor),
         lines: normalized_lines(&editor.buffer().content()),
         cursor_line: editor.cursor.line,
         cursor_col: editor.cursor.col,
@@ -1911,6 +2031,9 @@ fn compare_snapshots(
     nvim: EditorSnapshot,
 ) -> OracleComparison {
     let mut mismatches = Vec::new();
+    if nevi.folds != nvim.folds {
+        mismatches.push(format!("folds: nevi={} nvim={}", nevi.folds, nvim.folds));
+    }
     if nevi.lines != nvim.lines {
         mismatches.push(format!(
             "lines: nevi={:?} nvim={:?}",
@@ -1997,8 +2120,13 @@ fn format_snapshot(snapshot: &EditorSnapshot) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "  mode={} cursor=({}, {}) viewport_top={}\n{}",
-        snapshot.mode, snapshot.cursor_line, snapshot.cursor_col, snapshot.viewport_top, lines
+        "  mode={} cursor=({}, {}) viewport_top={} folds={}\n{}",
+        snapshot.mode,
+        snapshot.cursor_line,
+        snapshot.cursor_col,
+        snapshot.viewport_top,
+        snapshot.folds,
+        lines
     )
 }
 
@@ -2100,7 +2228,18 @@ vim.api.nvim_feedkeys(keys, "xt", false)
 -- so use charcol() or any case whose cursor ends after a multibyte character
 -- diverges on the column alone.
 local pos = vim.api.nvim_win_get_cursor(0)
+local levels, closed = {{}}, {{}}
+local folded = false
+for line = 1, vim.api.nvim_buf_line_count(0) do
+  local level = vim.fn.foldlevel(line)
+  folded = folded or level > 0
+  levels[#levels + 1] = level
+  if vim.fn.foldclosed(line) == line then
+    closed[#closed + 1] = line .. "-" .. vim.fn.foldclosedend(line)
+  end
+end
 local snapshot = {{
+  folds = folded and (table.concat(levels) .. " [" .. table.concat(closed, " ") .. "]") or "",
   lines = vim.api.nvim_buf_get_lines(0, 0, -1, false),
   cursor_line = pos[1] - 1,
   cursor_col = vim.fn.charcol(".") - 1,
@@ -2142,7 +2281,14 @@ fn snapshot_from_neovim_json(line: &str) -> Result<EditorSnapshot, String> {
         .and_then(|mode| mode.as_str())
         .ok_or_else(|| format!("nvim snapshot missing mode: {line}"))?;
 
+    let folds = value
+        .get("folds")
+        .and_then(|folds| folds.as_str())
+        .ok_or_else(|| format!("nvim snapshot missing folds: {line}"))?
+        .to_string();
+
     Ok(EditorSnapshot {
+        folds,
         lines,
         cursor_line,
         cursor_col,
@@ -2247,6 +2393,7 @@ mod tests {
         assert_eq!(
             snapshot,
             EditorSnapshot {
+                folds: String::new(),
                 lines: vec!["alpha".to_string(), "eta".to_string()],
                 cursor_line: 1,
                 cursor_col: 0,
@@ -2264,6 +2411,7 @@ mod tests {
             keys: "l",
         };
         let nevi = EditorSnapshot {
+            folds: String::new(),
             lines: vec!["abc".to_string()],
             cursor_line: 0,
             cursor_col: 1,
@@ -2271,6 +2419,7 @@ mod tests {
             mode: "normal".to_string(),
         };
         let nvim = EditorSnapshot {
+            folds: String::new(),
             lines: vec!["abc".to_string()],
             cursor_line: 0,
             cursor_col: 2,
@@ -2319,7 +2468,7 @@ mod tests {
     #[test]
     fn neovim_snapshot_parses_viewport_top() {
         let snapshot = snapshot_from_neovim_json(
-            r#"{"lines":["alpha"],"cursor_line":0,"cursor_col":0,"viewport_top":4,"mode":"n"}"#,
+            r#"{"lines":["alpha"],"cursor_line":0,"cursor_col":0,"viewport_top":4,"mode":"n","folds":""}"#,
         )
         .expect("parse snapshot");
 
@@ -2423,6 +2572,7 @@ mod tests {
             keys: "A!<Esc>",
         };
         let nevi = EditorSnapshot {
+            folds: String::new(),
             lines: vec!["before!".to_string()],
             cursor_line: 0,
             cursor_col: 6,
@@ -2430,6 +2580,7 @@ mod tests {
             mode: "normal".to_string(),
         };
         let nvim = EditorSnapshot {
+            folds: String::new(),
             lines: vec!["before".to_string()],
             cursor_line: 0,
             cursor_col: 5,

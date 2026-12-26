@@ -86,6 +86,10 @@ pub struct UiColors {
     pub line_number: Color,
     pub line_number_active: Color,
 
+    /// The row of a closed fold (Vim's `Folded`).
+    pub folded_fg: Color,
+    pub folded_bg: Color,
+
     // Status line
     pub statusline_bg: Color,
     pub statusline_fg: Color,
@@ -275,6 +279,13 @@ impl Theme {
                 },
                 line_number: gray,
                 line_number_active: fg,
+
+                folded_fg: fg,
+                folded_bg: Color::Rgb {
+                    r: 44,
+                    g: 49,
+                    b: 60,
+                },
 
                 statusline_bg: bg_dark,
                 statusline_fg: fg,
@@ -686,6 +697,7 @@ mod tests {
             assert_eq!(clear.cursor_line, solid.cursor_line, "{name}");
             assert_eq!(clear.selection, solid.selection, "{name}");
             assert_eq!(clear.visual_bg, solid.visual_bg, "{name}");
+            assert_eq!(clear.folded_bg, solid.folded_bg, "{name}");
             assert_eq!(
                 clear.statusline_section_bg, solid.statusline_section_bg,
                 "{name}"

@@ -1,6 +1,7 @@
 //! Vim's text cursor and the word and sentence motions the text objects are
 //! built on, ported from Neovim's textobject.c.
 
+use crate::editor::ClosedFolds;
 use crate::editor::{Buffer, Mode};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -97,6 +98,8 @@ pub(crate) struct Walker<'a> {
     pub linewise: bool,
     /// Vim's `CA_NO_ADJ_OP_END`: an exclusive end stays in column 0.
     pub keep_end: bool,
+    /// The closed folds that word and paragraph motions step over.
+    pub folds: ClosedFolds,
 }
 
 impl<'a> Walker<'a> {
@@ -110,6 +113,7 @@ impl<'a> Walker<'a> {
             inclusive: false,
             linewise: false,
             keep_end: false,
+            folds: ClosedFolds::default(),
         }
     }
 
@@ -284,6 +288,7 @@ impl<'a> Walker<'a> {
     /// when the buffer ends first.
     pub fn fwd_word(&mut self, big: bool, count: usize, stop_at_line_end: bool) -> bool {
         for remaining in (0..count).rev() {
+            self.leave_fold_forward();
             let class = self.class(big);
             let last_line = self.cursor.line + 1 == self.line_count();
             let stops = stop_at_line_end && remaining == 0;
@@ -316,6 +321,12 @@ impl<'a> Walker<'a> {
     /// of a word uses up the first count where it is.
     pub fn bck_word(&mut self, big: bool, count: usize, mut stop: bool) -> bool {
         for _ in 0..count {
+            if let Some((first, _)) = self.folds.containing(self.cursor.line) {
+                self.cursor = Pos {
+                    line: first,
+                    col: 0,
+                };
+            }
             let class = self.class(big);
             if self.dec_cursor() == -1 {
                 return false;
@@ -354,6 +365,7 @@ impl<'a> Walker<'a> {
         stop_on_empty: bool,
     ) -> bool {
         for _ in 0..count {
+            self.leave_fold_forward();
             let class = self.class(big);
             if self.inc_cursor() == -1 {
                 return false;
@@ -420,6 +432,16 @@ impl<'a> Walker<'a> {
             }
         }
         true
+    }
+
+    /// A word motion out of a closed fold starts at its last character.
+    fn leave_fold_forward(&mut self) {
+        if let Some((_, last)) = self.folds.containing(self.cursor.line) {
+            self.cursor = Pos {
+                line: last,
+                col: self.len(last).saturating_sub(1),
+            };
+        }
     }
 
     fn on_empty_line(&self) -> bool {

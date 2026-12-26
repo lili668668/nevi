@@ -1,6 +1,6 @@
 use super::FindCharType;
 use crate::editor::text_object::{NUL, Pos, Walker};
-use crate::editor::{Buffer, Mode};
+use crate::editor::{Buffer, ClosedFolds, Mode};
 
 /// Represents a motion that can move the cursor
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +93,11 @@ pub enum Motion {
     // src/method_motion.rs for the deliberate Vim deviation)
     Method(crate::method_motion::MethodBoundary),
 
+    NextFold,     // zj
+    PreviousFold, // zk
+    FoldStart,    // [z
+    FoldEnd,      // ]z
+
     // go - go to the [count]'th byte of the buffer (1-based, default 1)
     GoToByte,
 
@@ -123,6 +128,8 @@ impl Motion {
                 | Motion::ScreenTop
                 | Motion::ScreenMiddle
                 | Motion::ScreenBottom
+                | Motion::NextFold
+                | Motion::PreviousFold
                 | Motion::SearchMatch { linewise: true, .. }
         )
     }
@@ -189,11 +196,13 @@ pub(crate) fn motion_end(
     count: usize,
     text_rows: usize,
     motion_use: MotionUse,
+    folds: &ClosedFolds,
 ) -> Option<MotionEnd> {
     let count = count.max(1);
     let operate = motion_use == MotionUse::Operate;
     let start = Pos { line, col };
     let mut walker = Walker::new(buffer, start, None, Mode::Normal);
+    walker.folds = folds.clone();
     let big = matches!(
         motion,
         Motion::BigWordForward
@@ -273,7 +282,7 @@ pub(crate) fn motion_end(
             });
         }
         _ => {
-            let (line, col) = fixed_target(buffer, motion, line, col, count, text_rows)?;
+            let (line, col) = fixed_target(buffer, motion, line, col, count, text_rows, folds)?;
             return Some(MotionEnd {
                 line,
                 col,
@@ -316,6 +325,9 @@ fn find_paragraph(
             passed_text |= walker.len(current) > 0;
             if moved && passed_text && walker.starts_block(current, boundary, also_close) {
                 break;
+            }
+            if !moved && let Some((first, last)) = walker.folds.containing(current) {
+                current = if forward { last.min(last_line) } else { first };
             }
             let next = if forward {
                 (current < last_line).then(|| current + 1)
@@ -360,16 +372,29 @@ pub fn apply_motion(
     count: usize,
     text_rows: usize,
 ) -> Option<(usize, usize)> {
-    motion_end(buffer, motion, line, col, count, text_rows, MotionUse::Move)
-        .map(|end| (end.line, end.col))
+    let folds = ClosedFolds::default();
+    motion_end(
+        buffer,
+        motion,
+        line,
+        col,
+        count,
+        text_rows,
+        MotionUse::Move,
+        &folds,
+    )
+    .map(|end| (end.line, end.col))
 }
 
 /// The line `$` and `g_` go to: `count - 1` lines down, as far as the buffer
 /// goes. A count asking to go down from the last line fails.
-fn line_of_count(buffer: &Buffer, line: usize, count: usize) -> Option<usize> {
+fn line_of_count(buffer: &Buffer, line: usize, count: usize, folds: &ClosedFolds) -> Option<usize> {
     let last_line = last_addressable_line(buffer);
-    let down = count.saturating_sub(1);
-    (down == 0 || line < last_line).then(|| line.saturating_add(down).min(last_line))
+    match count.saturating_sub(1) {
+        0 => Some(line),
+        _ if folds.end(line) >= last_line => None,
+        down => Some(folds.down(line, down, last_line)),
+    }
 }
 
 /// The motions that end in the same place whatever they are for.
@@ -380,6 +405,7 @@ fn fixed_target(
     col: usize,
     count: usize,
     text_rows: usize,
+    folds: &ClosedFolds,
 ) -> Option<(usize, usize)> {
     match motion {
         Motion::Left => Some((line, col.saturating_sub(count))),
@@ -390,20 +416,14 @@ fn fixed_target(
             Some((line, new_col))
         }
 
-        Motion::Up => Some((line.saturating_sub(count), col)),
+        Motion::Up => Some((folds.up(line, count), col)),
 
-        Motion::Down => {
-            let max_line = last_addressable_line(buffer);
-            let new_line = (line + count).min(max_line);
-            Some((new_line, col))
-        }
+        Motion::Down => Some((folds.down(line, count, last_addressable_line(buffer)), col)),
 
-        Motion::DisplayLineUp => Some((line.saturating_sub(count), col)),
+        Motion::DisplayLineUp => Some((folds.up(line, count), col)),
 
         Motion::DisplayLineDown => {
-            let max_line = last_addressable_line(buffer);
-            let new_line = (line + count).min(max_line);
-            Some((new_line, col))
+            Some((folds.down(line, count, last_addressable_line(buffer)), col))
         }
 
         Motion::DisplayLineStart => Some((line, 0)),
@@ -428,10 +448,13 @@ fn fixed_target(
         Motion::LinewiseFirstNonBlank => {
             let advance = count.saturating_sub(1);
             let last_line = last_addressable_line(buffer);
-            if advance > 0 && line == last_line {
+            if advance > 0 && folds.end(line) >= last_line {
                 return None;
             }
-            let target = line.saturating_add(advance).min(last_line);
+            let target = match advance {
+                0 => line,
+                _ => folds.down(line, advance, last_line),
+            };
             let len = buffer.line_len(target);
             // :help _ skips spaces and tabs, landing on the last character
             // of a line that contains only blanks.
@@ -442,18 +465,20 @@ fn fixed_target(
         }
 
         Motion::LineEnd => {
-            let target_line = line_of_count(buffer, line, count)?;
+            let target_line = line_of_count(buffer, line, count, folds)?;
             let line_len = buffer.line_len(target_line);
             Some((target_line, line_len.saturating_sub(1)))
         }
 
         Motion::LastNonBlank => {
             // Like $, a count moves [count-1] lines downward first (Vim g_).
-            let target_line = line_of_count(buffer, line, count)?;
+            let target_line = line_of_count(buffer, line, count, folds)?;
             Some((target_line, find_last_non_blank(buffer, target_line)))
         }
 
         Motion::ToColumn | Motion::MiddleOfLine => None,
+
+        Motion::NextFold | Motion::PreviousFold | Motion::FoldStart | Motion::FoldEnd => None,
 
         Motion::DisplayLineMiddle => {
             // Screen-aware handling lives in Editor::apply_motion; operator
@@ -482,14 +507,13 @@ fn fixed_target(
         Motion::UnmatchedCloseParen => find_unmatched_forward(buffer, line, col, '(', ')', count),
 
         Motion::NextLineFirstNonBlank => {
-            let max_line = last_addressable_line(buffer);
-            let target_line = (line + count).min(max_line);
+            let target_line = folds.down(line, count, last_addressable_line(buffer));
             let first_non_blank = find_first_non_blank(buffer, target_line);
             Some((target_line, first_non_blank))
         }
 
         Motion::PrevLineFirstNonBlank => {
-            let target_line = line.saturating_sub(count);
+            let target_line = folds.up(line, count);
             let first_non_blank = find_first_non_blank(buffer, target_line);
             Some((target_line, first_non_blank))
         }
@@ -516,29 +540,19 @@ fn fixed_target(
             Some((target_line, col))
         }
 
-        Motion::HalfPageDown => {
-            let half = text_rows / 2;
-            let max_line = last_addressable_line(buffer);
-            let new_line = (line + half * count).min(max_line);
-            Some((new_line, col))
-        }
+        Motion::HalfPageDown => Some((
+            folds.down(line, text_rows / 2 * count, last_addressable_line(buffer)),
+            col,
+        )),
 
-        Motion::HalfPageUp => {
-            let half = text_rows / 2;
-            let new_line = line.saturating_sub(half * count);
-            Some((new_line, col))
-        }
+        Motion::HalfPageUp => Some((folds.up(line, text_rows / 2 * count), col)),
 
-        Motion::PageDown => {
-            let max_line = last_addressable_line(buffer);
-            let new_line = (line + text_rows * count).min(max_line);
-            Some((new_line, col))
-        }
+        Motion::PageDown => Some((
+            folds.down(line, text_rows * count, last_addressable_line(buffer)),
+            col,
+        )),
 
-        Motion::PageUp => {
-            let new_line = line.saturating_sub(text_rows * count);
-            Some((new_line, col))
-        }
+        Motion::PageUp => Some((folds.up(line, text_rows * count), col)),
 
         Motion::FindChar(target) => find_char(
             buffer,

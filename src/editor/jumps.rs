@@ -26,6 +26,10 @@ pub(super) fn is_jump_motion(motion: Motion) -> bool {
             | Motion::SectionEndForward
             | Motion::SectionEndBackward
             | Motion::MatchingBracket
+            | Motion::NextFold
+            | Motion::PreviousFold
+            | Motion::FoldStart
+            | Motion::FoldEnd
     )
 }
 

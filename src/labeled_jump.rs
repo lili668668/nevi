@@ -296,12 +296,18 @@ impl Editor {
         let line_count = buffer.addressable_line_count();
         let wrap = self.settings.editor.wrap;
         let wrap_width = self.settings.editor.wrap_width.resolve(text_width);
-        let mut line_idx = self.viewport_offset;
+        let folds = self.pane_closed_folds(pane);
+        let mut line_idx = folds.start(self.viewport_offset);
 
         while visible.len() < rows && line_idx < line_count {
             let Some(line) = buffer.line(line_idx) else {
                 break;
             };
+            if let Some((_, last)) = folds.containing(line_idx) {
+                visible.push(VisibleRow::new(line, line_idx, 0, 0, 0));
+                line_idx = last + 1;
+                continue;
+            }
             if wrap {
                 let segments = crate::terminal::calculate_wrap_segments(
                     &line.to_string(),

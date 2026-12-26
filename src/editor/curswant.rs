@@ -56,6 +56,8 @@ impl Editor {
         })
     }
 
+    /// The column vertical motions aim for. Taken anew in a closed fold it is
+    /// the first one, where Vim shows the cursor of a folded line.
     pub(super) fn curswant(&self) -> usize {
         match self.desired_col {
             Some(desired)
@@ -66,6 +68,7 @@ impl Editor {
             {
                 desired.goal
             }
+            _ if self.closed_folds().containing(self.cursor.line).is_some() => 0,
             _ => self.cursor_screen_column(),
         }
     }
@@ -132,10 +135,12 @@ impl Editor {
     /// `<Up>` and `<Down>` in Insert and Replace mode. False on the first or
     /// last line.
     pub(crate) fn move_line_while_typing(&mut self, down: bool) -> bool {
+        let folds = self.closed_folds();
         let line = if down {
-            Some(self.cursor.line + 1).filter(|&line| line < self.buffer().addressable_line_count())
+            Some(folds.end(self.cursor.line) + 1)
+                .filter(|&line| line < self.buffer().addressable_line_count())
         } else {
-            self.cursor.line.checked_sub(1)
+            folds.start(self.cursor.line).checked_sub(1)
         };
         let Some(line) = line else {
             return false;
@@ -158,6 +163,16 @@ impl Editor {
     ) -> Option<MotionEnd> {
         let Cursor { line, col } = self.cursor;
         let column = match motion {
+            Motion::NextFold | Motion::PreviousFold | Motion::FoldStart | Motion::FoldEnd => {
+                return self
+                    .fold_motion_target(motion, count)
+                    .map(|line| MotionEnd {
+                        line,
+                        col: 0,
+                        inclusive: false,
+                        fails: false,
+                    });
+            }
             Motion::ToColumn => count.saturating_sub(1),
             Motion::MiddleOfLine => {
                 let tab_width = self.get_effective_tab_width();
@@ -177,6 +192,7 @@ impl Editor {
                     count,
                     text_rows,
                     motion_use,
+                    &self.closed_folds(),
                 );
             }
         };

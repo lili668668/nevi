@@ -98,6 +98,7 @@ impl Editor {
             self.mouse.drag = Some(drag);
         }
         self.cursor = endpoint;
+        self.cover_selection_with_folds();
         self.desired_col = None;
         self.sync_active_pane_view();
         changed
@@ -177,10 +178,13 @@ impl Editor {
         {
             self.cursor.line = line;
             self.cursor.col = col;
-            self.desired_col = None;
+            self.desired_col = self
+                .closed_folds()
+                .containing(line)
+                .map(|_| self.desired_col_record(self.cursor_screen_column()));
             if self.active_pane < self.panes.len() {
                 self.panes[self.active_pane].cursor = self.cursor;
-                self.panes[self.active_pane].desired_col = None;
+                self.panes[self.active_pane].desired_col = self.desired_col;
             }
         }
     }
@@ -240,11 +244,23 @@ impl Editor {
             }
         };
 
+        let folds = self.pane_closed_folds(pane);
         if self.settings.editor.wrap {
             let wrap_width = self.settings.editor.wrap_width.resolve(text_width);
-            let mut line = pane.viewport_offset.min(last_line);
+            let mut line = folds.start(pane.viewport_offset.min(last_line));
             let mut rows_left = row;
             loop {
+                if let Some((first, last)) = folds.containing(line) {
+                    if rows_left == 0 || last >= last_line {
+                        let text = line_text(first);
+                        let segments = Self::display_line_segments(&text, wrap_width, tab_width);
+                        let col = position_in_segment(&text, *segments.first()?, cell);
+                        return Some((first, col));
+                    }
+                    rows_left -= 1;
+                    line = last + 1;
+                    continue;
+                }
                 let text = line_text(line);
                 let segments = Self::display_line_segments(&text, wrap_width, tab_width);
                 if rows_left < segments.len() {
@@ -261,7 +277,8 @@ impl Editor {
                 line += 1;
             }
         } else {
-            let line = pane.viewport_offset.saturating_add(row).min(last_line);
+            let top = folds.row_of(pane.viewport_offset);
+            let line = folds.line_at_row(top.saturating_add(row)).min(last_line);
             let text = line_text(line);
             let segment = DisplayLineSegment {
                 start_col: 0,

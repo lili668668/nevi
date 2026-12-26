@@ -311,6 +311,84 @@ fn run_keys(text: &str, keys: &[FuzzKey]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{ALPHABET, Rng, SEQUENCE_LEN, TEXTS, plain, run_keys, run_seeds, shifted};
+    use crate::editor::Editor;
+    use crate::input::key_notation::parse_key_sequence;
+    use crate::terminal::{Terminal, handle_key};
+    use crossterm::event::KeyEvent;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    /// The fold keys, and enough ways to make folds that they meet some.
+    const FOLD_KEYS: &[&str] = &[
+        "zfj", "zf2j", "zfk", "zfap", "zfG", "3zF", "zF", "zf", "zd", "zD", "zE", "zo", "zO", "zc",
+        "zC", "za", "zA", "zv", "zx", "zX", "zm", "zM", "zr", "zR", "zn", "zN", "zi", "zj", "zk",
+        "[z", "]z",
+    ];
+
+    /// One random walk over fold keys and the others, drawing the screen
+    /// after each step.
+    fn run_fold_sequence(seed: u64) -> Result<(), String> {
+        let mut rng = Rng::new(seed);
+        let text = TEXTS[(seed % TEXTS.len() as u64) as usize].repeat(4);
+
+        let mut desc = String::new();
+        let steps: Vec<Vec<KeyEvent>> = (0..SEQUENCE_LEN * 2)
+            .map(|_| {
+                if rng.next().is_multiple_of(3) {
+                    let keys = rng.pick(FOLD_KEYS);
+                    desc.push_str(keys);
+                    parse_key_sequence(keys).expect("fold keys parse")
+                } else {
+                    let key = rng.pick(ALPHABET);
+                    desc.push_str(key.desc);
+                    vec![KeyEvent::new(key.code, key.modifiers)]
+                }
+            })
+            .collect();
+
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            let mut editor = Editor::default();
+            editor.replay.limit_replayed_keys(super::REPLAYED_KEYS);
+            editor.settings.editor.wrap = seed % 4 < 2;
+            editor.set_size(40, 12);
+            editor.replace_buffer_content(&text);
+            let mut terminal = Terminal::new_for_test(Box::new(std::io::sink()));
+            for step in &steps {
+                for key in step {
+                    handle_key(&mut editor, *key);
+                }
+                terminal.render(&editor).expect("render into a sink");
+            }
+            editor
+        }));
+        let editor = outcome.map_err(|_| format!("panicked (seed {seed}): {desc}"))?;
+
+        let max_line = editor.buffer().addressable_line_count().saturating_sub(1);
+        let folds = editor.closed_folds();
+        let checks = [
+            ("cursor line", editor.cursor.line),
+            ("viewport", editor.viewport_offset),
+            ("end of a closed fold", folds.end(max_line)),
+        ];
+        match checks.into_iter().find(|(_, line)| *line > max_line) {
+            Some((what, line)) => Err(format!(
+                "{what} {line} > last line {max_line} (seed {seed}): {desc}"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    #[test]
+    fn fuzz_fold_key_sequences_smoke() {
+        let failures: Vec<String> = (0..96)
+            .filter_map(|seed| run_fold_sequence(seed).err())
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} fuzz failure(s):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
 
     /// Greedy delta-debugging for failing seeds. Usage:
     /// `NEVI_FUZZ_MINIMIZE=2230,11672 cargo test fuzz_minimize -- --ignored --nocapture`

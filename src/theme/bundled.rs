@@ -146,6 +146,38 @@ mod tests {
         }
     }
 
+    /// The WCAG 2 contrast ratio of two colors.
+    fn contrast(first: Color, second: Color) -> f64 {
+        let luminance = |color| {
+            let Color::Rgb { r, g, b } = color else {
+                panic!("not an RGB color: {color:?}");
+            };
+            let channel = |value: u8| {
+                let value = f64::from(value) / 255.0;
+                match value <= 0.03928 {
+                    true => value / 12.92,
+                    false => ((value + 0.055) / 1.055).powf(2.4),
+                }
+            };
+            0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+        };
+        let (first, second): (f64, f64) = (luminance(first), luminance(second));
+        (first.max(second) + 0.05) / (first.min(second) + 0.05)
+    }
+
+    #[test]
+    fn a_closed_fold_is_readable_and_stands_out_in_every_bundled_theme() {
+        for theme in get_bundled_themes() {
+            let ratio = contrast(theme.ui.folded_fg, theme.ui.folded_bg);
+            assert!(ratio >= 3.0, "theme {}: {ratio:.2}", theme.name);
+            assert_ne!(
+                theme.ui.folded_bg, theme.ui.background,
+                "theme {}",
+                theme.name
+            );
+        }
+    }
+
     #[test]
     fn every_bundled_theme_gives_the_current_search_match_its_own_color() {
         for theme in get_bundled_themes() {

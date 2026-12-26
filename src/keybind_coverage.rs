@@ -1867,6 +1867,132 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Same as CTRL-V",
         "ctrl-q in visual mode turns the selection into a block",
     ),
+    vim_oracle(
+        "zf{motion}",
+        "Fold the lines of a motion",
+        "zf with j folds two lines and closes them",
+    ),
+    vim_oracle(
+        "zF",
+        "Fold n lines",
+        "zF folds the current line and shows it open",
+    ),
+    vim_oracle(
+        "zd",
+        "Delete the fold at the cursor",
+        "zd deletes the closed fold under the cursor",
+    ),
+    vim_oracle(
+        "zD",
+        "Delete the folds at the cursor",
+        "zD deletes the nest under the cursor",
+    ),
+    vim_oracle(
+        "zE",
+        "Delete every fold in the window",
+        "zE deletes every fold",
+    ),
+    vim_oracle("zo", "Open a fold", "zo opens one level"),
+    vim_oracle(
+        "zO",
+        "Open every level of a fold",
+        "zO opens everything under the cursor",
+    ),
+    vim_oracle("zc", "Close a fold", "zc closes the deepest open fold"),
+    vim_oracle(
+        "zC",
+        "Close every level of a fold",
+        "zC closes all folds under the cursor",
+    ),
+    vim_oracle("za", "Open or close a fold", "za opens a closed fold"),
+    vim_oracle(
+        "zA",
+        "Open or close every level of a fold",
+        "zA opens recursively",
+    ),
+    vim_oracle(
+        "zv",
+        "Open folds to show the cursor line",
+        "zv opens just enough for the cursor line",
+    ),
+    vim_oracle(
+        "zx",
+        "Apply the fold level again and show the cursor line",
+        "zx applies foldlevel again and shows the cursor line",
+    ),
+    vim_oracle(
+        "zX",
+        "Apply the fold level again",
+        "zX applies foldlevel again",
+    ),
+    vim_oracle("zm", "Fold more", "zm closes one level of all folds"),
+    vim_oracle("zM", "Close all folds", "zM closes every fold"),
+    vim_oracle("zr", "Fold less", "zr opens one level of all folds"),
+    vim_oracle("zR", "Open all folds", "zR opens every fold"),
+    vim_oracle("zn", "Turn folding off", "zn opens all folds"),
+    vim_oracle("zN", "Turn folding on", "zN brings them back"),
+    vim_oracle("zi", "Turn folding on or off", "zi once shows everything"),
+    vim_oracle("zj", "Move to the next fold", "zj goes to the next fold"),
+    vim_oracle(
+        "zk",
+        "Move to the previous fold",
+        "zk goes to the end of the previous fold",
+    ),
+    vim_oracle(
+        "[z",
+        "Move to the start of the open fold",
+        "bracket z goes to the start of the fold",
+    ),
+    vim_oracle(
+        "]z",
+        "Move to the end of the open fold",
+        "closing bracket z goes to the end",
+    ),
+    visual_oracle(
+        "zf",
+        "Fold the selected lines",
+        "visual zf folds the selected lines",
+    ),
+    visual_oracle(
+        "zo",
+        "Open the folds of the selection",
+        "visual zo opens one level of the selected folds",
+    ),
+    visual_oracle(
+        "zO",
+        "Open every level in the selection",
+        "visual zO opens every level of the selected folds",
+    ),
+    visual_oracle(
+        "zc",
+        "Close the folds of the selection",
+        "visual zc closes one level",
+    ),
+    visual_oracle(
+        "zC",
+        "Close every level in the selection",
+        "visual zC closes every level",
+    ),
+    visual_oracle(
+        "za",
+        "Open or close the fold at the cursor",
+        "visual za acts on the cursor line",
+    ),
+    visual_oracle(
+        "zA",
+        "Open or close every level at the cursor",
+        "visual zA acts on the cursor line",
+    ),
+    visual_oracle(
+        "zd",
+        "Delete the folds of the selection",
+        "visual zd deletes one level of the selected folds",
+    ),
+    visual_oracle(
+        "zD",
+        "Delete every fold in the selection",
+        "visual zD deletes the selected nests",
+    ),
 ];
 
 const fn vim_oracle(

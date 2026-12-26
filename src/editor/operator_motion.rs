@@ -146,22 +146,17 @@ impl Editor {
                     .min(buffer.line_len(target.line).saturating_sub(1)),
             };
             let target = Pos { col, ..target };
-            return Some(walker.operator_region(
-                cursor.min(target),
-                cursor.max(target),
-                false,
-                true,
-                false,
-            ));
+            let (start, end, _) =
+                self.cover_folds(cursor.min(target), cursor.max(target), false, true);
+            return Some(walker.operator_region(start, end, false, true, false));
         }
 
-        Some(walker.operator_region(
-            cursor.min(target),
-            cursor.max(target),
-            inclusive,
-            false,
-            false,
-        ))
+        let (mut start, mut end) = (cursor.min(target), cursor.max(target));
+        let mut inclusive = inclusive;
+        if target > cursor {
+            (start, end, inclusive) = self.cover_folds(start, end, inclusive, false);
+        }
+        Some(walker.operator_region(start, end, inclusive, false, false))
     }
 
     /// The last position inside `start..end`, or None if it is empty.
@@ -296,7 +291,8 @@ impl Editor {
             | Operator::Filter
             | Operator::Case(_)
             | Operator::Comment
-            | Operator::Format { .. } => {}
+            | Operator::Format { .. }
+            | Operator::Fold => {}
         }
     }
 
@@ -324,6 +320,7 @@ impl Editor {
             Operator::Case(case) => self.case_motion(case, motion, count),
             Operator::Comment => self.toggle_comment_motion(motion, count),
             Operator::Format { keep_cursor } => self.format_motion(motion, count, keep_cursor),
+            Operator::Fold => self.fold_motion(motion, count),
         }
     }
 
@@ -347,9 +344,22 @@ impl Editor {
             self.fail_command();
             return;
         }
-        if !matches!(op, Operator::Yank | Operator::Filter) {
+        if !matches!(op, Operator::Yank | Operator::Filter | Operator::Fold) {
             self.dot_repeat.mark_operator();
         }
+        let folds = self.closed_folds();
+        let count = if folds.is_empty() {
+            count
+        } else {
+            let first = folds.start(self.cursor.line);
+            let down = folds.down(
+                self.cursor.line,
+                count.saturating_sub(1),
+                last_addressable_line(self.buffer()),
+            );
+            self.move_within_fold(first);
+            folds.end(down) - first + 1
+        };
         let given_col = self.cursor.col;
         if matches!(
             op,
@@ -377,6 +387,20 @@ impl Editor {
             Operator::Format { keep_cursor } => {
                 self.format_counted_lines(count, given_col, keep_cursor)
             }
+            Operator::Fold => {
+                let last = (self.cursor.line + count - 1).min(last_addressable_line(self.buffer()));
+                self.create_fold(self.cursor.line, last);
+                self.scroll_to_cursor();
+            }
+        }
+    }
+
+    /// `zf{motion}`.
+    fn fold_motion(&mut self, motion: Motion, count: usize) {
+        self.folds_mut().set_enabled(true);
+        if let Some(region) = self.motion_region(motion, count) {
+            self.create_fold(region.start.line, region.end.line);
+            self.move_to(region.start.line, region.start.col);
         }
     }
 
@@ -473,17 +497,18 @@ impl Editor {
         };
         let region = match word_end {
             Some((line, col)) => {
-                let start = Pos {
+                let cursor = Pos {
                     line: self.cursor.line,
                     col: self.cursor.col,
                 };
-                Walker::new(self.buffer(), start, None, self.mode).operator_region(
-                    start,
-                    Pos { line, col },
-                    true,
-                    false,
-                    false,
-                )
+                let target = Pos { line, col };
+                let (start, end, _) = if target > cursor {
+                    self.cover_folds(cursor, target, true, false)
+                } else {
+                    (cursor, target, true)
+                };
+                Walker::new(self.buffer(), start, None, self.mode)
+                    .operator_region(start, end, true, false, false)
             }
             None => {
                 let Some(region) = self.motion_region(motion, count) else {
@@ -593,6 +618,7 @@ impl Editor {
     /// `dd`, `cc`, `yy`, `>>`, `guu` and the like fail when a count would go
     /// below the last line from the last line.
     pub fn line_count_fails(&self, count: usize) -> bool {
-        count > 1 && self.cursor.line >= last_addressable_line(self.buffer())
+        count > 1
+            && self.closed_folds().end(self.cursor.line) >= last_addressable_line(self.buffer())
     }
 }

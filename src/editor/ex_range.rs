@@ -38,13 +38,13 @@ impl Editor {
         let mut resolved = LineRange::one(self.ex_line(), 0);
         let mut given = 0;
         let mut omitted = true;
-        for part in &range.parts {
+        for (index, part) in range.parts.iter().enumerate() {
             resolved.first = resolved.last;
             resolved.last = self.ex_line();
             omitted = false;
             match &part.item {
                 Item::Omitted => omitted = true,
-                Item::Address(steps) => resolved.last = self.resolve_address(steps)?,
+                Item::Address(steps) => resolved.last = self.resolve_address(steps, index > 0)?,
                 Item::WholeFile => {
                     resolved.first = 1;
                     resolved.last = self.last_ex_line();
@@ -72,14 +72,19 @@ impl Editor {
         Ok(resolved)
     }
 
-    /// The line an address stands for, counted from 1.
-    pub(crate) fn resolve_address(&mut self, steps: &[Step]) -> Result<i64, ExError> {
+    /// The line an address stands for, counted from 1. In a `later` one of a
+    /// range, an offset counts from the end of a closed fold.
+    pub(crate) fn resolve_address(&mut self, steps: &[Step], later: bool) -> Result<i64, ExError> {
         let mut line = None;
         for step in steps {
             line = Some(match step {
-                Step::Offset(offset) => line
-                    .unwrap_or_else(|| self.ex_line())
-                    .saturating_add(*offset),
+                Step::Offset(offset) => {
+                    let mut from = line.unwrap_or_else(|| self.ex_line());
+                    if later {
+                        from = self.ex_fold_end(from);
+                    }
+                    from.saturating_add(*offset)
+                }
                 Step::Base(Base::Current) => self.ex_line(),
                 Step::Base(Base::Last) => self.last_ex_line(),
                 Step::Base(Base::Line(number)) => i64::try_from(*number).unwrap_or(i64::MAX / 4),

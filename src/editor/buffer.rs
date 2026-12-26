@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::folds::FoldStore;
+
 /// Unicode scalar values taken from the first line for shebang detection.
 const FIRST_LINE_PREFIX_CHARS: usize = 256;
 
@@ -61,6 +63,8 @@ pub struct Buffer {
     /// Buffer version where pending_edits starts; EDIT_HISTORY_BROKEN after
     /// a bulk replace or queue overflow
     edits_base_version: u64,
+    /// The manual folds of the windows showing it
+    pub(crate) folds: FoldStore,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +87,7 @@ impl Buffer {
             id: next_buffer_id(),
             pending_edits: Vec::new(),
             edits_base_version: 0,
+            folds: FoldStore::default(),
             text: Rope::new(),
             dos_endings: false,
             path: None,
@@ -119,6 +124,7 @@ impl Buffer {
             id: next_buffer_id(),
             pending_edits: Vec::new(),
             edits_base_version: 0,
+            folds: FoldStore::default(),
             dos_endings: Self::starts_with_crlf_line(&text),
             text,
             path: Some(path),
@@ -139,6 +145,7 @@ impl Buffer {
             id: next_buffer_id(),
             pending_edits: Vec::new(),
             edits_base_version: 0,
+            folds: FoldStore::default(),
             text: Rope::from_str(content),
             dos_endings: false,
             path: None,
@@ -163,6 +170,7 @@ impl Buffer {
             id: next_buffer_id(),
             pending_edits: Vec::new(),
             edits_base_version: 0,
+            folds: FoldStore::default(),
             text: Rope::from_str(content),
             dos_endings: false,
             path: None,
@@ -279,6 +287,7 @@ impl Buffer {
             Self::fix_missing_final_newline(&mut self.text);
             self.dos_endings = Self::starts_with_crlf_line(&self.text);
             self.break_edit_history();
+            self.folds.clear();
             self.last_mtime = std::fs::metadata(&path)
                 .ok()
                 .and_then(|m| m.modified().ok());

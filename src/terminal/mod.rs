@@ -41,6 +41,8 @@ macro_rules! terminal_print {
     }};
 }
 
+mod folds;
+
 const THEME_PICKER_TITLE: &str = " Themes ";
 const THEME_PICKER_ROWS: usize = 10;
 
@@ -120,6 +122,7 @@ use crate::lsp::types::{CompletionKind, Diagnostic, DiagnosticSeverity, Diagnost
 use crate::replay::{play_macro, refuse_record_key, repeat_last_change};
 use crate::screen_column;
 use crate::syntax::{HighlightSpan, SyntaxStyle};
+use folds::FoldRow;
 
 /// Events from the terminal that the editor cares about
 pub enum EditorEvent {
@@ -1062,6 +1065,42 @@ fn fade_toward(color: Color, bg: Color, keep: f32) -> Color {
     }
 }
 
+/// Whether any of `diagnostics` is an error, a warning, information or a hint
+/// that shows in the gutter.
+fn severity_flags(diagnostics: &[&Diagnostic]) -> (bool, bool, bool, bool) {
+    let (mut error, mut warning, mut info, mut hint) = (false, false, false, false);
+    for diagnostic in diagnostics {
+        match diagnostic.severity {
+            DiagnosticSeverity::Error => error = true,
+            DiagnosticSeverity::Warning => warning = true,
+            DiagnosticSeverity::Information => info = true,
+            DiagnosticSeverity::Hint => hint |= !diagnostic.drawn_by_tags_alone(),
+        }
+    }
+    (error, warning, info, hint)
+}
+
+/// The color of a line number: error, then warning, information and hint.
+fn line_number_color(
+    theme: &crate::theme::Theme,
+    (error, warning, info, hint): (bool, bool, bool, bool),
+    on_cursor: bool,
+) -> Color {
+    if error {
+        theme.diagnostic.error
+    } else if warning {
+        theme.diagnostic.warning
+    } else if info {
+        theme.diagnostic.info
+    } else if hint {
+        theme.diagnostic.hint
+    } else if on_cursor {
+        theme.ui.line_number_active
+    } else {
+        theme.ui.line_number
+    }
+}
+
 /// Text color for a pane: the theme foreground when focused, faded otherwise.
 fn pane_text_color(theme: &crate::theme::Theme, is_active: bool) -> Color {
     if is_active {
@@ -1573,7 +1612,7 @@ impl Terminal {
     }
 
     #[cfg(test)]
-    fn new_for_test(stdout: Box<dyn Write>) -> Self {
+    pub(crate) fn new_for_test(stdout: Box<dyn Write>) -> Self {
         Self {
             stdout: ChromeWriter(stdout),
             mouse_capture_enabled: false,
@@ -1938,6 +1977,9 @@ impl Terminal {
     }
 
     fn can_partial_render_editor_rows(editor: &Editor, rows: &[usize]) -> bool {
+        if !editor.closed_folds().is_empty() {
+            return false;
+        }
         if rows.is_empty()
             || editor.settings.editor.wrap
             || editor.explorer.visible
@@ -2491,10 +2533,23 @@ impl Terminal {
             None
         };
 
+        let folds = editor.pane_closed_folds(pane);
+        let cursor_row = folds.row_of(pane.cursor.line);
         let mut current_row = 0;
-        let mut file_line = pane.viewport_offset;
+        let mut file_line = folds.start(pane.viewport_offset);
 
         while current_row < pane_height && file_line < line_count {
+            if folds.containing(file_line).is_some() {
+                execute!(
+                    self.stdout,
+                    cursor::MoveTo(rect.x, rect.y + current_row as u16)
+                )?;
+                let fold = FoldRow::of(&folds, file_line, pane, is_active, visual_range);
+                file_line = fold.lines.1 + 1;
+                current_row += 1;
+                self.render_fold_row(editor, pane, is_active, fold)?;
+                continue;
+            }
             let is_cursor_line = is_active && file_line == pane.cursor.line;
 
             // Get line content
@@ -2518,22 +2573,7 @@ impl Terminal {
                 Some(uri) => editor.diagnostics_for_line_cached(file_line, uri),
                 None => Vec::new(),
             };
-            // Compute severity flags in single pass for performance
-            let (has_error, has_warning, has_info, has_hint) = {
-                let mut e = false;
-                let mut w = false;
-                let mut i = false;
-                let mut h = false;
-                for d in &line_diagnostics {
-                    match d.severity {
-                        DiagnosticSeverity::Error => e = true,
-                        DiagnosticSeverity::Warning => w = true,
-                        DiagnosticSeverity::Information => i = true,
-                        DiagnosticSeverity::Hint => h |= !d.drawn_by_tags_alone(),
-                    }
-                }
-                (e, w, i, h)
-            };
+            let (has_error, has_warning, has_info, has_hint) = severity_flags(&line_diagnostics);
 
             let first_visible_segment = if file_line == pane.viewport_offset {
                 pane.h_offset.min(segments.len().saturating_sub(1))
@@ -2591,8 +2631,7 @@ impl Terminal {
                 if show_line_numbers {
                     if segment.is_first {
                         let line_num = if show_relative {
-                            let distance =
-                                (file_line as isize - pane.cursor.line as isize).abs() as usize;
+                            let distance = folds.row_of(file_line).abs_diff(cursor_row);
                             if distance == 0 {
                                 format!("{:>width$} ", file_line + 1, width = line_num_width)
                             } else {
@@ -2602,20 +2641,11 @@ impl Terminal {
                             format!("{:>width$} ", file_line + 1, width = line_num_width)
                         };
 
-                        // Use theme colors for line numbers - priority: error > warning > info > hint
-                        let line_num_color = if has_error {
-                            theme.diagnostic.error
-                        } else if has_warning {
-                            theme.diagnostic.warning
-                        } else if has_info {
-                            theme.diagnostic.info
-                        } else if has_hint {
-                            theme.diagnostic.hint
-                        } else if is_cursor_line {
-                            theme.ui.line_number_active
-                        } else {
-                            theme.ui.line_number
-                        };
+                        let line_num_color = line_number_color(
+                            theme,
+                            (has_error, has_warning, has_info, has_hint),
+                            is_cursor_line,
+                        );
 
                         execute!(self.stdout, SetForegroundColor(line_num_color))?;
                         terminal_print!(self, "{}", line_num);
@@ -2776,10 +2806,20 @@ impl Terminal {
             None
         };
 
+        let folds = editor.pane_closed_folds(pane);
+        let cursor_row = folds.row_of(pane.cursor.line);
+        let top_row = folds.row_of(pane.viewport_offset);
+
         // Render each row in this pane
         for row in 0..pane_height {
             let screen_y = rect.y + row as u16;
-            let file_line = pane.viewport_offset + row;
+            let file_line = folds.line_at_row(top_row + row);
+            if file_line < line_count && folds.containing(file_line).is_some() {
+                execute!(self.stdout, cursor::MoveTo(rect.x, screen_y))?;
+                let fold = FoldRow::of(&folds, file_line, pane, is_active, visual_range);
+                self.render_fold_row(editor, pane, is_active, fold)?;
+                continue;
+            }
             let is_cursor_line = is_active && file_line == pane.cursor.line;
 
             // Move to start of this row in the pane
@@ -2804,22 +2844,8 @@ impl Terminal {
                     Some(uri) => editor.diagnostics_for_line_cached(file_line, uri),
                     None => Vec::new(),
                 };
-                // Compute severity flags in single pass for performance
-                let (has_error, has_warning, has_info, has_hint) = {
-                    let mut e = false;
-                    let mut w = false;
-                    let mut i = false;
-                    let mut h = false;
-                    for d in &line_diagnostics {
-                        match d.severity {
-                            DiagnosticSeverity::Error => e = true,
-                            DiagnosticSeverity::Warning => w = true,
-                            DiagnosticSeverity::Information => i = true,
-                            DiagnosticSeverity::Hint => h |= !d.drawn_by_tags_alone(),
-                        }
-                    }
-                    (e, w, i, h)
-                };
+                let (has_error, has_warning, has_info, has_hint) =
+                    severity_flags(&line_diagnostics);
 
                 // Sign column (git marker + diagnostic glyph)
                 if sign_column_width > 0 {
@@ -2842,8 +2868,7 @@ impl Terminal {
                 if show_line_numbers {
                     let line_num = if show_relative {
                         // Relative to this pane's own cursor, so unfocused splits keep them too
-                        let distance =
-                            (file_line as isize - pane.cursor.line as isize).abs() as usize;
+                        let distance = folds.row_of(file_line).abs_diff(cursor_row);
                         if distance == 0 {
                             format!("{:>width$} ", file_line + 1, width = line_num_width)
                         } else {
@@ -2853,20 +2878,11 @@ impl Terminal {
                         format!("{:>width$} ", file_line + 1, width = line_num_width)
                     };
 
-                    // Use theme colors for line numbers - priority: error > warning > info > hint
-                    let line_num_color = if has_error {
-                        theme.diagnostic.error
-                    } else if has_warning {
-                        theme.diagnostic.warning
-                    } else if has_info {
-                        theme.diagnostic.info
-                    } else if has_hint {
-                        theme.diagnostic.hint
-                    } else if is_cursor_line {
-                        theme.ui.line_number_active
-                    } else {
-                        theme.ui.line_number
-                    };
+                    let line_num_color = line_number_color(
+                        theme,
+                        (has_error, has_warning, has_info, has_hint),
+                        is_cursor_line,
+                    );
 
                     execute!(self.stdout, SetForegroundColor(line_num_color))?;
                     terminal_print!(self, "{}", line_num);
@@ -3539,6 +3555,16 @@ impl Terminal {
         let wrap_enabled = editor.settings.editor.wrap;
         let wrap_width = editor.settings.editor.wrap_width;
         let tab_width = editor.get_effective_tab_width();
+        let folds = editor.pane_closed_folds(active_pane);
+        if folds.containing(line).is_some() && !wrap_enabled {
+            let row = folds
+                .row_of(line)
+                .saturating_sub(folds.row_of(active_pane.viewport_offset));
+            return (
+                active_pane.rect.x + gutter_width as u16,
+                active_pane.rect.y + row as u16,
+            );
+        }
 
         let (cursor_row, cursor_col) = if wrap_enabled {
             // Calculate visual position with wrapping
@@ -3548,24 +3574,31 @@ impl Terminal {
 
             // Count visual rows from viewport_offset to cursor line
             let mut visual_row = 0;
-            for line_idx in active_pane.viewport_offset..line {
-                if line_idx < buffer.len_lines() {
-                    let line_content = buffer
-                        .line(line_idx)
-                        .map(|l| l.to_string())
-                        .unwrap_or_default();
-                    let segments = calculate_wrap_segments(
-                        &line_content,
-                        effective_wrap_width,
-                        true,
-                        tab_width,
-                    );
-                    if line_idx == active_pane.viewport_offset {
-                        visual_row += segments.len().saturating_sub(active_pane.h_offset);
-                    } else {
-                        visual_row += segments.len();
-                    }
+            let mut line_idx = folds.start(active_pane.viewport_offset);
+            while line_idx < folds.start(line) && line_idx < buffer.len_lines() {
+                if let Some((_, last)) = folds.containing(line_idx) {
+                    visual_row += 1;
+                    line_idx = last + 1;
+                    continue;
                 }
+                let line_content = buffer
+                    .line(line_idx)
+                    .map(|l| l.to_string())
+                    .unwrap_or_default();
+                let segments =
+                    calculate_wrap_segments(&line_content, effective_wrap_width, true, tab_width);
+                if line_idx == active_pane.viewport_offset {
+                    visual_row += segments.len().saturating_sub(active_pane.h_offset);
+                } else {
+                    visual_row += segments.len();
+                }
+                line_idx += 1;
+            }
+            if folds.containing(line).is_some() {
+                return (
+                    active_pane.rect.x + gutter_width as u16,
+                    active_pane.rect.y + visual_row as u16,
+                );
             }
 
             // Now find which segment of the cursor line contains the cursor column
@@ -3633,7 +3666,9 @@ impl Terminal {
             (cursor_visual_row, col)
         } else {
             // No wrap: one buffer line per row, column adjusted for horizontal scroll
-            let cursor_row = line.saturating_sub(active_pane.viewport_offset);
+            let cursor_row = folds
+                .row_of(line)
+                .saturating_sub(folds.row_of(active_pane.viewport_offset));
             let display_col = editor
                 .buffer()
                 .line(line)
@@ -3655,7 +3690,10 @@ impl Terminal {
 
     fn cursor_screen_cell(editor: &Editor) -> (u16, u16) {
         let (x, y) = Self::screen_cell_for(editor, editor.cursor.line, editor.cursor.col);
-        let mut into_char = editor.cursor_cell_in_char();
+        let mut into_char = match editor.closed_folds().containing(editor.cursor.line) {
+            Some(_) => 0,
+            None => editor.cursor_cell_in_char(),
+        };
         if !editor.settings.editor.wrap && into_char > 0 {
             let hidden = editor.panes()[editor.active_pane_idx()]
                 .h_offset
@@ -3815,6 +3853,7 @@ impl Terminal {
                 Operator::Comment => "gc",
                 Operator::Format { keep_cursor: false } => "gq",
                 Operator::Format { keep_cursor: true } => "gw",
+                Operator::Fold => "zf",
             });
         }
 
@@ -7072,6 +7111,7 @@ pub fn handle_key(editor: &mut Editor, key: KeyEvent) {
     let one_command = editor.insert_restart.is_some();
     let one_visual_command = editor.select_after_command;
     editor.cancel_mouse_drag();
+    let before = editor.before_key();
     handle_key_inner(editor, key);
     if one_visual_command
         && !editor.input_state.has_pending_sequence()
@@ -7087,6 +7127,7 @@ pub fn handle_key(editor: &mut Editor, key: KeyEvent) {
     if was_visual && editor.mode == Mode::Normal {
         editor.clamp_cursor();
     }
+    editor.settle_folds(before);
     editor.sync_active_pane_view();
 }
 
@@ -7543,7 +7584,36 @@ fn close_man_page_key(editor: &mut Editor, key: KeyEvent) -> bool {
 
 /// Carry out a command `process_normal_key` parsed. Visual mode shares the
 /// ones that mean the same there.
+/// The commands that go to a remembered place or back through the changes,
+/// after which the fold they land in opens.
+fn goes_elsewhere(action: &KeyAction) -> bool {
+    matches!(
+        action,
+        KeyAction::GotoMarkLine(_)
+            | KeyAction::GotoMarkExact(_)
+            | KeyAction::JumpBack(_)
+            | KeyAction::JumpForward(_)
+            | KeyAction::JumpToPreviousPosition
+            | KeyAction::JumpToPreviousPositionExact
+            | KeyAction::JumpToLastChange
+            | KeyAction::JumpToLastChangeExact
+            | KeyAction::JumpToLastInsert
+            | KeyAction::JumpToLastInsertExact
+            | KeyAction::JumpToSpecialMark(..)
+            | KeyAction::ChangeListOlder
+            | KeyAction::ChangeListNewer
+            | KeyAction::Undo(_)
+            | KeyAction::Redo(_)
+            | KeyAction::NextDiagnostic
+            | KeyAction::PrevDiagnostic
+            | KeyAction::FirstDiagnostic
+            | KeyAction::LastDiagnostic
+    )
+}
+
 fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_action: Option<char>) {
+    let jumped_from =
+        goes_elsewhere(&action).then(|| (editor.current_buffer_index(), editor.cursor));
     match action {
         // Key was consumed, waiting for more input
         KeyAction::Pending => {}
@@ -7562,6 +7632,10 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         KeyAction::PageMotion(motion, explicit_count) => {
             editor.apply_page_motion(motion, explicit_count);
             editor.clear_search_highlights();
+        }
+
+        KeyAction::Fold(command, count) => {
+            editor.fold_command(command, count);
         }
 
         KeyAction::OperatorMotion(op, motion, count) => {
@@ -8393,6 +8467,9 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         }
 
         KeyAction::Unknown => editor.fail_command(),
+    }
+    if jumped_from.is_some_and(|from| from != (editor.current_buffer_index(), editor.cursor)) {
+        editor.open_fold_at_cursor();
     }
 }
 
@@ -9806,6 +9883,7 @@ fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
                         editor.cursor.col = item.col.unwrap_or(0);
                         editor.clamp_cursor();
                         editor.scroll_to_cursor();
+                        editor.reveal_cursor_line();
                     }
                 } else if item
                     .git_status
@@ -10116,6 +10194,7 @@ where
         editor.cursor.col = target_col.unwrap_or(0);
         editor.clamp_cursor();
         editor.scroll_to_cursor();
+        editor.reveal_cursor_line();
     }
 }
 
@@ -11471,6 +11550,7 @@ mod tests {
     mod file_openers;
     mod final_newline;
     mod finder;
+    mod folds;
     mod hover;
     mod insert_keys;
     mod insert_paging;

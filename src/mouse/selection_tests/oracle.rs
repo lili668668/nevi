@@ -196,6 +196,59 @@ fn vim_oracle_smoke_click_during_a_command_matches_neovim() {
     assert_matches_neovim(&cases);
 }
 
+#[test]
+#[ignore = "Requires Neovim; run with NEVI_VIM_ORACLE=1"]
+fn vim_oracle_smoke_mouse_on_closed_folds_matches_neovim() {
+    if std::env::var("NEVI_VIM_ORACLE").as_deref() != Ok("1") {
+        return;
+    }
+    let text = "alpha one\n  beta two\ngamma (three) x\ndelta four\nepsilon five\nzeta six\n";
+    let folded = ":2,4fold<CR>gg";
+    let mut cases: Vec<Value> = Vec::new();
+    for (name, setup, col, row, after) in [
+        ("click on a fold", "", 5, 1, ""),
+        ("click past the fold text", "", 70, 1, ""),
+        ("click in column 1 of a fold", "", 0, 1, ""),
+        ("click below a fold", "", 4, 2, ""),
+        ("click on a fold then down", "", 5, 1, "j"),
+        ("click on a fold then up", "", 5, 1, "k"),
+        ("click on a fold then delete its line", "", 5, 1, "dd"),
+        ("click on a fold then open it", "", 5, 1, "zo"),
+        ("click on a fold while typing", "i", 5, 1, "X<Esc>"),
+        ("delete up to a click on a fold", "d", 5, 1, ""),
+        ("delete down from a fold by a click", "jd", 3, 2, ""),
+        ("yank up to a click past a fold", "y", 3, 2, ""),
+        ("change up to a click on a fold", "c", 0, 1, "Z<Esc>"),
+    ] {
+        cases.push(
+            json!({"name": name, "text": text, "register": true, "actions": [
+            ["send", folded], ["send", setup], ["click", col, row], ["key", ""], ["key", after]]}),
+        );
+    }
+    for (name, from, to, op) in [
+        ("drag onto a fold", (2, 0), (5, 1), "y"),
+        ("drag from a fold down", (5, 1), (3, 2), "d"),
+        ("drag from below up onto a fold", (3, 2), (5, 1), "d"),
+        ("drag along a fold", (1, 1), (8, 1), "y"),
+        ("drag across a fold", (2, 0), (3, 2), "d"),
+        ("drag from a fold to above", (6, 1), (2, 0), "y"),
+    ] {
+        cases.push(
+            json!({"name": name, "text": text, "register": true, "actions": [
+            ["send", folded],
+            ["mouse", "press", from.0, from.1],
+            ["mouse", "drag", to.0, to.1],
+            ["mouse", "release", to.0, to.1],
+            ["key", op]]}),
+        );
+    }
+    cases.push(json!({"name": "wrapped rows around a fold", "text": "abcdefghijklmnopqrst\nbb\ncc\nnext line that wraps\n",
+        "width": 12, "wrap": true, "register": true, "actions": [
+            ["send", ":2,3fold<CR>gg"], ["click", 3, 3], ["key", ""], ["click", 3, 4], ["key", ""], ["click", 3, 2], ["key", ""]]}));
+
+    assert_matches_neovim(&cases);
+}
+
 fn assert_matches_neovim(cases: &[Value]) {
     let script =
         include_str!("oracle.lua").replace("__CASES__", &serde_json::to_string(&cases).unwrap());

@@ -1091,6 +1091,185 @@ status = "implemented"
 vim_default = true
 
 # ----------------------------------------------------------------------------
+# Folds
+# ----------------------------------------------------------------------------
+
+[[normal.fold]]
+key = "zf{motion}"
+action = "fold_create"
+desc = "Fold the lines of a motion"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zF"
+action = "fold_create_lines"
+desc = "Fold n lines"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zd"
+action = "fold_delete"
+desc = "Delete the fold at the cursor"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zD"
+action = "fold_delete_all_levels"
+desc = "Delete the folds at the cursor"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zE"
+action = "fold_eliminate"
+desc = "Delete every fold in the window"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zo"
+action = "fold_open"
+desc = "Open a fold"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zO"
+action = "fold_open_all_levels"
+desc = "Open every level of a fold"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zc"
+action = "fold_close"
+desc = "Close a fold"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zC"
+action = "fold_close_all_levels"
+desc = "Close every level of a fold"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "za"
+action = "fold_toggle"
+desc = "Open or close a fold"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zA"
+action = "fold_toggle_all_levels"
+desc = "Open or close every level of a fold"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zv"
+action = "fold_view_cursor"
+desc = "Open folds to show the cursor line"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zx"
+action = "fold_update_view_cursor"
+desc = "Apply the fold level again and show the cursor line"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zX"
+action = "fold_update"
+desc = "Apply the fold level again"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zm"
+action = "fold_more"
+desc = "Fold more"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zM"
+action = "fold_close_every"
+desc = "Close all folds"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zr"
+action = "fold_less"
+desc = "Fold less"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zR"
+action = "fold_open_every"
+desc = "Open all folds"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zn"
+action = "fold_disable"
+desc = "Turn folding off"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zN"
+action = "fold_enable"
+desc = "Turn folding on"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zi"
+action = "fold_toggle_enable"
+desc = "Turn folding on or off"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zj"
+action = "fold_next"
+desc = "Move to the next fold"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "zk"
+action = "fold_previous"
+desc = "Move to the previous fold"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "[z"
+action = "fold_start"
+desc = "Move to the start of the open fold"
+status = "implemented"
+vim_default = true
+
+[[normal.fold]]
+key = "]z"
+action = "fold_end"
+desc = "Move to the end of the open fold"
+status = "implemented"
+vim_default = true
+
+# ----------------------------------------------------------------------------
 # Marks (ALL IMPLEMENTED)
 # ----------------------------------------------------------------------------
 
@@ -3198,6 +3377,69 @@ vim_default = true
 key = "<C-w>{key}"
 action = "window_command"
 desc = "Window command; the selection follows on the same buffer"
+status = "implemented"
+vim_default = true
+
+[[visual.fold]]
+key = "zf"
+action = "fold_selection"
+desc = "Fold the selected lines"
+status = "implemented"
+vim_default = true
+
+[[visual.fold]]
+key = "zo"
+action = "fold_open_selection"
+desc = "Open the folds of the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.fold]]
+key = "zO"
+action = "fold_open_selection_all_levels"
+desc = "Open every level in the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.fold]]
+key = "zc"
+action = "fold_close_selection"
+desc = "Close the folds of the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.fold]]
+key = "zC"
+action = "fold_close_selection_all_levels"
+desc = "Close every level in the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.fold]]
+key = "za"
+action = "fold_toggle"
+desc = "Open or close the fold at the cursor"
+status = "implemented"
+vim_default = true
+
+[[visual.fold]]
+key = "zA"
+action = "fold_toggle_all_levels"
+desc = "Open or close every level at the cursor"
+status = "implemented"
+vim_default = true
+
+[[visual.fold]]
+key = "zd"
+action = "fold_delete_selection"
+desc = "Delete the folds of the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.fold]]
+key = "zD"
+action = "fold_delete_selection_all_levels"
+desc = "Delete every fold in the selection"
 status = "implemented"
 vim_default = true
 

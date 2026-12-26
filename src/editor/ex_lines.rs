@@ -83,8 +83,7 @@ impl Editor {
     }
 
     pub(crate) fn cursor_to_first_non_blank(&mut self, line: usize) {
-        let last = self.buffer().addressable_line_count().saturating_sub(1);
-        self.cursor.line = line.min(last);
+        self.cursor.line = self.line_within_buffer(line);
         self.cursor.col = self.find_first_non_blank(self.cursor.line);
         self.desired_col = None;
         self.clamp_cursor();
@@ -253,7 +252,7 @@ impl Editor {
             .collect();
         self.cursor.line = first;
         self.anchor_ex_change(first, 0);
-        self.splice_lines(first, last - first + 1, &lines, MarkEffect::Linewise);
+        self.splice_lines(first, last - first + 1, &lines, MarkEffect::Filtered);
         self.cursor_to_first_non_blank(first);
         // With nothing left `']` is the line above.
         let end = (first + lines.len()).saturating_sub(1);
@@ -271,9 +270,12 @@ impl Editor {
         self.scroll_to_cursor();
         let last = self.buffer().addressable_line_count().saturating_sub(1);
         let end_line = end_line.min(last);
+        let folds = self.closed_folds();
         let range = match end_line - first {
             0 => ".".to_string(),
+            _ if end_line == folds.end(first) => ".".to_string(),
             _ if end_line == last => ".,$".to_string(),
+            _ if folds.containing(end_line).is_some() => format!(".,{}", end_line + 1),
             below => format!(".,.+{below}"),
         };
         self.enter_command_mode_with_input(format!("{range}!"));

@@ -109,6 +109,18 @@ pub(crate) enum ExCommand {
         count: Option<usize>,
     },
     Normal(String),
+    /// `:fold`
+    Fold,
+    /// `:foldopen` and `:foldclose`, every level with `!`.
+    SetFolds {
+        open: bool,
+        recursive: bool,
+    },
+    /// `:folddoopen` and `:folddoclosed`
+    FoldDo {
+        closed: bool,
+        command: String,
+    },
     Global {
         invert: bool,
         pattern: PatternSource,
@@ -487,6 +499,31 @@ pub(crate) fn parse(line: &str) -> Result<ParsedCommand<'_>, ExError> {
         }
         return parsed(ExCommand::Normal(keys.to_string()), None);
     }
+    if abbreviates(name, "fold", 2) {
+        no_bang()?;
+        return parsed(ExCommand::Fold, finish(args)?);
+    }
+    let opens = abbreviates(name, "foldopen", 5);
+    if opens || abbreviates(name, "foldclose", 5) {
+        let command = ExCommand::SetFolds {
+            open: opens,
+            recursive: bang,
+        };
+        return parsed(command, finish(after_bang)?);
+    }
+    let closed = abbreviates(name, "folddoclosed", 7);
+    if closed || abbreviates(name, "folddoopen", 5) {
+        no_bang()?;
+        let command = skip_blanks(args);
+        if command.is_empty() {
+            return Err(ExError::new("E471: Argument required"));
+        }
+        let command = ExCommand::FoldDo {
+            closed,
+            command: command.to_string(),
+        };
+        return parsed(command, None);
+    }
     if abbreviates(name, "global", 1) {
         return parsed(global(after_bang, bang)?, None);
     }
@@ -547,6 +584,29 @@ mod tests {
         for name in ["set nu", "sp", "split", "sus", "sig"] {
             assert!(matches!(command(name), ExCommand::Other(_)), "{name}");
         }
+    }
+
+    #[test]
+    fn fold_commands_are_told_apart_by_their_abbreviations() {
+        for name in ["fo", "fol", "fold"] {
+            assert_eq!(command(name), ExCommand::Fold, "{name}");
+        }
+        for (name, open) in [("foldo", true), ("foldopen", true), ("foldc!", false)] {
+            let expected = ExCommand::SetFolds {
+                open,
+                recursive: name.ends_with('!'),
+            };
+            assert_eq!(command(name), expected, "{name}");
+        }
+        for (line, closed) in [("foldd d", false), ("folddoc d", true)] {
+            let expected = ExCommand::FoldDo {
+                closed,
+                command: "d".to_string(),
+            };
+            assert_eq!(command(line), expected, "{line}");
+        }
+        assert_eq!(error("folddoopen"), "E471: Argument required");
+        assert!(matches!(command("f"), ExCommand::Other(_)));
     }
 
     #[test]

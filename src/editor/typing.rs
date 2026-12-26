@@ -482,8 +482,18 @@ impl Editor {
 
     /// Move the cursor while typing. True when the key ends the change made
     /// so far: an arrow only does when the cursor moved, `<Home>` and `<End>`
-    /// always (:h ins-special-special).
+    /// always (:h ins-special-special). One that goes along the line opens a
+    /// closed fold first, even when it cannot move ('foldopen' "hor").
     pub(crate) fn move_while_typing(&mut self, movement: TypingMove) -> bool {
+        if !matches!(
+            movement,
+            TypingMove::Up
+                | TypingMove::Down
+                | TypingMove::UpToInsertStart
+                | TypingMove::DownToInsertStart
+        ) {
+            self.open_fold_at_cursor();
+        }
         let previous = self.cursor;
         let line_len = self.buffer().line_len(previous.line);
         let last_line = self.buffer().addressable_line_count().saturating_sub(1);

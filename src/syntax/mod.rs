@@ -1226,7 +1226,7 @@ pub fn get_comment_string(language: Option<&str>) -> &'static str {
         Some("json") => "// ", // JSON doesn't support comments, but some tools allow //
         Some("markdown") => "<!-- ", // HTML-style for markdown
         Some("python") => "# ",
-        Some("bash") | Some("shell") => "# ",
+        Some("bash") | Some("shell") | Some("shellscript") => "# ",
         Some("lua") => "-- ",
         Some("yaml") | Some("toml") => "# ",
         Some("php") | Some("go") | Some("c") | Some("cpp") | Some("java") | Some("swift") => "// ",

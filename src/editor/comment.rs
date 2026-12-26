@@ -107,6 +107,7 @@ impl Editor {
             MarkEffect::Linewise,
         );
         self.undo_stack.end_undo_group();
+        self.follow_comment_toggle(start_line.min(last));
         self.clamp_cursor();
     }
 

@@ -29,6 +29,7 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
   - [Case](#case)
   - [Join Lines](#join-lines)
   - [Filters](#filters)
+- [Folds](#folds)
 - [Search](#search)
 - [Marks](#marks)
 - [Macros](#macros)
@@ -392,6 +393,41 @@ The command runs in the shell `:!` uses and is given the lines on its standard i
 
 ---
 
+## Folds
+
+Folds hide lines behind one row, as in Vim with `foldmethod=manual` (`:h folding`). You make them by hand: nothing is folded by indent, syntax or markers, and there are no fold settings. Folds belong to the window, so two splits of a file can fold it differently and a new split starts with the folds of the one it came from. They follow the text as it is edited. They are not saved, and are gone when the buffer is closed or reloaded.
+
+| Key | Action |
+|-----|--------|
+| `zf{motion}` | Fold the lines of the motion |
+| `zF` / `{n}zF` | Fold the cursor line / n lines from it |
+| `zd` / `zD` | Delete the fold at the cursor / and the folds inside it |
+| `zE` | Delete every fold in the window |
+| `zo` / `zO` | Open one level of the fold at the cursor / every level; a count opens that many |
+| `zc` / `zC` | Close one level / every level; a count closes that many |
+| `za` / `zA` | Open a closed fold or close an open one, one level / every level |
+| `zv` | Open just enough folds to show the cursor line |
+| `zx` / `zX` | Open and close folds again as the fold level says; `zx` then shows the cursor line |
+| `zm` / `zr` | Fold more / less: lower / raise the fold level by a count |
+| `zM` / `zR` | Close / open all folds |
+| `zn` / `zN` / `zi` | Turn folding off / on / over |
+| `zj` / `zk` | Move to the start of the next fold / the end of the one before; after an operator too |
+| `[z` / `]z` | Move to the start / end of the open fold around the cursor; after an operator too |
+
+| Command | Action |
+|---------|--------|
+| `:[range]fo[ld]` | Fold the lines of the range |
+| `:[range]foldo[pen][!]` | Open folds on the lines, one level, or with `!` every level |
+| `:[range]foldc[lose][!]` | Close folds on the lines, one level, or with `!` every level |
+| `:[range]foldd[oopen] {command}` | Run the command on each line that is not in a closed fold |
+| `:[range]folddoc[losed] {command}` | Run the command on each line in a closed fold |
+
+A closed fold shows as `+--  3 lines: the first line of text`, with one dash for each level, in the theme's `[ui.folded]` colors. It counts as one line: `j`, `k`, counts, scrolling and relative line numbers step over it, and `dd`, `yy`, `>>`, `p`, Visual mode and Ex ranges take all of it. A fold of a single line always shows open. A click on a closed fold puts the cursor on it.
+
+As Vim's default `foldopen` says, a fold the cursor lands in opens after a sideways move, `{`, `}`, `%`, a search, a mark or jump list jump, undo and redo, and a jump to a definition, reference or diagnostic. It stays closed after `j`, `k`, `gg`, `G` or `:{number}`, after an operator, and in a mapping or a macro. Insert mode opens the fold it is in.
+
+---
+
 ## Search
 
 | Key | Action |
@@ -699,6 +735,11 @@ The Insert mode keys work here too; what they type replaces characters.
 | `Ctrl+a` / `Ctrl+x` | Add 1 (or count) to / subtract it from the first number of each selected line, looking only inside the selection |
 | `g Ctrl+a` / `g Ctrl+x` | The same, but each line with a number changes by one step more than the one before (1, 2, 3) |
 | `K` / `{n}K` | Open the [man page](#man-pages) of the selected text, in section n with a count |
+| `zf` | [Fold](#folds) the selected lines |
+| `zo` / `zO` | Open the folds on the selected lines, one level / every level |
+| `zc` / `zC` | Close the folds on the selected lines, one level / every level |
+| `za` / `zA` | Open or close the fold at the cursor, one level / every level |
+| `zd` / `zD` | Delete the folds on the selected lines, one level / with those inside |
 | `r{char}` | Replace every selected character with {char}; `Enter` writes carriage return characters, or splits the lines in block mode |
 | `Del` | Delete selection; after a count it drops the last digit |
 | `J` / `gJ` | Join the selected lines with / without spaces, at least two |

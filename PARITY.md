@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **584 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **76 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **430 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 378 verified against real Neovim (v0.11.3) by the Vim oracle
+- **623 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **59 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **464 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 412 verified against real Neovim (v0.11.3) by the Vim oracle
   - 51 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **4734 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137)
+- **5671 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137), fold-create (30), fold-open (63), fold-visual (14), fold-motion (74), fold-step (30), fold-paragraph (18), fold-scroll (37), fold-operator (65), fold-put (16), fold-selection (19), fold-insert (27), fold-edge (176), fold-column (69), fold-split (18), fold-edit-closed (61), fold-edit-open (61), fold-edit-nested (61), fold-command (31), fold-range (56), fold-do (11)
 - **0 tracked coverage gaps**
-- **370 of 649 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **389 of 673 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -414,6 +414,40 @@ claim protection.
 | `<C-p>` | Extend the selection up, same as k | `ctrl-p in visual mode moves up` |
 | `<C-m>` | Extend the selection to the next line | `ctrl-m in visual mode moves to the next line` |
 | `<C-q>` | Same as CTRL-V | `ctrl-q in visual mode turns the selection into a block` |
+| `zf{motion}` | Fold the lines of a motion | `zf with j folds two lines and closes them` |
+| `zF` | Fold n lines | `zF folds the current line and shows it open` |
+| `zd` | Delete the fold at the cursor | `zd deletes the closed fold under the cursor` |
+| `zD` | Delete the folds at the cursor | `zD deletes the nest under the cursor` |
+| `zE` | Delete every fold in the window | `zE deletes every fold` |
+| `zo` | Open a fold | `zo opens one level` |
+| `zO` | Open every level of a fold | `zO opens everything under the cursor` |
+| `zc` | Close a fold | `zc closes the deepest open fold` |
+| `zC` | Close every level of a fold | `zC closes all folds under the cursor` |
+| `za` | Open or close a fold | `za opens a closed fold` |
+| `zA` | Open or close every level of a fold | `zA opens recursively` |
+| `zv` | Open folds to show the cursor line | `zv opens just enough for the cursor line` |
+| `zx` | Apply the fold level again and show the cursor line | `zx applies foldlevel again and shows the cursor line` |
+| `zX` | Apply the fold level again | `zX applies foldlevel again` |
+| `zm` | Fold more | `zm closes one level of all folds` |
+| `zM` | Close all folds | `zM closes every fold` |
+| `zr` | Fold less | `zr opens one level of all folds` |
+| `zR` | Open all folds | `zR opens every fold` |
+| `zn` | Turn folding off | `zn opens all folds` |
+| `zN` | Turn folding on | `zN brings them back` |
+| `zi` | Turn folding on or off | `zi once shows everything` |
+| `zj` | Move to the next fold | `zj goes to the next fold` |
+| `zk` | Move to the previous fold | `zk goes to the end of the previous fold` |
+| `[z` | Move to the start of the open fold | `bracket z goes to the start of the fold` |
+| `]z` | Move to the end of the open fold | `closing bracket z goes to the end` |
+| `zf` | Fold the selected lines | `visual zf folds the selected lines` |
+| `zo` | Open the folds of the selection | `visual zo opens one level of the selected folds` |
+| `zO` | Open every level in the selection | `visual zO opens every level of the selected folds` |
+| `zc` | Close the folds of the selection | `visual zc closes one level` |
+| `zC` | Close every level in the selection | `visual zC closes every level` |
+| `za` | Open or close the fold at the cursor | `visual za acts on the cursor line` |
+| `zA` | Open or close every level at the cursor | `visual zA acts on the cursor line` |
+| `zd` | Delete the folds of the selection | `visual zd deletes one level of the selected folds` |
+| `zD` | Delete every fold in the selection | `visual zD deletes the selected nests` |
 
 ## Protected by Nevi regression tests
 
@@ -493,7 +527,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>279 untracked rows</summary>
+<summary>284 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -508,6 +542,11 @@ rows may already be covered compositionally.)
 | `>{motion}` | Indent with motion (e.g., `>j` indents current and next line) |
 | `<{motion}` | Dedent with motion |
 | `==` | Auto-indent current line |
+| `:[range]fo[ld]` | Fold the lines of the range |
+| `:[range]foldo[pen][!]` | Open folds on the lines, one level, or with `!` every level |
+| `:[range]foldc[lose][!]` | Close folds on the lines, one level, or with `!` every level |
+| `:[range]foldd[oopen] {command}` | Run the command on each line that is not in a closed fold |
+| `:[range]folddoc[losed] {command}` | Run the command on each line in a closed fold |
 | `{n}/pat` / `{n}?pat` / `{n}n` / `{n}N` / `{n}*` / `{n}#` | Go to the {n}th match |
 | `/pat/e` / `/pat/e+1` / `/pat/e-1` | Land on the end of the match, or characters from it |
 | `/pat/s+1` / `/pat/b-1` | Land characters from the start of the match |
