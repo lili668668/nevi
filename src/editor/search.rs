@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::{
-    Buffer, Editor, MAX_VISIBLE_SEARCH_MATCHES, Mode, SearchDirection, SearchOrigin,
+    Buffer, Editor, ForcedMotion, MAX_VISIBLE_SEARCH_MATCHES, Mode, SearchDirection, SearchOrigin,
     SearchStepStart, VisualSelection,
 };
 use crate::ex::ExError;
@@ -711,7 +711,7 @@ impl Editor {
         &mut self,
         found: Searched,
         origin: Position,
-        operand: Option<(Operator, Option<char>)>,
+        operand: Option<(Operator, Option<char>, Option<ForcedMotion>)>,
         record: bool,
     ) {
         if found.wrapped {
@@ -720,10 +720,10 @@ impl Editor {
                 SearchDirection::Backward => "search hit TOP, continuing at BOTTOM",
             });
         }
-        if let Some((operand, register)) = operand {
+        if let Some((operand, register, forced)) = operand {
             self.move_to_match(origin);
             self.record_jump_at(origin.0, origin.1);
-            self.operate_to(operand, register, found);
+            self.with_forced_motion(forced, |editor| editor.operate_to(operand, register, found));
             self.refresh_highlights_for_last_pattern();
             return;
         }
@@ -1412,6 +1412,8 @@ impl Editor {
         Ok(Some((anchor, end)))
     }
 
+    /// `gn` and `gN`. Of the forced kinds only `CTRL-V` outlasts the selection
+    /// they make for an operator.
     fn search_select(&mut self, direction: SearchDirection, count: usize) {
         let operand = self.search.operand.take();
         let (anchor, cursor) = match self.match_to_select(direction, count.max(1)) {
@@ -1424,14 +1426,17 @@ impl Editor {
         if !self.mode.is_visual() {
             self.enter_visual_mode();
         }
-        self.mode = Mode::Visual;
+        self.mode = match operand {
+            Some((_, _, Some(ForcedMotion::Blockwise))) => Mode::VisualBlock,
+            _ => Mode::Visual,
+        };
         self.visual = VisualSelection::new(anchor.0, anchor.1);
         (self.cursor.line, self.cursor.col) = cursor;
         self.set_curswant(curswant);
         self.scroll_to_cursor();
         self.refresh_highlights_for_last_pattern();
         self.render_damage.mark_full();
-        let Some((operand, register)) = operand else {
+        let Some((operand, register, _)) = operand else {
             return;
         };
         match operand {

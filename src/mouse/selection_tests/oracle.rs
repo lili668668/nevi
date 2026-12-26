@@ -249,6 +249,38 @@ fn vim_oracle_smoke_mouse_on_closed_folds_matches_neovim() {
     assert_matches_neovim(&cases);
 }
 
+#[test]
+#[ignore = "Requires Neovim; run with NEVI_VIM_ORACLE=1"]
+fn vim_oracle_smoke_click_after_a_forced_kind_matches_neovim() {
+    if std::env::var("NEVI_VIM_ORACLE").as_deref() != Ok("1") {
+        return;
+    }
+    let text = "alpha one\n  beta two\ngamma (three) x\n\ndelta four\n  epsilon five\n";
+    let cases: Vec<Value> = [
+        // name, keys before the click, keys half typed, column, row, keys after
+        ("characterwise forward", "2Gw", "dv", 3, 4, ""),
+        ("characterwise backward", "5Gw", "dv", 3, 0, ""),
+        ("characterwise past EOL", "4l", "dv", 30, 0, ""),
+        ("characterwise in column 1", "2Gw", "dv", 0, 4, ""),
+        ("linewise delete", "2Gw", "dV", 3, 4, ""),
+        ("linewise change", "2Gw", "cV", 3, 4, "Z<Esc>"),
+        ("linewise yank", "2Gw", "yV", 3, 4, ""),
+        ("linewise indent", "2Gw", ">V", 3, 4, ""),
+        ("block delete", "2Gw", "d<C-v>", 3, 4, ""),
+        ("block yank", "2Gw", "y<C-v>", 3, 4, ""),
+        ("block case", "2Gw", "gU<C-v>", 3, 4, ""),
+        ("block change", "2Gw", "c<C-v>", 3, 4, "Z<Esc>"),
+        ("block delete and undo", "2Gw", "d<C-v>", 3, 4, "u"),
+    ]
+    .into_iter()
+    .map(|(name, setup, pending, col, row, after)| {
+        json!({"name": name, "text": text, "register": true, "actions": [
+            ["send", setup], ["send", pending], ["click", col, row], ["key", ""], ["key", after]]})
+    })
+    .collect();
+    assert_matches_neovim(&cases);
+}
+
 fn assert_matches_neovim(cases: &[Value]) {
     let script =
         include_str!("oracle.lua").replace("__CASES__", &serde_json::to_string(&cases).unwrap());

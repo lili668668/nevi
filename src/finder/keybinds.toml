@@ -708,6 +708,27 @@ status = "implemented"
 vim_default = true
 
 [[normal.editing]]
+key = "{operator}v{motion}"
+action = "force_characterwise"
+desc = "Make the motion characterwise, or turn inclusive and exclusive around (dvj, dve; also gh)"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
+key = "{operator}V{motion}"
+action = "force_linewise"
+desc = "Make the motion take whole lines (dVw; also gH)"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
+key = "{operator}<C-v>{motion}"
+action = "force_blockwise"
+desc = "Make the motion take a block (also <C-q>, g<C-h>)"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
 key = "dd"
 action = "delete_line"
 desc = "Delete entire line"

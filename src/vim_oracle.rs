@@ -22,6 +22,7 @@ mod fold_edit_cases;
 mod fold_ex_cases;
 mod fold_motion_cases;
 mod fold_operator_cases;
+mod forced_motion_cases;
 mod increment_cases;
 mod indent_cases;
 mod insert_entry_cases;
@@ -88,6 +89,7 @@ use fold_motion_cases::{
 use fold_operator_cases::{
     FOLD_INSERT_CASES, FOLD_OPERATOR_CASES, FOLD_PUT_CASES, FOLD_SELECTION_CASES,
 };
+use forced_motion_cases::FORCED_MOTION_CASES;
 use increment_cases::INCREMENT_CASES;
 use indent_cases::INDENT_CASES;
 use insert_entry_cases::INSERT_ENTRY_CASES;
@@ -1765,6 +1767,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "reflow",
         cases: REFLOW_CASES,
+    },
+    OracleCategory {
+        name: "forced-motion",
+        cases: FORCED_MOTION_CASES,
     },
     OracleCategory {
         name: "case-operators",

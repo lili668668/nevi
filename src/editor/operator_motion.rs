@@ -2,6 +2,7 @@
 //! `:h d-special`, and what the operators do with the range of a motion, a
 //! mark or a count of lines.
 
+use super::forced_motion::{ForcedMotion, takes_blocks};
 use super::jumps::is_jump_motion;
 use super::marks::Marks;
 use super::text_object::{Pos, Walker};
@@ -16,6 +17,19 @@ pub(super) struct Region {
     pub linewise: bool,
     /// The exclusive end was pulled back from column 0 (`:h exclusive-linewise`).
     pub end_adjusted: bool,
+}
+
+/// Where a motion or text object runs, before an operator takes it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct MotionEnds {
+    pub from: Pos,
+    pub to: Pos,
+    pub inclusive: bool,
+    pub linewise: bool,
+    /// The exclusive end stays in column 0.
+    pub keep_end: bool,
+    /// A forced block runs to the ends of its lines, as after `$`.
+    pub to_line_end: bool,
 }
 
 impl Walker<'_> {
@@ -70,23 +84,68 @@ fn unwrapped(motion: Motion) -> Motion {
 impl Editor {
     /// The range `motion` gives an operator, or None when the motion fails.
     pub(super) fn motion_region(&mut self, motion: Motion, count: usize) -> Option<Region> {
-        let region = self.region_of_motion(motion, count);
-        match region {
+        let ends = self.motion_ends(motion, count)?;
+        Some(self.region_between(ends))
+    }
+
+    /// Where `motion` runs under an operator, or None when it fails.
+    fn motion_ends(&mut self, motion: Motion, count: usize) -> Option<MotionEnds> {
+        let ends = self.ends_of_motion(motion, count);
+        match ends {
             None => self.fail_command(),
             Some(_) if is_jump_motion(motion) => self.record_jump(),
             Some(_) => {}
         }
-        region
+        ends
     }
 
-    fn region_of_motion(&self, motion: Motion, count: usize) -> Option<Region> {
+    /// Where `c` runs. Vim's cw/cW special case (:h cw): on a non-blank, the
+    /// change stops at the end of the word rather than including the trailing
+    /// whitespace the w motion would cover.
+    fn change_ends(&mut self, motion: Motion, count: usize) -> Option<MotionEnds> {
+        let word_end = match motion {
+            Motion::WordForward | Motion::BigWordForward => change_word_end(
+                self.buffer(),
+                self.cursor.line,
+                self.cursor.col,
+                count,
+                motion == Motion::BigWordForward,
+            ),
+            _ => None,
+        };
+        let Some((line, col)) = word_end else {
+            return self.motion_ends(motion, count);
+        };
+        Some(MotionEnds {
+            from: Pos {
+                line: self.cursor.line,
+                col: self.cursor.col,
+            },
+            to: Pos { line, col },
+            inclusive: true,
+            linewise: false,
+            keep_end: false,
+            to_line_end: self.curswant() == usize::MAX,
+        })
+    }
+
+    /// Where `motion` runs, with nothing else done. A forced kind finds `zj`
+    /// and `zk` characterwise, as Neovim sets no kind for them, and `l` past
+    /// the end as an inclusive one on the last character.
+    fn ends_of_motion(&self, motion: Motion, count: usize) -> Option<MotionEnds> {
         let cursor = Pos {
             line: self.cursor.line,
             col: self.cursor.col,
         };
         let buffer = self.buffer();
-        let (target, inclusive) = match motion {
+        let (mut target, mut inclusive) = match motion {
             Motion::SearchMatch {
+                line,
+                col,
+                inclusive,
+                ..
+            }
+            | Motion::Place {
                 line,
                 col,
                 inclusive,
@@ -119,9 +178,17 @@ impl Editor {
                 (target, end.inclusive)
             }
         };
-        let walker = Walker::new(buffer, cursor, None, self.mode);
 
-        if motion.is_linewise() {
+        let linewise = motion.is_linewise()
+            && !(self.forced_motion.is_some()
+                && matches!(motion, Motion::NextFold | Motion::PreviousFold));
+        let len = buffer.line_len(target.line);
+        if self.forced_motion.is_some() && motion == Motion::Right && target.col >= len {
+            target.col = len.saturating_sub(1);
+            inclusive = len > 0;
+        }
+
+        if linewise {
             // j, k, + and - fail when they cannot move, which cancels the
             // operator (dj on the last line does nothing). G, gg, H, M and
             // L still act on the line they land on (dG on the last line
@@ -136,27 +203,52 @@ impl Editor {
             if fails_in_place && target.line == cursor.line {
                 return None;
             }
-            let col = match motion {
+            target.col = match motion {
                 Motion::NextLineFirstNonBlank
                 | Motion::PrevLineFirstNonBlank
                 | Motion::LinewiseFirstNonBlank
-                | Motion::SearchMatch { .. } => target.col,
+                | Motion::SearchMatch { .. }
+                | Motion::Place { .. } => target.col,
                 _ => self
                     .col_at_screen_column(target.line, self.curswant())
                     .min(buffer.line_len(target.line).saturating_sub(1)),
             };
-            let target = Pos { col, ..target };
-            let (start, end, _) =
-                self.cover_folds(cursor.min(target), cursor.max(target), false, true);
-            return Some(walker.operator_region(start, end, false, true, false));
         }
 
-        let (mut start, mut end) = (cursor.min(target), cursor.max(target));
-        let mut inclusive = inclusive;
-        if target > cursor {
-            (start, end, inclusive) = self.cover_folds(start, end, inclusive, false);
+        let to_line_end = match motion {
+            Motion::LineEnd | Motion::LastNonBlank => true,
+            Motion::ToColumn => false,
+            _ => self.curswant() == usize::MAX,
+        };
+        Some(MotionEnds {
+            from: cursor,
+            to: target,
+            inclusive,
+            linewise,
+            keep_end: false,
+            to_line_end,
+        })
+    }
+
+    /// What an operator takes between `ends`, after any forced kind.
+    pub(super) fn region_between(&mut self, mut ends: MotionEnds) -> Region {
+        match self.forced_motion {
+            Some(ForcedMotion::Blockwise) => return self.forced_block_lines(ends),
+            Some(forced) => forced.apply(&mut ends),
+            None => {}
         }
-        Some(walker.operator_region(start, end, inclusive, false, false))
+        let (mut start, mut end) = (ends.from.min(ends.to), ends.from.max(ends.to));
+        let mut inclusive = ends.inclusive;
+        if ends.linewise || ends.to > ends.from {
+            (start, end, inclusive) = self.cover_folds(start, end, inclusive, ends.linewise);
+        }
+        Walker::new(self.buffer(), start, None, self.mode).operator_region(
+            start,
+            end,
+            inclusive,
+            ends.linewise,
+            ends.keep_end,
+        )
     }
 
     /// The last position inside `start..end`, or None if it is empty.
@@ -206,8 +298,10 @@ impl Editor {
         register: Option<char>,
         curswant: usize,
     ) {
-        let linewise =
-            region.linewise || op == Operator::Delete && self.takes_whole_lines_on_delete(&region);
+        let linewise = region.linewise
+            || op == Operator::Delete
+                && self.forced_motion.is_none()
+                && self.takes_whole_lines_on_delete(&region);
         let Region {
             start,
             end,
@@ -296,7 +390,9 @@ impl Editor {
         }
     }
 
-    /// An operator over the range of a motion.
+    /// An operator over the range of a motion. With a forced kind `_` is the
+    /// doubled operator under another name, and `g$` without 'wrap' does not
+    /// run a block to the line ends as `$` does.
     pub(crate) fn operate_motion(
         &mut self,
         op: Operator,
@@ -304,11 +400,27 @@ impl Editor {
         count: usize,
         register: Option<char>,
     ) {
+        if motion == Motion::LinewiseFirstNonBlank && self.forces_line_ends() {
+            self.operate_forced_lines(op, count, register);
+            return;
+        }
+        let typed = motion;
         let motion = if self.settings.editor.wrap {
             motion
         } else {
             unwrapped(motion)
         };
+        if self.forced_motion == Some(ForcedMotion::Blockwise) && takes_blocks(op) {
+            let ends = match op {
+                Operator::Change => self.change_ends(motion, count),
+                _ => self.motion_ends(motion, count),
+            };
+            if let Some(mut ends) = ends {
+                ends.to_line_end &= typed != Motion::DisplayLineEnd;
+                self.operate_block(op, ends, register, motion.numbers_small_deletes());
+            }
+            return;
+        }
         match op {
             Operator::Delete => self.delete_motion(motion, count, register),
             Operator::Change => self.change_motion(motion, count, register),
@@ -342,6 +454,10 @@ impl Editor {
     pub(crate) fn operate_lines(&mut self, op: Operator, count: usize, register: Option<char>) {
         if self.line_count_fails(count) {
             self.fail_command();
+            return;
+        }
+        if self.forces_line_ends() {
+            self.operate_forced_lines(op, count, register);
             return;
         }
         if !matches!(op, Operator::Yank | Operator::Filter | Operator::Fold) {
@@ -482,41 +598,10 @@ impl Editor {
 
     /// Change from cursor to motion target (delete + insert mode)
     pub fn change_motion(&mut self, motion: Motion, count: usize, register: Option<char>) {
-        // Vim's cw/cW special case (:h cw): on a non-blank, the change stops
-        // at the end of the word rather than including the trailing
-        // whitespace the w motion would cover.
-        let word_end = match motion {
-            Motion::WordForward | Motion::BigWordForward => change_word_end(
-                self.buffer(),
-                self.cursor.line,
-                self.cursor.col,
-                count,
-                motion == Motion::BigWordForward,
-            ),
-            _ => None,
+        let Some(ends) = self.change_ends(motion, count) else {
+            return;
         };
-        let region = match word_end {
-            Some((line, col)) => {
-                let cursor = Pos {
-                    line: self.cursor.line,
-                    col: self.cursor.col,
-                };
-                let target = Pos { line, col };
-                let (start, end, _) = if target > cursor {
-                    self.cover_folds(cursor, target, true, false)
-                } else {
-                    (cursor, target, true)
-                };
-                Walker::new(self.buffer(), start, None, self.mode)
-                    .operator_region(start, end, true, false, false)
-            }
-            None => {
-                let Some(region) = self.motion_region(motion, count) else {
-                    return;
-                };
-                region
-            }
-        };
+        let region = self.region_between(ends);
         let small_delete = self
             .region_last(region.start, region.end)
             .filter(|_| motion.numbers_small_deletes() && !region.linewise)
@@ -540,7 +625,7 @@ impl Editor {
         let Some(region) = self.motion_region(motion, count) else {
             return;
         };
-        if motion == Motion::LinewiseFirstNonBlank {
+        if motion == Motion::LinewiseFirstNonBlank && region.linewise {
             // Unlike other operators, `y_` leaves the column alone, as `Y` does.
             self.yank_line(region.end.line - region.start.line + 1, register);
         } else {

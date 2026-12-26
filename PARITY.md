@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **623 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **59 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **464 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 412 verified against real Neovim (v0.11.3) by the Vim oracle
+- **626 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **59 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **467 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 415 verified against real Neovim (v0.11.3) by the Vim oracle
   - 51 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **5671 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137), fold-create (30), fold-open (63), fold-visual (14), fold-motion (74), fold-step (30), fold-paragraph (18), fold-scroll (37), fold-operator (65), fold-put (16), fold-selection (19), fold-insert (27), fold-edge (176), fold-column (69), fold-split (18), fold-edit-closed (61), fold-edit-open (61), fold-edit-nested (61), fold-command (31), fold-range (56), fold-do (11)
+- **5899 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), forced-motion (228), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137), fold-create (30), fold-open (63), fold-visual (14), fold-motion (74), fold-step (30), fold-paragraph (18), fold-scroll (37), fold-operator (65), fold-put (16), fold-selection (19), fold-insert (27), fold-edge (176), fold-column (69), fold-split (18), fold-edit-closed (61), fold-edit-open (61), fold-edit-nested (61), fold-command (31), fold-range (56), fold-do (11)
 - **0 tracked coverage gaps**
-- **389 of 673 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **392 of 676 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -415,6 +415,9 @@ claim protection.
 | `<C-m>` | Extend the selection to the next line | `ctrl-m in visual mode moves to the next line` |
 | `<C-q>` | Same as CTRL-V | `ctrl-q in visual mode turns the selection into a block` |
 | `zf{motion}` | Fold the lines of a motion | `zf with j folds two lines and closes them` |
+| `{operator}v{motion}` | Make a motion characterwise, or turn inclusive and exclusive around | `forced: d then v with j deletes` |
+| `{operator}V{motion}` | Make a motion take whole lines | `forced: d then V with j deletes` |
+| `{operator}Ctrl+v{motion}` | Make a motion take a block | `forced: d then Ctrl+v with j deletes` |
 | `zF` | Fold n lines | `zF folds the current line and shows it open` |
 | `zd` | Delete the fold at the cursor | `zd deletes the closed fold under the cursor` |
 | `zD` | Delete the folds at the cursor | `zD deletes the nest under the cursor` |

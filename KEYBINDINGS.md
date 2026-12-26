@@ -214,7 +214,7 @@ A left click while a command is half typed works like Neovim:
 - After an operator (`d`, `c`, `y`, `>`, `<`, `=`, `gc`, `gq`, `gw`, `gu`, `gU`, `g~`, `g?`), the
   operator runs from the cursor to the clicked character, which is not included;
   a click past the end of a line takes the rest of it. `"{register}` applies and
-  a count does not. One `u` undoes it, and `.` still repeats the change before it.
+  a count does not, and `v`, `V` or `Ctrl+v` before the click forces the kind. One `u` undoes it, and `.` still repeats the change before it.
 - A command waiting for a key, such as `r`, `f`, `df`, `di`, `ds`, `"`, `m`,
   `z`, `Ctrl+w`, or `i` in Visual mode, is cancelled. The cursor, mode and
   selection stay as they were.
@@ -284,6 +284,16 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `gq` / `gw` | [Reflow text](#reflowing-text) |
 
 The case operators, `g?` and `gc` take every motion, text object, search and mark another operator takes, such as `gUl`, `g~H`, `gU]]`, `g?/pat` or `gc'a`. Doubled they work on lines, with a count on that many: `guu` or `gugu`.
+
+`v`, `V` or `Ctrl+v` typed between an operator and its motion, text object, search or mark says what kind of text the operator takes (`:help forced-motion`). The last one typed counts, `.` repeats it, and a [closed fold](#folds) is still taken whole by `v` and `V`.
+
+| Keys | Action |
+|------|--------|
+| `{operator}v{motion}` | Characterwise: a linewise motion stops before the place it reaches (`dvj`), and a characterwise one switches between inclusive and exclusive (`dve`). `gh` does the same |
+| `{operator}V{motion}` | Whole lines (`dVw`, `yV/pat`). `gH` does the same |
+| `{operator}Ctrl+v{motion}` | The block with the cursor and the end of the motion for corners (`dCtrl+vj`), to the line ends after `$`. `Ctrl+q` and `g Ctrl+h` do the same |
+
+With `=`, `!`, `gc`, `gq`, `gw` and `zf`, which work on lines, each kind still decides which lines are taken.
 
 ### Delete/Change/Yank
 

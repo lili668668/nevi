@@ -8,6 +8,7 @@ pub(crate) mod replace_argument;
 pub use motion::{Motion, apply_motion};
 
 use crate::editor::FoldCommand;
+use crate::editor::ForcedMotion;
 use crate::editor::Mode;
 use char_argument::{find_target, is_control_of};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -72,6 +73,8 @@ pub struct InputState {
     pub operator_count: Option<usize>,
     /// Pending operator (e.g., 'd' waiting for motion in "dw")
     pub pending_operator: Option<Operator>,
+    /// `v`, `V` or `CTRL-V` typed after the pending operator
+    pub forced_motion: Option<ForcedMotion>,
     /// Partial key sequence (e.g., 'g' waiting for second key in "gg")
     pub partial_key: Option<char>,
     /// Pending text object modifier (i or a, waiting for object type)
@@ -381,6 +384,8 @@ pub enum KeyAction {
     /// One of the searches above as the motion of an operator, with the count
     /// typed on both sides of it.
     OperatorSearch(Operator, Box<KeyAction>),
+    /// One of the operator actions above with the kind of its motion forced.
+    Forced(ForcedMotion, Box<KeyAction>),
     /// An operator with a mark as its motion; the flag is for `` ` ``.
     OperatorMark(Operator, char, bool),
     /// Enter visual mode, with the count if one was typed
@@ -618,6 +623,7 @@ impl InputState {
         self.count = None;
         self.operator_count = None;
         self.pending_operator = None;
+        self.forced_motion = None;
         self.partial_key = None;
         self.pending_text_object = None;
         self.pending_find_char = None;
@@ -707,8 +713,38 @@ impl InputState {
         self.count = Some(self.count.unwrap_or(0).saturating_mul(10).saturating_add(d));
     }
 
+    /// `v`, `V` or `CTRL-V` after an operator. A count typed before it counts
+    /// for the operator, and a later one multiplies with it.
+    fn force_motion(&mut self, forced: ForcedMotion) -> KeyAction {
+        if self.count.is_some() {
+            self.operator_count = Some(self.combined_count());
+            self.count = None;
+        }
+        self.forced_motion = Some(forced);
+        KeyAction::Pending
+    }
+
     /// Process a key in normal mode
     pub fn process_normal_key(&mut self, key: KeyEvent) -> KeyAction {
+        let forced = self.forced_motion;
+        let action = self.parse_normal_key(key);
+        let operates = matches!(
+            action,
+            KeyAction::OperatorMotion(..)
+                | KeyAction::OperatorLine(..)
+                | KeyAction::OperatorTextObject(..)
+                | KeyAction::OperatorSearch(..)
+                | KeyAction::OperatorMark(..)
+        );
+        match forced {
+            Some(forced) if operates => KeyAction::Forced(forced, Box::new(action)),
+            _ => action,
+        }
+    }
+
+    /// The keys of Normal mode, before a forced kind is put on the operator's
+    /// action. `gcc` is a mapping of its own, which a forced kind breaks up.
+    fn parse_normal_key(&mut self, key: KeyEvent) -> KeyAction {
         // Interrupt before pending commands can mistake Ctrl-C for a literal
         // 'c' (notably r{char}, f{char}, and register selection).
         if matches!(
@@ -1056,8 +1092,15 @@ impl InputState {
             };
         }
 
+        if self.pending_operator.is_some()
+            && let Some(forced) = forced_motion_key(key)
+        {
+            return self.force_motion(forced);
+        }
+
         if let Some(operator) = self.pending_operator {
-            if is_line_key(operator, key) {
+            let broken_gcc = operator == Operator::Comment && self.forced_motion.is_some();
+            if is_line_key(operator, key) && !broken_gcc {
                 let count = self.combined_count();
                 self.reset();
                 return KeyAction::OperatorLine(operator, count);
@@ -1616,24 +1659,28 @@ impl InputState {
         match key.code {
             KeyCode::Delete => self.count.is_none(),
             KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                g_operator || !is_control_of(key, "vqzshj")
+                g_operator || !is_control_of(key, "zshj")
             }
-            KeyCode::Char('v' | 'V' | 'q') => g_operator,
+            KeyCode::Char('q') => g_operator,
+            KeyCode::Char('s') => self.forced_motion.is_some(),
             KeyCode::Char(c) => "dcy<>=!rm@\"ZxXpPJuU.~&CDYSoOIAKRQ:".contains(c),
             _ => false,
         }
     }
 
-    /// Select mode, which an operator cannot be followed by.
+    /// Select mode. After an operator `gh`, `gH` and `g CTRL-H` are `v`, `V`
+    /// and `CTRL-V`.
     fn enter_select(&mut self, mode: Mode) -> KeyAction {
-        let count = self.count;
-        let after_operator = self.pending_operator.is_some();
-        self.reset();
-        if after_operator {
-            KeyAction::Unknown
-        } else {
-            KeyAction::EnterSelect(mode, count)
+        if self.pending_operator.is_some() {
+            return self.force_motion(match mode {
+                Mode::VisualLine => ForcedMotion::Linewise,
+                Mode::VisualBlock => ForcedMotion::Blockwise,
+                _ => ForcedMotion::Charwise,
+            });
         }
+        let count = self.count;
+        self.reset();
+        KeyAction::EnterSelect(mode, count)
     }
 
     /// `g` and an operator key. The same one again, as in `gUgU`, takes lines.
@@ -2376,6 +2423,18 @@ impl InputState {
 /// A count as an amount to add; a huge one stays positive.
 pub(crate) fn signed_count(count: usize) -> i64 {
     i64::try_from(count).unwrap_or(i64::MAX)
+}
+
+/// The keys that force the kind of an operator's motion (`:h forced-motion`).
+fn forced_motion_key(key: KeyEvent) -> Option<ForcedMotion> {
+    match (key.modifiers, key.code) {
+        (KeyModifiers::NONE, KeyCode::Char('v')) => Some(ForcedMotion::Charwise),
+        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('V')) => {
+            Some(ForcedMotion::Linewise)
+        }
+        _ if is_control_of(key, "vq") => Some(ForcedMotion::Blockwise),
+        _ => None,
+    }
 }
 
 /// The pending operator's last key again (`dd`, `guu`, `g??`).

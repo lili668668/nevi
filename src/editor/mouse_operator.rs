@@ -4,7 +4,7 @@
 use super::reflow::Format;
 use super::text_object::Pos;
 use super::{Cursor, Editor};
-use crate::input::Operator;
+use crate::input::{Motion, Operator};
 
 type Position = (usize, usize);
 
@@ -28,6 +28,17 @@ impl Editor {
         let Some((target, past_end)) = self.click_target(screen_col, screen_row) else {
             return;
         };
+        if self.forced_motion.is_some() {
+            let motion = Motion::Place {
+                line: target.0,
+                col: target.1,
+                linewise: false,
+                inclusive: past_end,
+            };
+            self.operate_motion(op, motion, 1, register);
+            self.sync_active_pane_view();
+            return;
+        }
         let cursor = (self.cursor.line, self.cursor.col);
         let (mut start, mut end) = (cursor.min(target), cursor.max(target));
         let mut past_end = past_end;

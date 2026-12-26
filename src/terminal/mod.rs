@@ -106,8 +106,8 @@ use crate::commands::{Command, CommandPopupMode, CommandResult, PendingDigraph};
 use crate::config::{CommandModeAction, LeaderAction};
 use crate::dot_repeat::Recorded;
 use crate::editor::{
-    Block, Cursor, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, OperatedArea,
-    Pane, PaneDirection, SearchDirection, SplitLayout, Typed,
+    Block, Cursor, Editor, ExpressionRegisterTarget, ForcedMotion, LspAction, MessageLevel, Mode,
+    OperatedArea, Pane, PaneDirection, SearchDirection, SplitLayout, Typed,
 };
 use crate::input::char_argument::{find_target, is_control_of};
 use crate::input::literal_key::{Literal, LiteralKey};
@@ -3854,6 +3854,13 @@ impl Terminal {
                 Operator::Format { keep_cursor: false } => "gq",
                 Operator::Format { keep_cursor: true } => "gw",
                 Operator::Fold => "zf",
+            });
+        }
+        if let Some(forced) = editor.input_state.forced_motion {
+            pending.push_str(match forced {
+                ForcedMotion::Charwise => "v",
+                ForcedMotion::Linewise => "V",
+                ForcedMotion::Blockwise => "^V",
             });
         }
 
@@ -7985,8 +7992,14 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 .input_state
                 .take_register()
                 .or(register_before_action);
-            editor.search.operand = Some((operand, register));
+            editor.search.operand = Some((operand, register, editor.forced_motion));
             run_normal_action(editor, *search, None);
+        }
+
+        KeyAction::Forced(forced, action) => {
+            editor.with_forced_motion(Some(forced), |editor| {
+                run_normal_action(editor, *action, register_before_action)
+            });
         }
 
         KeyAction::BlankLinesAbove(count) => {
@@ -11551,6 +11564,7 @@ mod tests {
     mod final_newline;
     mod finder;
     mod folds;
+    mod forced_motion;
     mod hover;
     mod insert_keys;
     mod insert_paging;

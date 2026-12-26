@@ -10,7 +10,8 @@ mod word;
 
 pub(crate) use walker::{NUL, Pos, Walker, char_class, is_blank, opens_block};
 
-use super::operator_motion::Region;
+use super::forced_motion::{ForcedMotion, takes_blocks};
+use super::operator_motion::{MotionEnds, Region};
 use super::reflow::Format;
 use super::shift::Shift;
 use super::surround_lines::SurroundRange;
@@ -56,9 +57,11 @@ impl Editor {
         )
     }
 
-    /// The region an operator takes. When the object cannot be selected the
-    /// cursor ends up where Vim's search left it.
-    fn text_object_region(&mut self, object: TextObject, count: usize) -> Option<Region> {
+    /// Where the object an operator takes runs. When it cannot be selected the
+    /// cursor ends up where Vim's search left it. Unlike a motion, an object
+    /// takes closed folds whole for a `CTRL-V` block, whose edge is then the
+    /// last character.
+    fn text_object_ends(&mut self, object: TextObject, count: usize) -> Option<MotionEnds> {
         let mut walker = self.text_object_walker(None);
         if !walker.select(object, count) {
             let cursor = walker.cursor;
@@ -73,19 +76,26 @@ impl Editor {
         if walker.cursor.col > 0 && walker.gchar_cursor() == NUL {
             walker.cursor.col -= 1;
         }
-        let (mut start, mut end) = (walker.start, walker.cursor);
-        if end < start {
-            std::mem::swap(&mut start, &mut end);
-        }
         let (linewise, keep_end) = (walker.linewise, walker.keep_end);
         let mut inclusive = walker.inclusive;
-        if linewise || start < end {
+        let (mut start, mut end) = (
+            walker.start.min(walker.cursor),
+            walker.start.max(walker.cursor),
+        );
+        if self.forced_motion == Some(ForcedMotion::Blockwise) && (linewise || start < end) {
             (start, end, inclusive) = self.cover_folds(start, end, inclusive, linewise);
+            end.col = end
+                .col
+                .min(self.buffer().line_len(end.line).saturating_sub(1));
         }
-        Some(
-            self.text_object_walker(None)
-                .operator_region(start, end, inclusive, linewise, keep_end),
-        )
+        Some(MotionEnds {
+            from: start,
+            to: end,
+            inclusive,
+            linewise,
+            keep_end,
+            to_line_end: self.curswant() == usize::MAX,
+        })
     }
 
     /// Run an operator over a text object.
@@ -98,9 +108,14 @@ impl Editor {
     ) {
         // Vim's curswant, which linewise delete and shift go back to.
         let curswant = self.curswant();
-        let Some(region) = self.text_object_region(object, count) else {
+        let Some(ends) = self.text_object_ends(object, count) else {
             return;
         };
+        if self.forced_motion == Some(ForcedMotion::Blockwise) && takes_blocks(op) {
+            self.operate_block(op, ends, register, false);
+            return;
+        }
+        let region = self.region_between(ends);
         if !matches!(op, Operator::Yank | Operator::Filter | Operator::Fold) {
             self.dot_repeat.mark_operator();
         }

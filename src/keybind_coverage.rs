@@ -1873,6 +1873,21 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "zf with j folds two lines and closes them",
     ),
     vim_oracle(
+        "{operator}v{motion}",
+        "Make a motion characterwise, or turn inclusive and exclusive around",
+        "forced: d then v with j deletes",
+    ),
+    vim_oracle(
+        "{operator}V{motion}",
+        "Make a motion take whole lines",
+        "forced: d then V with j deletes",
+    ),
+    vim_oracle(
+        "{operator}Ctrl+v{motion}",
+        "Make a motion take a block",
+        "forced: d then Ctrl+v with j deletes",
+    ),
+    vim_oracle(
         "zF",
         "Fold n lines",
         "zF folds the current line and shows it open",

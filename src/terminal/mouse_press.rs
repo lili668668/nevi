@@ -75,12 +75,15 @@ pub(crate) fn interrupt_pending_command(editor: &mut Editor, col: u16, row: u16)
 
 fn operate(editor: &mut Editor, operator: Operator, col: u16, row: u16) {
     let register = editor.input_state.take_register();
+    let forced = editor.input_state.forced_motion;
     editor.input_state.reset();
     // `.` would have to replay the mouse, so the change before stays the last.
     editor.dot_repeat.poison_candidate();
     editor.hover = None;
     editor.show_diagnostic_float = false;
-    editor.operate_to_click(operator, register, col, row);
+    editor.with_forced_motion(forced, |editor| {
+        editor.operate_to_click(operator, register, col, row)
+    });
 
     // A macro does not record the click; keep what is typed after a change as
     // inserted text.

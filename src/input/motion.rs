@@ -108,6 +108,15 @@ pub enum Motion {
         linewise: bool,
         inclusive: bool,
     },
+
+    /// An end the editor worked out: a click, or the last line of a doubled
+    /// operator with a forced kind.
+    Place {
+        line: usize,
+        col: usize,
+        linewise: bool,
+        inclusive: bool,
+    },
 }
 
 impl Motion {
@@ -131,6 +140,7 @@ impl Motion {
                 | Motion::NextFold
                 | Motion::PreviousFold
                 | Motion::SearchMatch { linewise: true, .. }
+                | Motion::Place { linewise: true, .. }
         )
     }
 
@@ -493,7 +503,9 @@ fn fixed_target(
             None
         }
 
-        Motion::SearchMatch { line, col, .. } => Some((line, col)),
+        Motion::SearchMatch { line, col, .. } | Motion::Place { line, col, .. } => {
+            Some((line, col))
+        }
 
         Motion::GoToByte => {
             // Vim go: cursor to the [count]'th byte, newlines included.

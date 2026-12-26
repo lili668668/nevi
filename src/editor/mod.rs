@@ -23,6 +23,7 @@ mod comment;
 mod cursor;
 mod file_info;
 mod folds;
+mod forced_motion;
 mod formatting;
 mod man_window;
 mod save;
@@ -30,6 +31,7 @@ mod visual_count;
 pub(crate) use folds::ClosedFolds;
 pub use folds::FoldCommand;
 use folds::motion_opens_folds;
+pub use forced_motion::ForcedMotion;
 pub use formatting::{BufferFormatOutcome, FormatPolicy};
 use jumps::is_jump_motion;
 pub use jumps::{ChangeList, ChangeLocation, JumpList, JumpLocation};
@@ -462,7 +464,7 @@ pub struct SearchState {
     /// The count typed before the prompt, as in `2/pat`.
     pub count: usize,
     /// The operator, and its register, waiting for the search (`d/pat`).
-    pub operand: Option<(Operator, Option<char>)>,
+    pub operand: Option<(Operator, Option<char>, Option<ForcedMotion>)>,
     /// The offset of the last search command, which `n` and `N` reuse.
     offset: SearchOffset,
     compiled: CompiledSearch,
@@ -1181,6 +1183,8 @@ pub struct Editor {
     /// Pending block insert/append started from Visual Block mode.
     pub pending_visual_block_edit: Option<VisualBlockEdit>,
     redone_block: Option<block::RedoneBlock>,
+    /// `v`, `V` or `CTRL-V` typed before the motion of the running operator.
+    pub(crate) forced_motion: Option<ForcedMotion>,
     /// The column `.` was typed in while it redoes a linewise Visual operator.
     redone_lines_col: Option<usize>,
     /// The size of the last Visual area an operator took, for `{count}v`.
@@ -1824,6 +1828,7 @@ impl Editor {
             last_visual_selection: None,
             pending_visual_block_edit: None,
             redone_block: None,
+            forced_motion: None,
             redone_lines_col: None,
             operated_area: None,
             select_after_command: false,

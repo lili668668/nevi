@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 623 keybinds implemented, 59 planned Vim/Neovim parity defaults.**
+**Status: 626 keybinds implemented, 59 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -167,9 +167,9 @@ reach for one of these, open an issue and it moves up.
 `ga` (char value), `g8` (UTF-8 bytes), `gF`
 (open file at line number), `['` / `]'` / `` [` `` / `` ]` `` (previous/next
 lowercase mark), `Ctrl+k` digraphs (insert), the `Ctrl+x` completion sub-mode
-(insert; LSP completion covers this), `Ctrl+\` `Ctrl+o` (insert),
-operator-forced motions (`dvj`, `dVj`), and Neovim 0.11's
-`gri`/`grn`/`grr`/`gra`/`gO` LSP maps (covered by Nevi's own LSP keys above).
+(insert; LSP completion covers this), `Ctrl+\` `Ctrl+o` (insert), and Neovim
+0.11's `gri`/`grn`/`grr`/`gra`/`gO` LSP maps (covered by Nevi's own LSP keys
+above).
 
 Also noted: `gR` (virtual replace mode), `g'` /
 `` g` `` (jump to a mark without touching the jump list), `z+` / `z^` (page down
