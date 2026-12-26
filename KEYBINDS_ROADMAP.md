@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 567 keybinds implemented, 80 planned Vim/Neovim parity defaults.**
+**Status: 573 keybinds implemented, 76 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -42,10 +42,9 @@ immediately. The ones most hands reach for first:
 
 1. The named keys: `Home`, `End` and `Del` in insert mode, and `Backspace` in
    normal mode. People who are new to Vim press these first.
-2. `gq` / `gw`.
-3. The small keys that are still missing. Each is a small, self-contained
+2. The small keys that are still missing. Each is a small, self-contained
    change.
-4. Among the larger areas, folds and quickfix before tabs and tags.
+3. Among the larger areas, folds and quickfix before tabs and tags.
 
 ### Editor
 
@@ -66,10 +65,6 @@ immediately. The ones most hands reach for first:
 | `U` | Undo all latest changes on the last changed line |
 | `g-` | Go to older text state (undo over time) |
 | `g+` | Go to newer text state |
-| `gq{motion}` | Format the lines the motion moves over |
-| `gqq` | Format the current line |
-| `gw{motion}` | Format like `gq` but keep the cursor position |
-| `gww` | Format the current line, keeping the cursor position |
 
 #### Buffers
 

@@ -2,6 +2,7 @@
 //! their text when lines are added or removed (`:h mark-motions`).
 
 use super::marks::Marks;
+use super::reflow::Reflow;
 use super::undo::Change;
 use super::{ChangeList, Editor, JumpList, LastVisualSelection, MarkedLines, Mode};
 use std::path::Path;
@@ -33,10 +34,12 @@ pub enum MarkEffect {
     Moved { from: usize, to: usize },
     /// `:m`, on removing the originals: [`MarkEffect::Moved`] did it all.
     Placed,
+    /// `gq` and `gw`, which move each position with its text themselves.
+    Reflowed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Adjustment {
+pub(super) enum Adjustment<'a> {
     /// Lines `first..first + removed` make way for `added` lines. Positions on
     /// the first `kept` of them stay, the others lose their line.
     Lines {
@@ -57,6 +60,8 @@ pub(super) enum Adjustment {
         col: usize,
         trimmed: isize,
     },
+    /// Lines were reflowed.
+    Reflow(&'a Reflow),
 }
 
 enum Moved {
@@ -65,7 +70,7 @@ enum Moved {
     LineGone(usize),
 }
 
-impl Adjustment {
+impl Adjustment<'_> {
     fn apply(self, line: usize, col: usize) -> Moved {
         match self {
             Self::Lines {
@@ -110,6 +115,10 @@ impl Adjustment {
                     Moved::To(line - 1, col)
                 }
             }
+            Self::Reflow(reflow) => {
+                let (line, col) = reflow.map(line, col);
+                Moved::To(line, col)
+            }
         }
     }
 
@@ -126,6 +135,9 @@ impl Adjustment {
                 marked.replace(to, 0, count, 0);
             }
             Self::Join { line, .. } => marked.replace(line + 1, 1, 0, 0),
+            Self::Reflow(reflow) => {
+                marked.replace(reflow.first, reflow.old_len(), reflow.new_len(), 1)
+            }
         }
     }
 
@@ -134,6 +146,7 @@ impl Adjustment {
             Self::Lines { removed, kept, .. } => removed > kept,
             Self::Join { .. } => true,
             Self::Move { .. } => false,
+            Self::Reflow(reflow) => reflow.new_len() < reflow.old_len(),
         }
     }
 }
@@ -193,7 +206,7 @@ fn resolved_effect(change: &Change, typing: bool) -> MarkEffect {
 }
 
 /// What making `change` does to the positions.
-fn edit_adjustments(change: &Change) -> Vec<Adjustment> {
+fn edit_adjustments(change: &Change) -> Vec<Adjustment<'static>> {
     let line = change.start_line;
     let removed = line_breaks(&change.old_text);
     let added = line_breaks(&change.new_text);
@@ -218,7 +231,7 @@ fn edit_adjustments(change: &Change) -> Vec<Adjustment> {
             count: added,
             to,
         }],
-        MarkEffect::Placed => Vec::new(),
+        MarkEffect::Placed | MarkEffect::Reflowed => Vec::new(),
         MarkEffect::Linewise => vec![lines(line, removed, added, removed.min(added))],
         MarkEffect::Appended => vec![lines(line + 1, removed, added, removed.min(added))],
         MarkEffect::Replaced => vec![lines(line, removed, added, 0)],
@@ -256,7 +269,8 @@ pub(super) fn replayed_block(change: &Change, undo: bool) -> (usize, usize, usiz
         | MarkEffect::Replaced
         | MarkEffect::Rewrite
         | MarkEffect::Moved { .. }
-        | MarkEffect::Placed => {}
+        | MarkEffect::Placed
+        | MarkEffect::Reflowed => {}
         MarkEffect::Appended => first += 1,
         MarkEffect::Auto
         | MarkEffect::Charwise
@@ -271,7 +285,7 @@ pub(super) fn replayed_block(change: &Change, undo: bool) -> (usize, usize, usiz
 
 /// What undoing or redoing `change` does. Vim swaps blocks of lines then, and
 /// every position in a block that changes size loses its line.
-fn replay_adjustment(change: &Change, undo: bool) -> Option<Adjustment> {
+fn replay_adjustment(change: &Change, undo: bool) -> Option<Adjustment<'static>> {
     match change.mark_effect {
         MarkEffect::Moved { from, to } => {
             let count = line_breaks(&change.new_text);
@@ -406,6 +420,15 @@ impl Editor {
             self.follow_op_marks(&adjustments);
         }
         saved
+    }
+
+    /// Move the remembered positions with the text of `reflow`.
+    pub(super) fn follow_reflow(&mut self, reflow: &Reflow) {
+        let adjustments = [Adjustment::Reflow(reflow)];
+        if let Some(marked) = &mut self.global_lines {
+            adjustments[0].follow_marked(marked);
+        }
+        self.move_remembered_positions(&adjustments, true);
     }
 
     /// Move the remembered positions as `change` is undone or redone.

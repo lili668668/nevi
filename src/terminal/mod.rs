@@ -3812,6 +3812,8 @@ impl Terminal {
                 Operator::Case(CaseOperator::ToggleCase) => "g~",
                 Operator::Case(CaseOperator::Rot13) => "g?",
                 Operator::Comment => "gc",
+                Operator::Format { keep_cursor: false } => "gq",
+                Operator::Format { keep_cursor: true } => "gw",
             });
         }
 
@@ -11448,6 +11450,7 @@ mod tests {
     mod normal_interrupt;
     mod percent_counts;
     mod prompt_paging;
+    mod reflow;
     mod remap;
     mod replay;
     mod screen_columns;

@@ -58,6 +58,33 @@ pub(crate) fn char_class(c: char) -> u32 {
     }
 }
 
+/// Vim's `startPS`, for a line whose characters `at` gives. `first` is what a
+/// boundary line starts with: NUL for a paragraph, `{` or `}` for a section,
+/// which only counts 'sections' macros. `also_close` adds lines starting with
+/// `}`.
+pub(crate) fn opens_block(at: impl Fn(usize) -> char, first: char, also_close: bool) -> bool {
+    const MACROS: [&str; 2] = ["SHNHH HUnhsh", "IPLPPPQPP TPHPLIPpLpItpplpipbp"];
+    match at(0) {
+        start if start == first || start == '\u{c}' => true,
+        '}' if also_close => true,
+        '.' => {
+            let sets = if first == NUL { MACROS.len() } else { 1 };
+            let (first, second) = (at(1), at(2));
+            MACROS.iter().take(sets).any(|set| {
+                set.as_bytes().chunks(2).any(|pair| {
+                    let a = pair[0] as char;
+                    let b = pair.get(1).map_or(NUL, |b| *b as char);
+                    (a == first || (a == ' ' && (first == NUL || first == ' ')))
+                        && (b == second
+                            || ((b == NUL || b == ' ')
+                                && (first == NUL || second == NUL || second == ' ')))
+                })
+            })
+        }
+        _ => false,
+    }
+}
+
 pub(crate) struct Walker<'a> {
     pub buf: &'a Buffer,
     pub cursor: Pos,
@@ -228,31 +255,9 @@ impl<'a> Walker<'a> {
         self.starts_block(line, NUL, false)
     }
 
-    /// Vim's `startPS`. `first` is what a boundary line starts with: NUL for a
-    /// paragraph, `{` or `}` for a section, which only counts 'sections'
-    /// macros. `also_close` adds lines starting with `}`.
+    /// [`opens_block`] for `line`.
     pub fn starts_block(&self, line: usize, first: char, also_close: bool) -> bool {
-        const MACROS: [&str; 2] = ["SHNHH HUnhsh", "IPLPPPQPP TPHPLIPpLpItpplpipbp"];
-        let at = |col| self.gchar(Pos { line, col });
-        match at(0) {
-            start if start == first || start == '\u{c}' => true,
-            '}' if also_close => true,
-            '.' => {
-                let sets = if first == NUL { MACROS.len() } else { 1 };
-                let (first, second) = (at(1), at(2));
-                MACROS.iter().take(sets).any(|set| {
-                    set.as_bytes().chunks(2).any(|pair| {
-                        let a = pair[0] as char;
-                        let b = pair.get(1).map_or(NUL, |b| *b as char);
-                        (a == first || (a == ' ' && (first == NUL || first == ' ')))
-                            && (b == second
-                                || ((b == NUL || b == ' ')
-                                    && (first == NUL || second == NUL || second == ' ')))
-                    })
-                })
-            }
-            _ => false,
-        }
+        opens_block(|col| self.gchar(Pos { line, col }), first, also_close)
     }
 
     pub fn class(&self, big: bool) -> u32 {

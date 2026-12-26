@@ -283,8 +283,13 @@ impl Editor {
     /// Move `'.` to the start of `line`, for what Vim reports as a change of
     /// whole lines.
     pub(super) fn list_change_at(&mut self, line: usize) {
+        self.list_change(line, 0);
+    }
+
+    /// Move `'.` and the newest entry of the change list.
+    pub(super) fn list_change(&mut self, line: usize, col: usize) {
         let buffer = Some(self.buffer_key());
-        self.change_list.note(buffer, line, 0);
+        self.change_list.note(buffer, line, col);
     }
 
     /// Record current position in jump list (call before jumping)

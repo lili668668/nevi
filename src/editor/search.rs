@@ -1430,6 +1430,7 @@ impl Editor {
             // Visual `!` opens the command line itself.
             Operator::Filter => {}
             Operator::Case(case) => self.case_visual(case),
+            Operator::Format { keep_cursor } => self.format_selection(keep_cursor),
             Operator::Comment => {
                 let (first, col, last, _) = self.get_visual_range();
                 self.exit_visual_mode();

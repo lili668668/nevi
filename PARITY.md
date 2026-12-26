@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **567 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **80 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **413 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 361 verified against real Neovim (v0.11.3) by the Vim oracle
+- **573 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **76 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **419 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 367 verified against real Neovim (v0.11.3) by the Vim oracle
   - 51 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **4440 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
+- **4597 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
 - **0 tracked coverage gaps**
-- **345 of 624 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **351 of 630 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -389,6 +389,12 @@ claim protection.
 | `g?{motion}` | ROT13 with a motion | `g? takes a motion` |
 | `g??` | ROT13 the line | `g?? rotates the line` |
 | `g?` | ROT13 the selection | `Visual g?` |
+| `gq{motion}` | Reflow the lines of a motion | `gqj joins two lines` |
+| `gqq` | Reflow the current line | `gqq breaks a long line at the width` |
+| `gw{motion}` | Reflow a motion, keeping the cursor on its text | `gwG formats to the end` |
+| `gww` | Reflow the line, keeping the cursor on its text | `gww keeps the cursor on a later line` |
+| `gq` | Reflow the selected lines | `linewise visual gq` |
+| `gw` | Reflow the selection, keeping the cursor | `visual gw keeps the cursor` |
 | `<C-a>` | Add to the numbers of the selection | `each selected line's first number goes up` |
 | `<C-x>` | Subtract from the numbers of the selection | `Visual CTRL-X subtracts` |
 | `g<C-a>` | Add to the numbers, one step more on each line | `g CTRL-A counts up over the lines that had a number` |

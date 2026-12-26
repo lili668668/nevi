@@ -8,9 +8,10 @@ mod tag;
 mod walker;
 mod word;
 
-pub(crate) use walker::{NUL, Pos, Walker, char_class, is_blank};
+pub(crate) use walker::{NUL, Pos, Walker, char_class, is_blank, opens_block};
 
 use super::operator_motion::Region;
+use super::reflow::Format;
 use super::shift::Shift;
 use super::surround_lines::SurroundRange;
 use super::{Editor, Mode};
@@ -101,7 +102,12 @@ impl Editor {
         if !matches!(op, Operator::Yank | Operator::Filter) {
             self.dot_repeat.mark_operator();
         }
-        let Region { start, end, .. } = region;
+        let Region {
+            start,
+            end,
+            end_adjusted,
+            ..
+        } = region;
 
         match op {
             Operator::Indent => {
@@ -133,6 +139,14 @@ impl Editor {
                 self.toggle_comment_lines(start.line, end.line);
                 self.move_to(start.line, start.col);
             }
+            Operator::Format { keep_cursor } => self.format(Format {
+                first: start.line,
+                last: end.line,
+                start_col: start.col,
+                cursor: (self.cursor.line, self.cursor.col),
+                end_adjusted,
+                keep_cursor,
+            }),
         }
     }
 

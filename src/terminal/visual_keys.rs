@@ -92,8 +92,8 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
     let action = editor.input_state.process_normal_key(key);
 
     if let KeyAction::Pending = action {
-        // `gc`, `gu`, `gU` and `g~` wait for a motion in Normal mode; here the
-        // selection is their operand.
+        // `gc`, `gu`, `gU`, `g~`, `gq` and `gw` wait for a motion in Normal mode;
+        // here the selection is their operand.
         match editor.input_state.pending_operator {
             Some(Operator::Comment) => {
                 editor.remember_operated_area(OperatedArea::AsSelected);
@@ -104,6 +104,11 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
                 editor.remember_operated_area(OperatedArea::AsSelected);
                 editor.input_state.reset();
                 editor.case_visual(case);
+            }
+            Some(Operator::Format { keep_cursor }) => {
+                editor.remember_operated_area(OperatedArea::AsSelected);
+                editor.input_state.reset();
+                editor.format_selection(keep_cursor);
             }
             _ => {}
         }

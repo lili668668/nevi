@@ -1059,6 +1059,38 @@ status = "implemented"
 vim_default = true
 
 # ----------------------------------------------------------------------------
+# Editing - Reflow
+# ----------------------------------------------------------------------------
+
+[[normal.editing]]
+key = "gq{motion}"
+action = "reflow"
+desc = "Reflow the lines of a motion"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
+key = "gqq"
+action = "reflow_line"
+desc = "Reflow the current line"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
+key = "gw{motion}"
+action = "reflow_keep_cursor"
+desc = "Reflow a motion, keeping the cursor on its text"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
+key = "gww"
+action = "reflow_line_keep_cursor"
+desc = "Reflow the line, keeping the cursor on its text"
+status = "implemented"
+vim_default = true
+
+# ----------------------------------------------------------------------------
 # Marks (ALL IMPLEMENTED)
 # ----------------------------------------------------------------------------
 
@@ -2935,6 +2967,20 @@ vim_default = true
 key = "g?"
 action = "rot13_selection"
 desc = "ROT13 the selection"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "gq"
+action = "reflow_selection"
+desc = "Reflow the selected lines"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "gw"
+action = "reflow_selection_keep_cursor"
+desc = "Reflow the selection, keeping the cursor"
 status = "implemented"
 vim_default = true
 

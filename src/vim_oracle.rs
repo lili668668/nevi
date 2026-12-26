@@ -33,6 +33,7 @@ mod one_command_cases;
 mod open_line_cases;
 mod playback_cases;
 mod read_only_register_cases;
+mod reflow_cases;
 mod register_play_cases;
 mod replace_cases;
 mod replace_key_cases;
@@ -85,6 +86,7 @@ use one_command_cases::ONE_COMMAND_CASES;
 use open_line_cases::OPEN_LINE_CASES;
 use playback_cases::PLAYBACK_CASES;
 use read_only_register_cases::READ_ONLY_REGISTER_CASES;
+use reflow_cases::REFLOW_CASES;
 use register_play_cases::REGISTER_PLAY_CASES;
 use replace_cases::REPLACE_CASES;
 use replace_key_cases::REPLACE_KEY_CASES;
@@ -1737,6 +1739,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "visual-register",
         cases: VISUAL_REGISTER_CASES,
+    },
+    OracleCategory {
+        name: "reflow",
+        cases: REFLOW_CASES,
     },
     OracleCategory {
         name: "case-operators",

@@ -295,7 +295,8 @@ impl Editor {
             | Operator::AutoIndent
             | Operator::Filter
             | Operator::Case(_)
-            | Operator::Comment => {}
+            | Operator::Comment
+            | Operator::Format { .. } => {}
         }
     }
 
@@ -322,6 +323,7 @@ impl Editor {
             Operator::Filter => self.filter_motion(motion, count),
             Operator::Case(case) => self.case_motion(case, motion, count),
             Operator::Comment => self.toggle_comment_motion(motion, count),
+            Operator::Format { keep_cursor } => self.format_motion(motion, count, keep_cursor),
         }
     }
 
@@ -351,7 +353,7 @@ impl Editor {
         let given_col = self.cursor.col;
         if matches!(
             op,
-            Operator::Case(_) | Operator::Comment | Operator::AutoIndent
+            Operator::Case(_) | Operator::Comment | Operator::AutoIndent | Operator::Format { .. }
         ) {
             self.start_doubled_operator(count);
         }
@@ -372,6 +374,9 @@ impl Editor {
             Operator::Filter => self.filter_line(count),
             Operator::Case(case) => self.case_lines(case, count),
             Operator::Comment => self.comment_counted_lines(count),
+            Operator::Format { keep_cursor } => {
+                self.format_counted_lines(count, given_col, keep_cursor)
+            }
         }
     }
 

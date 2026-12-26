@@ -1737,6 +1737,32 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
     vim_oracle("g?{motion}", "ROT13 with a motion", "g? takes a motion"),
     vim_oracle("g??", "ROT13 the line", "g?? rotates the line"),
     visual_oracle("g?", "ROT13 the selection", "Visual g?"),
+    vim_oracle(
+        "gq{motion}",
+        "Reflow the lines of a motion",
+        "gqj joins two lines",
+    ),
+    vim_oracle(
+        "gqq",
+        "Reflow the current line",
+        "gqq breaks a long line at the width",
+    ),
+    vim_oracle(
+        "gw{motion}",
+        "Reflow a motion, keeping the cursor on its text",
+        "gwG formats to the end",
+    ),
+    vim_oracle(
+        "gww",
+        "Reflow the line, keeping the cursor on its text",
+        "gww keeps the cursor on a later line",
+    ),
+    visual_oracle("gq", "Reflow the selected lines", "linewise visual gq"),
+    visual_oracle(
+        "gw",
+        "Reflow the selection, keeping the cursor",
+        "visual gw keeps the cursor",
+    ),
     visual_oracle(
         "<C-a>",
         "Add to the numbers of the selection",

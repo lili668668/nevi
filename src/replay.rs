@@ -14,6 +14,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::dot_repeat::{VisualRedo, VisualRepeat};
 use crate::editor::{Editor, Mode};
+use crate::input::Operator;
 use crate::terminal::handle_key;
 
 /// How often a running playback looks for Ctrl+C.
@@ -174,12 +175,13 @@ impl Editor {
 }
 
 /// A `q` that takes no register name (`:h q`): after an operator it fails,
-/// and a register being executed cannot start a recording, so there it does
-/// nothing. True when the key is dealt with.
+/// unless it is the one of `gqq`, and a register being executed cannot start a
+/// recording, so there it does nothing. True when the key is dealt with.
 pub(crate) fn refuse_record_key(editor: &mut Editor, key: KeyEvent) -> bool {
     if key.code != KeyCode::Char('q')
         || key.modifiers != KeyModifiers::NONE
         || editor.input_state.is_awaiting_key()
+        || editor.input_state.pending_operator == Some(Operator::Format { keep_cursor: false })
     {
         return false;
     }

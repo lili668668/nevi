@@ -45,6 +45,7 @@ mod one_command;
 mod operator_motion;
 mod paste_text;
 mod reference_rows;
+mod reflow;
 mod refused_write;
 mod register;
 mod replace;

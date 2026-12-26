@@ -131,6 +131,10 @@ pub enum Operator {
     /// `gu`, `gU`, `g~` and `g?`
     Case(CaseOperator),
     Comment, // gc
+    /// `gq`, and `gw`, which keeps the cursor on its text.
+    Format {
+        keep_cursor: bool,
+    },
 }
 
 impl Operator {
@@ -148,12 +152,17 @@ impl Operator {
             Operator::Case(CaseOperator::Uppercase) => 'U',
             Operator::Case(CaseOperator::ToggleCase) => '~',
             Operator::Case(CaseOperator::Rot13) => '?',
+            Operator::Format { keep_cursor: false } => 'q',
+            Operator::Format { keep_cursor: true } => 'w',
         }
     }
 
     /// Typed as `g` and a key.
     fn is_g_operator(self) -> bool {
-        matches!(self, Operator::Case(_) | Operator::Comment)
+        matches!(
+            self,
+            Operator::Case(_) | Operator::Comment | Operator::Format { .. }
+        )
     }
 }
 
@@ -1717,6 +1726,11 @@ impl InputState {
                 KeyAction::ShowDiagnosticFloat
             }
             ('g', KeyModifiers::NONE, KeyCode::Char('c')) => self.g_operator(Operator::Comment),
+            ('g', KeyModifiers::NONE, KeyCode::Char(c @ ('q' | 'w'))) => {
+                self.g_operator(Operator::Format {
+                    keep_cursor: c == 'w',
+                })
+            }
             ('g', KeyModifiers::NONE, KeyCode::Char('u')) => {
                 self.g_operator(Operator::Case(CaseOperator::Lowercase))
             }

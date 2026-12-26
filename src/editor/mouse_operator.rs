@@ -1,6 +1,7 @@
 //! An operator finished by a left click: the click is an exclusive charwise
 //! motion (`:h <LeftMouse>`), inclusive when it lands past the end of a line.
 
+use super::reflow::Format;
 use super::{Cursor, Editor};
 use crate::input::Operator;
 
@@ -114,6 +115,16 @@ impl Editor {
                     line: start.0,
                     col: start.1,
                 };
+            }
+            Operator::Format { keep_cursor } => {
+                self.format(Format {
+                    first,
+                    last,
+                    start_col: start.1,
+                    cursor,
+                    end_adjusted: false,
+                    keep_cursor,
+                });
             }
             Operator::Comment => {
                 if !matches!(span, Span::Empty) {

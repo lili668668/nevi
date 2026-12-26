@@ -209,7 +209,7 @@ The mouse works like nvim's `mouse=nvi` (on by default). Turn it off with
 
 A left click while a command is half typed works like Neovim:
 
-- After an operator (`d`, `c`, `y`, `>`, `<`, `=`, `gc`, `gu`, `gU`, `g~`, `g?`), the
+- After an operator (`d`, `c`, `y`, `>`, `<`, `=`, `gc`, `gq`, `gw`, `gu`, `gU`, `g~`, `g?`), the
   operator runs from the cursor to the clicked character, which is not included;
   a click past the end of a line takes the rest of it. `"{register}` applies and
   a count does not. One `u` undoes it, and `.` still repeats the change before it.
@@ -279,6 +279,7 @@ Operators are commands that wait for a motion. For example, `d` (delete) + `w` (
 | `g~` | Toggle case |
 | `g?` | ROT13 |
 | `gc` | [Toggle comment](#comment) |
+| `gq` / `gw` | [Reflow text](#reflowing-text) |
 
 The case operators, `g?` and `gc` take every motion, text object, search and mark another operator takes, such as `gUl`, `g~H`, `gU]]`, `g?/pat` or `gc'a`. Doubled they work on lines, with a count on that many: `guu` or `gugu`.
 
@@ -358,6 +359,17 @@ The case operators, `g?` and `gc` take every motion, text object, search and mar
 | `g??` / `g?g?` | ROT13 the entire line |
 
 > **Note:** As in Neovim, `guu`, `gUU`, `g~~` and `g??` with a count keep the column. Without one the cursor also keeps it, unless it was past the first non-blank, where it then goes.
+
+### Reflowing Text
+
+| Key | Action |
+|-----|--------|
+| `gq{motion}` | Reflow the lines the motion covers, as `gqip`, `gqG` or `gq'a` |
+| `gqq` / `gqgq` / `{n}gqq` | Reflow the current line, or n lines |
+| `gw{motion}` | The same as `gq{motion}`, but the cursor stays on its text |
+| `gww` / `gwgw` / `{n}gww` | The same as `gqq`, but the cursor stays on its text |
+
+Lines are joined and broken to the width of the window less one column, at most 79, as Neovim does while `textwidth` is unset; there is no setting for it. Blank lines, a change of comment leader and a list item start a new paragraph, and comment leaders (`//`, `/* */` with its ` * `, `>` quotes and the line comments of the file type) are repeated on new lines and removed from joined ones. New lines take the indent of the line they are broken from. Wide characters count two columns, and text without white space, such as a run of Chinese characters, is not broken.
 
 ### Join Lines
 
@@ -671,6 +683,7 @@ The Insert mode keys work here too; what they type replaces characters.
 | `u` / `U` | Lowercase / uppercase selection |
 | `gu` / `gU` / `g~` | Lowercase / uppercase / toggle case of selection |
 | `g?` | ROT13 the selection |
+| `gq` / `gw` | [Reflow](#reflowing-text) the selected lines; `gw` keeps the cursor on its text |
 | `Ctrl+a` / `Ctrl+x` | Add 1 (or count) to / subtract it from the first number of each selected line, looking only inside the selection |
 | `g Ctrl+a` / `g Ctrl+x` | The same, but each line with a number changes by one step more than the one before (1, 2, 3) |
 | `K` / `{n}K` | Open the [man page](#man-pages) of the selected text, in section n with a count |
