@@ -264,6 +264,7 @@ impl Editor {
         }
         self.anchor_substitute(matches[0].start.0);
         let done = self.apply_substitutions(&compiled, &matches);
+        self.list_change_at(matches[0].start.0);
         self.settle_substitute(&done, lines, ConfirmEnd::All);
         run.count_substitutions(&done);
         if let Some(print) = flags.print {
@@ -292,8 +293,6 @@ impl Editor {
     /// Undo returns to the start of the first line a substitute changed.
     fn anchor_substitute(&mut self, line: usize) {
         self.anchor_ex_change(line, 0);
-        let buffer = Some(self.buffer_key());
-        self.change_list.record_in(buffer, line, 0);
     }
 
     /// The `p`, `#` and `l` flags.

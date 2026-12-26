@@ -10,10 +10,6 @@ use crate::input::Motion;
 pub(crate) type Lines = (usize, usize);
 
 /// Whether `line` is in or beside the `len` lines from `top`.
-fn beside((top, len): (usize, usize), line: usize) -> bool {
-    (top..=top + len + 1).contains(&(line + 1))
-}
-
 impl Editor {
     /// Line `index` without its `\n`; the `\r` of a CRLF line stays.
     pub(crate) fn raw_line(&self, index: usize) -> String {
@@ -28,7 +24,7 @@ impl Editor {
         text
     }
 
-    fn raw_lines(&self, (first, last): Lines) -> Vec<String> {
+    pub(super) fn raw_lines(&self, (first, last): Lines) -> Vec<String> {
         (first..=last).map(|line| self.raw_line(line)).collect()
     }
 
@@ -78,44 +74,12 @@ impl Editor {
         self.mark_buffer_modified(self.current_buffer_idx);
     }
 
-    /// Before the first change of a command: where undo returns to and what
-    /// `g;` remembers.
-    pub(crate) fn begin_ex_change(&mut self, line: usize, col: usize) {
-        self.anchor_ex_change(line, col);
-        let buffer = Some(self.buffer_key());
-        self.change_list.record_in(buffer, line, col);
-    }
-
     /// `:d`, `:>` and `:<` remember where they were run from, except in a
     /// `:g`, which has done that.
     fn record_ex_jump(&mut self) {
         if self.global_lines.is_none() {
             self.record_jump();
         }
-    }
-
-    /// Where Vim's undo goes back to: the cursor when it is in or beside the
-    /// lines changed, `len` of them from `top`, and otherwise `top` in the
-    /// column aimed for.
-    pub(crate) fn near_change(
-        &self,
-        (top, len): (usize, usize),
-        cursor: (usize, usize),
-        curswant: usize,
-    ) -> (usize, usize) {
-        if beside((top, len), cursor.0) {
-            return cursor;
-        }
-        (top, self.column_on(top, curswant))
-    }
-
-    /// The character at screen column `curswant` of `line`, or of the last
-    /// line when there is no such line.
-    fn column_on(&self, line: usize, curswant: usize) -> usize {
-        let last = self.buffer().addressable_line_count().saturating_sub(1);
-        let line = line.min(last);
-        let end = self.buffer().line_len(line).saturating_sub(1);
-        self.col_at_screen_column(line, curswant).min(end)
     }
 
     pub(crate) fn cursor_to_first_non_blank(&mut self, line: usize) {
@@ -131,8 +95,7 @@ impl Editor {
     pub(crate) fn cursor_to_line(&mut self, line: usize, curswant: usize) {
         let last = self.buffer().addressable_line_count().saturating_sub(1);
         self.cursor.line = line.min(last);
-        self.move_to_curswant(curswant);
-        self.scroll_to_cursor();
+        self.restore_curswant(curswant);
     }
 
     /// A range with no command goes to its last line. It keeps the column
@@ -165,14 +128,8 @@ impl Editor {
         self.record_ex_jump();
         self.cursor_to_line(lines.0, curswant);
         let col = self.cursor.col;
-        self.begin_ex_change(lines.0, col);
+        self.anchor_ex_change(lines.0, col);
         self.splice_lines(lines.0, lines.1 - lines.0 + 1, &[], MarkEffect::Linewise);
-        // Ctrl-r comes back to the same place while there is such a line.
-        let redo = match lines.0 < self.buffer().addressable_line_count() {
-            true => col,
-            false => self.column_on(lines.0, curswant),
-        };
-        self.undo_stack.redo_to((lines.0, redo));
         self.registers
             .delete(register, RegisterContent::Lines(text), false);
         self.cursor_to_first_non_blank(lines.0);
@@ -200,15 +157,8 @@ impl Editor {
         }
         let curswant = self.curswant();
         let copied = self.raw_lines(lines);
-        let cursor = (self.cursor.line, self.cursor.col);
-        let (line, col) = self.near_change((to, 0), cursor, curswant);
-        self.begin_ex_change(line, col);
-        // The column undo leaves the cursor in, for Ctrl-r to aim at.
-        let last = self.buffer().addressable_line_count().saturating_sub(1);
-        let undone = self.screen_cells(to.min(last), col).0;
+        self.anchor_ex_change(self.cursor.line, self.cursor.col);
         self.splice_lines(to, 0, &copied, MarkEffect::Linewise);
-        let redo = self.near_change((to, copied.len()), cursor, undone);
-        self.undo_stack.redo_to(redo);
         let last = to + copied.len() - 1;
         self.cursor_to_line(last, curswant);
         self.undo_stack.set_op_marks((to, 0), (last, 0));
@@ -233,25 +183,10 @@ impl Editor {
         }
         let to = if below > last { below - count } else { below };
         let moved = self.raw_lines(lines);
-        // Vim has put the copy in place before it takes the lines away.
-        let source = if to < first { first + count } else { first };
-        // Vim's move is two changes, the copy and then the deletion, and the
-        // one undone or redone later counts only when it is higher up.
-        let cursor = (self.cursor.line, self.cursor.col);
-        let end = |(top, len): (usize, usize), (other, other_len): (usize, usize), col| {
-            let higher = other < top && beside((other, other_len), cursor.0);
-            match beside((top, len), cursor.0) || higher {
-                true => cursor,
-                false => (top, col),
-            }
-        };
-        let column = self.column_on(source, curswant);
-        let (line, col) = end((source, count), (below, 0), column);
-        self.begin_ex_change(line, col);
-        self.splice_lines(first, count, &[], MarkEffect::Moved { to });
-        self.splice_lines(to, 0, &moved, MarkEffect::Placed);
-        self.undo_stack
-            .redo_to(end((below, count), (source, 0), col));
+        self.anchor_ex_change(self.cursor.line, self.cursor.col);
+        let left_behind = if below <= first { first + count } else { first };
+        self.splice_lines(below, 0, &moved, MarkEffect::Moved { from: first, to });
+        self.splice_lines(left_behind, count, &[], MarkEffect::Placed);
         let end = to + count - 1;
         self.cursor_to_line(end, curswant);
         self.undo_stack.set_op_marks((to, 0), (end, 0));
@@ -271,7 +206,7 @@ impl Editor {
         }
         self.cursor.line = first;
         self.clamp_cursor();
-        self.begin_ex_change(first, self.cursor.col);
+        self.anchor_ex_change(first, self.cursor.col);
         let count = last - first + 1;
         if spaces {
             self.join_lines_count(count);
@@ -289,7 +224,7 @@ impl Editor {
         let column = self.curswant();
         self.record_ex_jump();
         self.cursor_to_line(lines.0, column);
-        self.begin_ex_change(lines.0, self.cursor.col);
+        self.anchor_ex_change(lines.0, self.cursor.col);
         let col = self.cursor.col;
         let version = self.buffer().version();
         let last_line = self.raw_line(lines.1);
@@ -317,7 +252,7 @@ impl Editor {
             .map(|line| self.as_buffer_line(line))
             .collect();
         self.cursor.line = first;
-        self.begin_ex_change(first, 0);
+        self.anchor_ex_change(first, 0);
         self.splice_lines(first, last - first + 1, &lines, MarkEffect::Linewise);
         self.cursor_to_first_non_blank(first);
         // With nothing left `']` is the line above.
@@ -380,29 +315,14 @@ impl Editor {
         if from_command {
             // Undo returns to the line the output was put below, also when
             // there is none.
-            self.begin_ex_change(above, 0);
+            self.anchor_ex_change(above, 0);
             self.splice_lines(first, 0, &lines, MarkEffect::Linewise);
             if count == 0 {
                 self.undo_stack.set_op_marks((above, 0), (above, 0));
                 return;
             }
         } else {
-            let cursor = (self.cursor.line, self.cursor.col);
-            let indent = lines
-                .get(at - first)
-                .map_or(0, |line| line.len() - line.trim_start().len());
-            let (line, col) = if (at..=at + 1).contains(&(cursor.0 + 1)) {
-                cursor
-            } else {
-                (at, 0)
-            };
-            self.begin_ex_change(line, col);
-            let redo = if (at..=at + count + 1).contains(&(cursor.0 + 1)) {
-                cursor
-            } else {
-                (at, indent)
-            };
-            self.undo_stack.redo_to(redo);
+            self.anchor_ex_change(self.cursor.line, self.cursor.col);
             self.splice_lines(first, 0, &lines, MarkEffect::Linewise);
             if count == 0 {
                 self.cursor_to_first_non_blank(at);

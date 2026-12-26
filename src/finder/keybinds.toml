@@ -806,6 +806,27 @@ status = "implemented"
 vim_default = true
 
 [[normal.editing]]
+key = "r<C-v>{code}"
+action = "replace_char_literal"
+desc = "Replace with a literal character, or one given by its code"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
+key = "r<C-e>"
+action = "replace_char_from_below"
+desc = "Replace with the character below"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
+key = "r<C-y>"
+action = "replace_char_from_above"
+desc = "Replace with the character above"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
 key = "J"
 action = "join_lines"
 desc = "Join line below with space"
@@ -1102,6 +1123,20 @@ status = "implemented"
 vim_default = true
 
 [[normal.macros]]
+key = "q{0-9}"
+action = "record_macro_numbered"
+desc = "Record a macro into a numbered register"
+status = "implemented"
+vim_default = true
+
+[[normal.macros]]
+key = "q\""
+action = "record_macro_register_zero"
+desc = "Record a macro into register \"0"
+status = "implemented"
+vim_default = true
+
+[[normal.macros]]
 key = "q"
 action = "stop_recording"
 desc = "Stop recording macro (when recording)"
@@ -1112,6 +1147,20 @@ vim_default = true
 key = "@{a-z}"
 action = "play_macro"
 desc = "Play macro from register"
+status = "implemented"
+vim_default = true
+
+[[normal.macros]]
+key = "@{register}"
+action = "play_register"
+desc = "Play the text of any other register"
+status = "implemented"
+vim_default = true
+
+[[normal.macros]]
+key = "@="
+action = "play_expression"
+desc = "Play the result of an expression"
 status = "implemented"
 vim_default = true
 

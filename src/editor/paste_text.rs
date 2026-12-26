@@ -152,8 +152,7 @@ impl Editor {
             );
             self.buffers[self.current_buffer_idx].insert_str(line, col, text);
             self.move_cursor_to_paste_end(line, col, text);
-            self.undo_stack
-                .end_undo_group(self.cursor.line, self.cursor.col);
+            self.undo_stack.end_undo_group();
         }
 
         // After insert-mode <C-o> the paste was the one Normal command.

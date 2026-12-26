@@ -12,7 +12,7 @@
 
 use std::ops::Range;
 
-use super::{Change, Editor};
+use super::{Change, Editor, Mode};
 
 /// Vim's largest count.
 const MAX_COUNT: i64 = 999_999_999;
@@ -204,8 +204,7 @@ impl Editor {
         let line = self.cursor.line;
         self.undo_stack
             .set_op_marks((line, change.start), (line, self.cursor.col));
-        self.undo_stack.redo_returns_to_start();
-        self.undo_stack.end_undo_group(line, self.cursor.col);
+        self.undo_stack.end_undo_group();
     }
 
     /// `{Visual}Ctrl-a` / `Ctrl-x` change the first number on each selected
@@ -218,6 +217,7 @@ impl Editor {
         let delta = delta.clamp(-MAX_COUNT, MAX_COUNT);
         let (top, ..) = self.get_visual_range();
         let col = self.selection_start_col();
+        let linewise = self.mode == Mode::VisualLine;
         let ranges = self.selected_line_ranges();
         let buffer_idx = self.current_buffer_idx;
         self.exit_visual_mode();
@@ -249,13 +249,15 @@ impl Editor {
             }
         }
 
+        if linewise {
+            self.cursor.col = 0;
+        }
         self.clamp_cursor();
         self.scroll_to_cursor();
         self.expire_curswant();
         if let Some((start, end)) = marks {
             self.undo_stack.set_op_marks(start, end);
-            self.undo_stack
-                .end_undo_group(self.cursor.line, self.cursor.col);
+            self.undo_stack.end_undo_group();
             self.mark_buffer_modified(buffer_idx);
         }
     }

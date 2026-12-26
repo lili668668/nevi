@@ -10,10 +10,13 @@ mod ex_range;
 mod ex_sort;
 mod marked_lines;
 mod substitute;
+mod surround_lines;
 use block_insert::BlockInsert;
 pub use block_insert::VisualBlockEdit;
+use surround_lines::SurroundRange;
 mod buffer;
 mod case;
+mod comment;
 mod cursor;
 mod file_info;
 mod formatting;
@@ -21,9 +24,14 @@ mod man_window;
 mod save;
 mod visual_count;
 pub use formatting::{BufferFormatOutcome, FormatPolicy};
+use jumps::is_jump_motion;
+pub use jumps::{ChangeList, ChangeLocation, JumpList, JumpLocation};
 pub use save::{FormatRequest, SaveProgress, SaveSummary, WriteOptions};
+mod history;
 mod increment;
 mod insert_paging;
+mod jumps;
+mod macro_registers;
 mod macros;
 mod mark_adjust;
 mod marks;
@@ -32,6 +40,7 @@ mod mouse_operator;
 mod operator_motion;
 mod paste_text;
 mod reference_rows;
+mod refused_write;
 mod register;
 mod replace;
 #[cfg(test)]
@@ -147,6 +156,8 @@ pub enum ExpressionRegisterTarget {
     Normal,
     /// Insert mode: insert the result immediately at the cursor.
     Insert,
+    /// `@=`: type the result this many times.
+    Play(usize),
 }
 
 impl Mode {
@@ -693,290 +704,6 @@ impl SearchState {
     }
 }
 
-/// A position in the jump list
-#[derive(Debug, Clone)]
-pub struct JumpLocation {
-    /// Path to the file (None for scratch buffers)
-    pub path: Option<std::path::PathBuf>,
-    /// Line number
-    pub line: usize,
-    /// Column number
-    pub col: usize,
-}
-
-/// Jump list for navigation history (like Vim's Ctrl+o/Ctrl+i)
-#[derive(Debug, Clone, Default)]
-pub struct JumpList {
-    /// List of jump locations
-    jumps: Vec<JumpLocation>,
-    /// Current position in the jump list
-    /// When position == jumps.len(), we're "at the end" (current location, not navigating)
-    position: usize,
-}
-
-impl JumpList {
-    /// Check if we're at the end (not navigating history)
-    fn is_at_end(&self) -> bool {
-        self.position >= self.jumps.len()
-    }
-
-    /// Record a jump (before jumping to a new location)
-    pub fn record(&mut self, path: Option<std::path::PathBuf>, line: usize, col: usize) {
-        // When making a new jump while navigating, truncate forward history
-        if !self.is_at_end() {
-            self.jumps.truncate(self.position + 1);
-        }
-
-        // Don't record duplicate consecutive jumps, the newest one counts
-        if let Some(last) = self.jumps.last_mut() {
-            if last.path == path && last.line == line {
-                last.col = col;
-                self.position = self.jumps.len();
-                return;
-            }
-        }
-
-        self.jumps.push(JumpLocation { path, line, col });
-        self.position = self.jumps.len();
-
-        // Limit jump list size
-        const MAX_JUMPS: usize = 100;
-        if self.jumps.len() > MAX_JUMPS {
-            self.jumps.remove(0);
-            self.position = self.jumps.len();
-        }
-    }
-
-    /// All recorded jumps, oldest first (for shada export).
-    pub fn entries(&self) -> &[JumpLocation] {
-        &self.jumps
-    }
-
-    /// Replace the list with a previous session's jumps, positioned at the
-    /// end so the first Ctrl+o walks back from the current location.
-    pub fn restore(&mut self, jumps: Vec<JumpLocation>) {
-        self.position = jumps.len();
-        self.jumps = jumps;
-    }
-
-    /// Go back in the jump list (Ctrl+o)
-    /// Takes current location to save if we're starting to navigate
-    pub fn go_back(
-        &mut self,
-        current_path: Option<std::path::PathBuf>,
-        current_line: usize,
-        current_col: usize,
-    ) -> Option<&JumpLocation> {
-        let mut inserted_current_snapshot = false;
-
-        // If at end and we have history, save current position first
-        if self.is_at_end() && !self.jumps.is_empty() {
-            // Only save if different from last entry
-            if let Some(last) = self.jumps.last() {
-                if last.path != current_path || last.line != current_line {
-                    self.jumps.push(JumpLocation {
-                        path: current_path,
-                        line: current_line,
-                        col: current_col,
-                    });
-                    self.position = self.jumps.len();
-                    inserted_current_snapshot = true;
-                }
-            }
-        }
-
-        if self.position == 0 {
-            None
-        } else {
-            // Move to the previous jump.
-            self.position -= 1;
-
-            // If we just inserted the current location snapshot, skip over it so
-            // the first Ctrl+o actually goes to an older position.
-            if inserted_current_snapshot && self.position > 0 {
-                self.position -= 1;
-            }
-
-            self.jumps.get(self.position)
-        }
-    }
-
-    /// Go forward in the jump list (Ctrl+i)
-    pub fn go_forward(&mut self) -> Option<&JumpLocation> {
-        if self.position < self.jumps.len().saturating_sub(1) {
-            self.position += 1;
-            self.jumps.get(self.position)
-        } else {
-            None
-        }
-    }
-
-    /// Whether `steps` Ctrl+o motions are possible from the current location.
-    /// Per :h CTRL-O, a count larger than the jump list does nothing.
-    pub fn can_go_back(
-        &self,
-        current_path: Option<std::path::PathBuf>,
-        current_line: usize,
-        current_col: usize,
-        steps: usize,
-    ) -> bool {
-        let mut trial = self.clone();
-        Self::walk_back(&mut trial, current_path, current_line, current_col, steps)
-    }
-
-    /// Whether `steps` Ctrl+i motions are possible from the current navigator position.
-    pub fn can_go_forward(&self, steps: usize) -> bool {
-        let mut trial = self.clone();
-        Self::walk_forward(&mut trial, steps)
-    }
-
-    fn walk_back(
-        jump_list: &mut JumpList,
-        mut current_path: Option<std::path::PathBuf>,
-        mut current_line: usize,
-        mut current_col: usize,
-        steps: usize,
-    ) -> bool {
-        for _ in 0..steps {
-            let Some(loc) = jump_list.go_back(current_path, current_line, current_col) else {
-                return false;
-            };
-            current_path = loc.path.clone();
-            current_line = loc.line;
-            current_col = loc.col;
-        }
-        true
-    }
-
-    fn walk_forward(jump_list: &mut JumpList, steps: usize) -> bool {
-        for _ in 0..steps {
-            if jump_list.go_forward().is_none() {
-                return false;
-            }
-        }
-        true
-    }
-
-    /// Advance the navigator `steps` times and return the final target only.
-    pub fn go_back_steps(
-        &mut self,
-        current_path: Option<std::path::PathBuf>,
-        current_line: usize,
-        current_col: usize,
-        steps: usize,
-    ) -> Option<JumpLocation> {
-        let mut path = current_path;
-        let mut line = current_line;
-        let mut col = current_col;
-        let mut target = None;
-        for _ in 0..steps {
-            let loc = self.go_back(path, line, col)?.clone();
-            path = loc.path.clone();
-            line = loc.line;
-            col = loc.col;
-            target = Some(loc);
-        }
-        target
-    }
-
-    /// Advance forward `steps` times and return the final target only.
-    pub fn go_forward_steps(&mut self, steps: usize) -> Option<JumpLocation> {
-        let mut target = None;
-        for _ in 0..steps {
-            target = Some(self.go_forward()?.clone());
-        }
-        target
-    }
-}
-
-/// A position in the change list (where edits occurred)
-#[derive(Debug, Clone)]
-pub struct ChangeLocation {
-    /// Line number where change occurred
-    pub line: usize,
-    /// Column number where change occurred
-    pub col: usize,
-    /// The [`Editor::buffer_key`] of the changed buffer
-    pub buffer: Option<String>,
-}
-
-/// Change list for navigating to previous edit positions (g; and g,)
-#[derive(Debug, Default)]
-pub struct ChangeList {
-    /// List of change locations
-    changes: Vec<ChangeLocation>,
-    /// Current position in the change list
-    /// When position == changes.len(), we're "at the end" (not navigating)
-    position: usize,
-    /// Set while another buffer is edited, whose changes are not listed
-    muted: bool,
-}
-
-impl ChangeList {
-    /// Maximum number of changes to track
-    const MAX_CHANGES: usize = 100;
-
-    /// Record a change position
-    pub fn record(&mut self, line: usize, col: usize) {
-        self.record_in(None, line, col);
-    }
-
-    /// Record a change position in the buffer with key `buffer`
-    fn record_in(&mut self, buffer: Option<String>, line: usize, col: usize) {
-        if self.muted {
-            return;
-        }
-        // Don't record duplicate consecutive changes on the same line
-        if let Some(last) = self.changes.last() {
-            if last.line == line && last.buffer == buffer {
-                // Update the column position instead of adding a new entry
-                self.changes.last_mut().unwrap().col = col;
-                self.position = self.changes.len();
-                return;
-            }
-        }
-
-        self.changes.push(ChangeLocation { line, col, buffer });
-        self.position = self.changes.len();
-
-        // Limit change list size
-        if self.changes.len() > Self::MAX_CHANGES {
-            self.changes.remove(0);
-            self.position = self.changes.len();
-        }
-    }
-
-    /// Go to older change position (g;)
-    pub fn go_older(&mut self) -> Option<&ChangeLocation> {
-        if self.position > 0 {
-            self.position -= 1;
-            self.changes.get(self.position)
-        } else {
-            None
-        }
-    }
-
-    /// Go to newer change position (g,)
-    pub fn go_newer(&mut self) -> Option<&ChangeLocation> {
-        let newest = self.changes.len().checked_sub(1)?;
-        if self.position == newest {
-            return None;
-        }
-        self.position = (self.position + 1).min(newest);
-        self.changes.get(self.position)
-    }
-
-    /// Get the most recent change position without changing list navigation.
-    pub fn latest(&self) -> Option<&ChangeLocation> {
-        self.changes.last()
-    }
-
-    /// Check if we have any changes recorded
-    pub fn is_empty(&self) -> bool {
-        self.changes.is_empty()
-    }
-}
-
 /// Autocomplete state
 pub struct CompletionState {
     /// Whether completion popup is active
@@ -1434,6 +1161,8 @@ pub struct Editor {
     /// Pending block insert/append started from Visual Block mode.
     pub pending_visual_block_edit: Option<VisualBlockEdit>,
     redone_block: Option<block::RedoneBlock>,
+    /// The column `.` was typed in while it redoes a linewise Visual operator.
+    redone_lines_col: Option<usize>,
     /// The size of the last Visual area an operator took, for `{count}v`.
     operated_area: Option<VisualExtent>,
     /// What runs `man` for `{Visual}K`.
@@ -1459,6 +1188,8 @@ pub struct Editor {
     pub last_inserted_text: Option<String>,
     /// Text inserted during the active insert session.
     current_inserted_text: String,
+    /// How much of that `o` or `O` put there before anything was typed.
+    opened_line_len: usize,
     /// Number of times the active counted insertion is repeated on exit.
     insert_session_repeat_count: usize,
     /// Indent added by the last new or changed line, until something is typed.
@@ -1481,6 +1212,9 @@ pub struct Editor {
     /// Previous jump position for `''` command (path, line, col)
     /// This is the position from which the last jump was made
     pub previous_jump_position: Option<(Option<std::path::PathBuf>, usize, usize)>,
+    /// What `previous_jump_position` held before the jump of the command now
+    /// running.
+    replaced_previous_context: Option<Option<(Option<std::path::PathBuf>, usize, usize)>>,
     /// The line of `previous_jump_position` was deleted, so `''` fails.
     previous_jump_deleted: bool,
     /// Language-specific configuration (formatters, tab_width overrides)
@@ -1752,6 +1486,19 @@ impl ThemePicker {
             self.selected = self.filtered.len().saturating_sub(1);
         }
     }
+}
+
+/// `".p` types the text again, so over several lines the cursor ends on its
+/// last character: that many lines down, at that column.
+fn typed_text_end(register: Option<char>, content: &RegisterContent) -> Option<(usize, usize)> {
+    let RegisterContent::Chars(text) = content else {
+        return None;
+    };
+    let (before, last) = text.rsplit_once('\n').filter(|_| register == Some('.'))?;
+    Some((
+        before.matches('\n').count() + 1,
+        last.chars().count().saturating_sub(1),
+    ))
 }
 
 fn evaluate_expression_register(input: &str) -> Result<String, String> {
@@ -2061,6 +1808,7 @@ impl Editor {
             last_visual_selection: None,
             pending_visual_block_edit: None,
             redone_block: None,
+            redone_lines_col: None,
             operated_area: None,
             man_program: crate::man_page::run_man,
             macros: MacroState::new(),
@@ -2073,6 +1821,7 @@ impl Editor {
             insert_session_start: (0, 0),
             last_inserted_text: None,
             current_inserted_text: String::new(),
+            opened_line_len: 0,
             insert_session_repeat_count: 1,
             unused_autoindent: None,
             replace_session: ReplaceSession::default(),
@@ -2083,6 +1832,7 @@ impl Editor {
             expression_register_value: None,
             pending_insert_normal_once: false,
             previous_jump_position: None,
+            replaced_previous_context: None,
             previous_jump_deleted: false,
             languages_config: crate::config::load_languages_config(),
             startup_errors,
@@ -2302,15 +2052,20 @@ impl Editor {
 
     /// Open the macro-lens overview: every recorded register as vim notation.
     pub fn open_macros_view(&mut self) {
-        let entries: Vec<(char, Result<String, String>)> = self
+        let registers: Vec<char> = self
             .macros
             .recorded()
             .into_iter()
-            .map(|(register, keys)| {
-                (
+            .map(|(register, _)| register)
+            .collect();
+        let entries: Vec<(char, Result<String, String>)> = registers
+            .into_iter()
+            .filter_map(|register| {
+                let keys = self.macro_keys(register)?;
+                Some((
                     register,
-                    crate::input::key_notation::encode_key_sequence(keys),
-                )
+                    crate::input::key_notation::encode_key_sequence(&keys),
+                ))
             })
             .collect();
         let content = crate::macro_lens::render_macros_view(&entries);
@@ -2330,8 +2085,8 @@ impl Editor {
         if self.macros.is_recording() {
             return Err("Cannot edit a macro while recording".to_string());
         }
-        let notation = match self.macros.get_macro(register) {
-            Some(keys) => crate::input::key_notation::encode_key_sequence(keys)
+        let notation = match self.macro_keys(register) {
+            Some(keys) => crate::input::key_notation::encode_key_sequence(&keys)
                 .map_err(|reason| format!("Macro @{register} cannot be edited: {reason}"))?,
             None => String::new(),
         };
@@ -2361,7 +2116,7 @@ impl Editor {
         } else {
             format!("Macro @{register} updated ({} keys)", keys.len())
         };
-        self.macros.set_macro(register, keys);
+        self.store_macro(register, keys);
         let was_dirty = self.buffer().dirty;
         self.buffer_mut().dirty = false;
         self.mark_bufferline_if_dirty_changed(self.current_buffer_idx, was_dirty);
@@ -2378,8 +2133,11 @@ impl Editor {
             ..Default::default()
         };
 
-        for (register, keys) in self.macros.recorded() {
-            if let Ok(notation) = crate::input::key_notation::encode_key_sequence(keys) {
+        for (register, keys) in self.current_recordings() {
+            if !register.is_ascii_lowercase() {
+                continue;
+            }
+            if let Ok(notation) = crate::input::key_notation::encode_key_sequence(&keys) {
                 state.macros.insert(register, notation);
             }
         }
@@ -2434,16 +2192,17 @@ impl Editor {
 
     /// Restore a previous session's shada state. Entries that no longer parse
     /// (hand-edited macros) are skipped; everything else loads independently.
+    /// Macros load after registers, so one wins over text an older file kept
+    /// under the same name.
     pub fn apply_shada(&mut self, state: crate::shada::ShadaState) {
-        for (register, notation) in state.macros {
-            if let Ok(keys) = crate::input::key_notation::parse_key_sequence(&notation) {
-                self.macros.set_macro(register, keys);
-            }
-        }
-
         for (register, entry) in state.registers {
             self.registers
                 .set(Some(register), RegisterContent::from_shada_entry(entry));
+        }
+        for (register, notation) in state.macros {
+            if let Ok(keys) = crate::input::key_notation::parse_key_sequence(&notation) {
+                self.store_macro(register, keys);
+            }
         }
         if let Some(entry) = state.unnamed_register {
             self.registers
@@ -2980,8 +2739,7 @@ impl Editor {
         self.last_edit_at = Some(Instant::now());
 
         // End the undo group so LSP edits are a single undo operation
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
 
         // Ensure cursor is in valid position
         self.clamp_cursor();
@@ -3647,7 +3405,7 @@ impl Editor {
 
         let cursor_line = self.cursor.line;
         let cursor_col = self.cursor.col;
-        self.undo_stack.end_undo_group(cursor_line, cursor_col);
+        self.undo_stack.end_undo_group();
         self.undo_stack.begin_undo_group(cursor_line, cursor_col);
 
         // Record what actually lands in the buffer: set_content may append
@@ -3665,8 +3423,7 @@ impl Editor {
         let max_col = self.buffer().line_len(self.cursor.line);
         self.cursor.col = cursor_col.min(max_col);
 
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         self.save_current_undo_stack();
         self.last_syntax_version = 0;
     }
@@ -3734,8 +3491,7 @@ impl Editor {
         if above {
             self.cursor.line += count;
         }
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         self.scroll_to_cursor();
     }
 
@@ -5386,8 +5142,7 @@ impl Editor {
 
         let deleted = self.delete_range(start.0, start.1, end.0, end.1);
 
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         deleted
     }
 
@@ -5408,8 +5163,7 @@ impl Editor {
 
         let deleted = self.delete_lines(self.cursor.line, count);
 
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         self.move_to_curswant(curswant);
 
         self.registers
@@ -5421,6 +5175,7 @@ impl Editor {
         self.registers.yank(register, RegisterContent::Chars(text));
         self.set_yank_marks(start.0, start.1, end.0, end.1, false);
         self.set_status("Yanked");
+        self.report_refused_write(register);
     }
 
     /// Yank count lines (yy operation)
@@ -5441,6 +5196,7 @@ impl Editor {
             format!("{} lines yanked", count)
         };
         self.set_status(msg);
+        self.report_refused_write(register);
     }
 
     fn change_span(&mut self, start: (usize, usize), end: (usize, usize), register: Option<char>) {
@@ -5508,6 +5264,13 @@ impl Editor {
                 .filter(|text| !text.is_empty())
                 .cloned()
                 .map(RegisterContent::Chars),
+            Some('/') => self
+                .search
+                .last_pattern
+                .as_ref()
+                .filter(|pattern| !pattern.is_empty())
+                .cloned()
+                .map(RegisterContent::Chars),
             Some('=') => self
                 .expression_register_value
                 .as_ref()
@@ -5536,7 +5299,7 @@ impl Editor {
         }
         self.begin_change();
         if let Some((line, col)) = preferred_redo_cursor {
-            self.undo_stack.prefer_current_cursor_after(line, col);
+            self.undo_stack.anchor_first_change_at(line, col);
         }
 
         match content {
@@ -5582,7 +5345,7 @@ impl Editor {
                     );
                     self.cursor.col = 0;
                 } else {
-                    self.cursor.col = self.find_first_non_blank(first_inserted_line);
+                    self.cursor.col = self.non_blank_or_last(first_inserted_line);
                 }
 
                 self.scroll_to_cursor();
@@ -5631,8 +5394,7 @@ impl Editor {
             }
         }
 
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
     }
 
     /// Paste after cursor count times.
@@ -5640,11 +5402,10 @@ impl Editor {
         if let Some(content) = self.register_content_for_paste(register) {
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
-            self.paste_content_after(
-                self.repeat_register_content(content, count),
-                false,
-                redo_cursor,
-            );
+            let content = self.repeat_register_content(content, count);
+            let typed_end = typed_text_end(register, &content);
+            self.paste_content_after(content, false, redo_cursor);
+            self.move_to_typed_end(typed_end);
         }
         self.check_clipboard_error();
     }
@@ -5734,7 +5495,7 @@ impl Editor {
         }
         self.begin_change();
         if let Some((line, col)) = preferred_redo_cursor {
-            self.undo_stack.prefer_current_cursor_after(line, col);
+            self.undo_stack.anchor_first_change_at(line, col);
         }
 
         match content {
@@ -5767,7 +5528,7 @@ impl Editor {
                             .saturating_sub(1),
                     );
                 } else {
-                    self.cursor.col = self.find_first_non_blank(insert_line);
+                    self.cursor.col = self.non_blank_or_last(insert_line);
                 }
                 self.scroll_to_cursor();
             }
@@ -5806,8 +5567,7 @@ impl Editor {
             }
         }
 
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
     }
 
     /// Paste before cursor count times.
@@ -5815,11 +5575,10 @@ impl Editor {
         if let Some(content) = self.register_content_for_paste(register) {
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
-            self.paste_content_before(
-                self.repeat_register_content(content, count),
-                false,
-                redo_cursor,
-            );
+            let content = self.repeat_register_content(content, count);
+            let typed_end = typed_text_end(register, &content);
+            self.paste_content_before(content, false, redo_cursor);
+            self.move_to_typed_end(typed_end);
         }
         self.check_clipboard_error();
     }
@@ -5836,6 +5595,12 @@ impl Editor {
             );
         }
         self.check_clipboard_error();
+    }
+
+    fn move_to_typed_end(&mut self, end: Option<(usize, usize)>) {
+        if let Some((lines, col)) = end {
+            self.move_to(self.cursor.line + lines, col);
+        }
     }
 
     fn repeat_register_content(&self, content: RegisterContent, count: usize) -> RegisterContent {
@@ -5872,6 +5637,8 @@ impl Editor {
         self.mode = Mode::Insert;
         self.begin_insert_session();
         self.begin_change();
+        self.undo_stack
+            .anchor_first_change_at(self.cursor.line, self.cursor.col);
     }
 
     /// Enter insert mode after cursor
@@ -5887,6 +5654,8 @@ impl Editor {
         self.mode = Mode::Insert;
         self.begin_insert_session();
         self.begin_change();
+        self.undo_stack
+            .anchor_first_change_at(self.cursor.line, self.cursor.col);
         self.show_cursor_column();
     }
 
@@ -5901,7 +5670,7 @@ impl Editor {
         self.begin_insert_session();
         self.begin_change();
         self.undo_stack
-            .prefer_current_cursor_after(self.cursor.line, self.cursor.col);
+            .anchor_first_change_at(self.cursor.line, self.cursor.col);
         self.show_cursor_column();
     }
 
@@ -5936,7 +5705,7 @@ impl Editor {
                     self.begin_insert_session();
                     self.begin_change();
                     self.undo_stack
-                        .prefer_current_cursor_after(self.cursor.line, self.cursor.col);
+                        .anchor_first_change_at(self.cursor.line, self.cursor.col);
                     return;
                 }
             }
@@ -5947,7 +5716,7 @@ impl Editor {
         self.begin_insert_session();
         self.begin_change();
         self.undo_stack
-            .prefer_current_cursor_after(self.cursor.line, self.cursor.col);
+            .anchor_first_change_at(self.cursor.line, self.cursor.col);
     }
 
     /// Temporarily leave insert mode so the next normal command can run.
@@ -5979,6 +5748,7 @@ impl Editor {
         self.expire_curswant();
         self.insert_session_start = (self.cursor.line, self.cursor.col);
         self.current_inserted_text.clear();
+        self.opened_line_len = 0;
         self.insert_session_repeat_count = 1;
     }
 
@@ -5992,10 +5762,10 @@ impl Editor {
     }
 
     fn finish_insert_session(&mut self) {
-        if !self.current_inserted_text.is_empty() {
-            self.last_inserted_text = Some(std::mem::take(&mut self.current_inserted_text));
-        } else {
-            self.current_inserted_text.clear();
+        let text = std::mem::take(&mut self.current_inserted_text);
+        let typed = text.get(self.opened_line_len..).unwrap_or_default();
+        if !typed.is_empty() {
+            self.last_inserted_text = Some(typed.to_string());
         }
     }
 
@@ -6110,7 +5880,11 @@ impl Editor {
             return false;
         };
         let expression = std::mem::take(&mut self.expression_register_input);
-        let result = match evaluate_expression_register(&expression) {
+        let previous = self.expression_register_value.clone();
+        let result = match previous
+            .filter(|_| expression.is_empty())
+            .map_or_else(|| evaluate_expression_register(&expression), Ok)
+        {
             Ok(result) => result,
             Err(err) => {
                 self.input_state.selected_register = None;
@@ -6129,6 +5903,7 @@ impl Editor {
                 self.insert_text_at_cursor(&result);
                 self.clear_status();
             }
+            ExpressionRegisterTarget::Play(_) => self.clear_status(),
         }
         true
     }
@@ -6245,8 +6020,7 @@ impl Editor {
         }
 
         // End any current undo group
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         self.input_state.pending_find_char = None;
 
         // Hide any active popups
@@ -6618,6 +6392,9 @@ impl Editor {
         if deleted.is_empty() {
             return;
         }
+        if self.refuses_write(Operator::Delete, register) {
+            return;
+        }
 
         self.begin_change();
         self.record_change(Change::delete(self.cursor.line, start_col, deleted.clone()));
@@ -6628,8 +6405,7 @@ impl Editor {
             end_col + 1,
         );
         self.cursor.col = start_col;
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         self.registers
             .delete(register, RegisterContent::Chars(deleted), true);
         self.clamp_cursor();
@@ -6674,6 +6450,10 @@ impl Editor {
             return;
         }
 
+        self.cursor.col = start_col;
+        if self.refuses_write(Operator::Delete, register) {
+            return;
+        }
         self.begin_change();
         self.record_change(Change::delete(self.cursor.line, start_col, deleted.clone()));
         self.buffers[self.current_buffer_idx].delete_range(
@@ -6682,9 +6462,7 @@ impl Editor {
             self.cursor.line,
             end_col + 1,
         );
-        self.cursor.col = start_col;
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         self.registers
             .delete(register, RegisterContent::Chars(deleted), true);
     }
@@ -6809,7 +6587,7 @@ impl Editor {
         let insert_text = format!("\n{}", indent);
         self.begin_change();
         self.undo_stack
-            .prefer_current_cursor_after(redo_cursor.0, redo_cursor.1);
+            .anchor_first_change_at(redo_cursor.0, redo_cursor.1);
         self.record_change(
             Change::insert(self.cursor.line, line_len, insert_text.clone())
                 .with_mark_effect(MarkEffect::Appended),
@@ -6822,6 +6600,7 @@ impl Editor {
         self.mode = Mode::Insert;
         self.begin_insert_session();
         self.record_inserted_text(&insert_text);
+        self.opened_line_len = self.current_inserted_text.len();
         self.note_autoindent();
         self.scroll_to_cursor();
     }
@@ -6841,7 +6620,7 @@ impl Editor {
         let insert_text = format!("{}\n", indent);
         self.begin_change();
         self.undo_stack
-            .prefer_current_cursor_after(redo_cursor.0, redo_cursor.1);
+            .anchor_first_change_at(redo_cursor.0, redo_cursor.1);
         self.record_change(Change::insert(self.cursor.line, 0, insert_text.clone()));
 
         self.buffers[self.current_buffer_idx].insert_str(self.cursor.line, 0, &insert_text);
@@ -6852,6 +6631,7 @@ impl Editor {
         self.begin_insert_session();
         // A count repeats this line below the one typed, like `o`.
         self.record_inserted_text(&format!("\n{indent}"));
+        self.opened_line_len = self.current_inserted_text.len();
         self.note_autoindent();
         self.scroll_to_cursor();
     }
@@ -6921,119 +6701,6 @@ impl Editor {
         self.scroll_to_cursor();
     }
 
-    /// Record current position in jump list (call before jumping)
-    pub fn record_jump(&mut self) {
-        self.record_jump_at(self.cursor.line, self.cursor.col);
-    }
-
-    /// Record a jump from `line`/`col` in the current buffer, for motions
-    /// that only count as a jump once they have moved the cursor.
-    fn record_jump_at(&mut self, line: usize, col: usize) {
-        let path = self.buffer().path.clone();
-        // Save the position as "previous jump position" for '' command
-        self.previous_jump_position = Some((path.clone(), line, col));
-        self.previous_jump_deleted = false;
-        self.jump_list.record(path, line, col);
-    }
-
-    /// Go back in the jump list (Ctrl+o). A count goes back that many entries;
-    /// if the count exceeds the list, the cursor stays put (:h CTRL-O).
-    pub fn jump_back(&mut self, count: usize) -> bool {
-        let count = count.max(1);
-        let current_path = self.buffer().path.clone();
-        let current_line = self.cursor.line;
-        let current_col = self.cursor.col;
-
-        if !self
-            .jump_list
-            .can_go_back(current_path.clone(), current_line, current_col, count)
-        {
-            return false;
-        }
-
-        let Some(loc) =
-            self.jump_list
-                .go_back_steps(current_path, current_line, current_col, count)
-        else {
-            return false;
-        };
-        self.jump_to_list_location(loc)
-    }
-
-    /// Go forward in the jump list (Ctrl+i). Same count rules as jump_back.
-    pub fn jump_forward(&mut self, count: usize) -> bool {
-        let count = count.max(1);
-
-        if !self.jump_list.can_go_forward(count) {
-            return false;
-        }
-
-        let Some(loc) = self.jump_list.go_forward_steps(count) else {
-            return false;
-        };
-        self.jump_to_list_location(loc)
-    }
-
-    fn jump_to_list_location(&mut self, loc: JumpLocation) -> bool {
-        if loc.path != self.buffer().path {
-            if let Some(path) = loc.path {
-                if self.open_file(path).is_err() {
-                    return false;
-                }
-            }
-        }
-        self.cursor.line = loc.line;
-        self.cursor.col = loc.col;
-        self.clamp_cursor();
-        self.scroll_to_cursor();
-        true
-    }
-
-    /// Jump to the line of the previous position ('' command).
-    pub fn jump_to_previous_position_line(&mut self) -> bool {
-        self.jump_to_previous_position(false)
-    }
-
-    /// Jump to the exact previous position (`` command).
-    pub fn jump_to_previous_position_exact(&mut self) -> bool {
-        self.jump_to_previous_position(true)
-    }
-
-    /// Jump to previous position and toggle back on repeated use.
-    fn jump_to_previous_position(&mut self, exact: bool) -> bool {
-        if let Some((prev_path, prev_line, prev_col)) = self.previous_jump_position.take() {
-            // Save current position so we can toggle back
-            let current_path = self.buffer().path.clone();
-            let current_line = self.cursor.line;
-            let current_col = self.cursor.col;
-            self.previous_jump_position = Some((current_path.clone(), current_line, current_col));
-
-            // Check if we need to switch files
-            if prev_path != current_path {
-                if let Some(path) = prev_path {
-                    if self.open_file(path).is_err() {
-                        return false;
-                    }
-                }
-            }
-
-            self.cursor.line = prev_line;
-            self.cursor.col = if exact {
-                prev_col
-            } else {
-                self.find_first_non_blank(self.cursor.line)
-            };
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-            true
-        } else {
-            if self.previous_jump_deleted {
-                self.fail_command();
-            }
-            false
-        }
-    }
-
     /// Go to older change position (g;)
     pub fn change_list_older(&mut self) -> bool {
         if let Some(loc) = self.change_list.go_older().cloned() {
@@ -7072,6 +6739,7 @@ impl Editor {
 
     fn jump_to_last_change(&mut self, exact: bool) -> bool {
         if let Some(loc) = self.change_list.latest().cloned() {
+            self.record_jump();
             self.cursor.line = loc.line;
             self.cursor.col = if exact {
                 loc.col
@@ -7104,6 +6772,7 @@ impl Editor {
 
     fn jump_to_last_insert(&mut self, exact: bool) -> bool {
         if let Some((line, col)) = self.last_insert_position {
+            self.record_jump();
             self.cursor.line = line;
             self.cursor.col = if exact {
                 col
@@ -7145,6 +6814,7 @@ impl Editor {
         let Some((line, col)) = self.special_mark_position(mark) else {
             return false;
         };
+        self.record_jump();
         let last_line = self.buffer().addressable_line_count().saturating_sub(1);
         self.cursor.line = line.min(last_line);
         self.cursor.col = if exact {
@@ -7162,12 +6832,7 @@ impl Editor {
     pub fn begin_change(&mut self) {
         let line = self.cursor.line;
         let col = self.cursor.col;
-        let new_group = self.undo_stack.begin_undo_group(line, col);
-        if new_group || self.replay.playing() {
-            // Record to change list when starting a new undo group
-            let buffer = Some(self.buffer_key());
-            self.change_list.record_in(buffer, line, col);
-        }
+        self.undo_stack.begin_undo_group(line, col);
     }
 
     /// Record a change that is about to be applied to the current buffer.
@@ -7195,6 +6860,7 @@ impl Editor {
             change.start_col = 0;
         }
         self.note_block_insert_change(&change);
+        self.note_change_position(&change);
         self.undo_stack.record_change(change);
         if let Some(positions) = saved_positions {
             self.undo_stack.keep_positions(positions);
@@ -7313,87 +6979,6 @@ impl Editor {
         let idx = self.buffers.iter().position(|buffer| buffer.dirty)?;
         self.switch_to_buffer(idx);
         Some(self.buffers[idx].display_name())
-    }
-
-    /// Undo the last change
-    pub fn undo(&mut self) {
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
-        let positions_now = self.positions_to_save();
-        if let Some(entry) = self.undo_stack.pop_undo() {
-            // Apply changes in reverse order
-            for change in entry.changes.iter().rev() {
-                // To undo: we need the inverse operation
-                // If it was an insert (old_text empty, new_text has content), we delete new_text
-                // If it was a delete (old_text has content, new_text empty), we insert old_text
-                self.buffers[self.current_buffer_idx].apply_change(
-                    change.start_line,
-                    change.start_col,
-                    &change.new_text, // Remove what was inserted
-                    &change.old_text, // Restore what was deleted
-                );
-                self.follow_replayed_change(change, true);
-            }
-            if let Some(saved) = &entry.positions {
-                self.restore_saved_positions(saved);
-                self.undo_stack.exchange_redo_positions(positions_now);
-            }
-
-            // '[ and '] bracket the restored lines at column zero, like Vim.
-            let (first, last) = entry.touched_lines(true);
-            self.undo_stack.set_op_marks((first, 0), (last, 0));
-
-            // Restore cursor position
-            self.cursor.line = entry.cursor_before.0;
-            self.cursor.col = entry.cursor_before.1;
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-
-            let count = self.undo_stack.undo_count();
-            self.set_status(format!("Undo: {} change(s) remaining", count));
-        } else {
-            self.set_status("Already at oldest change");
-            self.fail_command();
-        }
-    }
-
-    /// Redo the last undone change
-    pub fn redo(&mut self) {
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
-        let positions_now = self.positions_to_save();
-        if let Some(entry) = self.undo_stack.pop_redo() {
-            // Apply changes in forward order
-            for change in entry.changes.iter() {
-                // To redo: apply the original change
-                self.buffers[self.current_buffer_idx].apply_change(
-                    change.start_line,
-                    change.start_col,
-                    &change.old_text, // Remove old text
-                    &change.new_text, // Insert new text
-                );
-                self.follow_replayed_change(change, false);
-            }
-            if let Some(saved) = &entry.positions {
-                self.restore_saved_positions(saved);
-                self.undo_stack.exchange_undo_positions(positions_now);
-            }
-
-            let (first, last) = entry.touched_lines(false);
-            self.undo_stack.set_op_marks((first, 0), (last, 0));
-
-            // Restore cursor position
-            self.cursor.line = entry.cursor_after.0;
-            self.cursor.col = entry.cursor_after.1;
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-
-            let count = self.undo_stack.redo_count();
-            self.set_status(format!("Redo: {} change(s) remaining", count));
-        } else {
-            self.set_status("Already at newest change");
-            self.fail_command();
-        }
     }
 
     /// Get the word under the cursor
@@ -7593,6 +7178,7 @@ impl Editor {
         let curswant = self.curswant();
         self.mode = Mode::Visual;
         self.redone_block = None;
+        self.redone_lines_col = None;
         self.visual = VisualSelection::new(self.cursor.line, self.cursor.col);
         self.set_curswant(curswant);
         self.render_damage.mark_full();
@@ -7604,6 +7190,7 @@ impl Editor {
         let curswant = self.curswant();
         self.mode = Mode::VisualLine;
         self.redone_block = None;
+        self.redone_lines_col = None;
         self.visual = VisualSelection::new(self.cursor.line, self.cursor.col);
         self.set_curswant(curswant);
         self.render_damage.mark_full();
@@ -7615,6 +7202,7 @@ impl Editor {
         let curswant = self.curswant();
         self.mode = Mode::VisualBlock;
         self.redone_block = None;
+        self.redone_lines_col = None;
         self.visual = VisualSelection::new(self.cursor.line, self.cursor.col);
         self.set_curswant(curswant);
         self.render_damage.mark_full();
@@ -7688,6 +7276,7 @@ impl Editor {
         self.mode = Mode::Normal;
         self.expire_curswant();
         self.redone_block = None;
+        self.redone_lines_col = None;
         self.clamp_cursor();
         self.render_damage.mark_full();
     }
@@ -7809,7 +7398,7 @@ impl Editor {
                     end_col + 1,
                 );
 
-                self.undo_stack.end_undo_group(start_line, start_col);
+                self.undo_stack.end_undo_group();
 
                 self.cursor.line = start_line;
                 self.cursor.col = start_col;
@@ -7843,16 +7432,15 @@ impl Editor {
         let text = self.get_lines_text(start_line, end_line);
         // `$` sends the cursor to the end of the line that takes its place.
         let curswant = self.curswant();
+        let start_col = self.selected_lines_start_col();
         if is_read_only_register(register) {
             self.abandon_visual_delete(start_line, curswant);
             return;
         }
         self.exit_visual_mode();
 
-        // Undo returns to start_line col 0 like Neovim, while post-delete
-        // cursor keeps the pre-delete column under `nostartofline`.
         self.cursor.line = start_line;
-        self.cursor.col = 0;
+        self.cursor.col = start_col;
         self.begin_change();
         self.record_change(Change::delete(start_line, 0, text));
 
@@ -7860,8 +7448,7 @@ impl Editor {
         self.clamp_cursor();
         self.cursor.col = self.col_at_screen_column(self.cursor.line, curswant);
         self.clamp_cursor();
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
 
         self.registers
             .delete(register, RegisterContent::Lines(deleted), false);
@@ -7871,6 +7458,7 @@ impl Editor {
     /// A register that cannot be written stops a delete; only Visual mode ends.
     fn abandon_visual_delete(&mut self, line: usize, column: usize) {
         self.exit_visual_mode();
+        self.set_error("Register is read-only");
         self.cursor.line = line;
         self.cursor.col = self.col_at_screen_column(line, column);
         self.clamp_cursor();
@@ -7911,8 +7499,7 @@ impl Editor {
         let deleted = self.block_register(block);
         self.cursor.col = self.delete_block(block);
         self.clamp_cursor();
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
 
         self.registers
             .delete(register, deleted, top == block.bottom);
@@ -7982,6 +7569,7 @@ impl Editor {
             return;
         }
         let (start_line, _, end_line, _) = self.get_visual_range();
+        let start_col = self.selected_lines_start_col();
         let text = self.get_lines_text(start_line, end_line);
         self.yank_from_visual(register, RegisterContent::Lines(text));
         self.set_yank_marks(start_line, 0, end_line, 0, true);
@@ -7990,15 +7578,14 @@ impl Editor {
 
         self.exit_visual_mode();
         self.cursor.line = start_line;
-        self.cursor.col = 0;
+        self.cursor.col = start_col;
         self.clamp_cursor();
         self.scroll_to_cursor();
     }
 
     fn yank_from_visual(&mut self, register: Option<char>, content: RegisterContent) {
-        if !is_read_only_register(register) {
-            self.registers.yank(register, content);
-        }
+        self.registers.yank(register, content);
+        self.report_refused_write(register);
     }
 
     /// Change visual selection (delete + insert mode)
@@ -8065,11 +7652,7 @@ impl Editor {
             return;
         }
         let (start_line, _, end_line, _) = self.get_visual_range();
-        let col = if self.cursor.line < self.visual.anchor_line {
-            self.cursor.col
-        } else {
-            0
-        };
+        let col = self.selected_lines_start_col();
 
         self.save_last_visual_selection();
         if is_read_only_register(register) {
@@ -8129,6 +7712,7 @@ impl Editor {
     ) -> Option<(RegisterContent, bool)> {
         let mode = self.mode;
         let (start_line, start_col, end_line, _) = self.get_visual_range();
+        let lines_start_col = self.selected_lines_start_col();
         self.save_last_visual_selection();
 
         let deleted = match mode {
@@ -8144,7 +7728,7 @@ impl Editor {
                 };
 
                 self.cursor.line = start_line;
-                self.cursor.col = 0;
+                self.cursor.col = lines_start_col;
                 self.begin_change();
                 // One replacement, so the insert never lands in a buffer the
                 // delete just emptied (see record_change, #294).
@@ -8160,8 +7744,7 @@ impl Editor {
                         .saturating_sub(1),
                 );
                 self.cursor.col = 0;
-                self.undo_stack
-                    .end_undo_group(self.cursor.line, self.cursor.col);
+                self.undo_stack.end_undo_group();
                 (RegisterContent::Lines(deleted), false)
             }
             Mode::Visual => {
@@ -8195,8 +7778,7 @@ impl Editor {
                 );
                 self.cursor.line = start_line;
                 self.cursor.col = start_col;
-                self.undo_stack
-                    .end_undo_group(self.cursor.line, self.cursor.col);
+                self.undo_stack.end_undo_group();
 
                 let is_small = !deleted.contains('\n');
                 (RegisterContent::Chars(deleted), is_small)
@@ -8229,8 +7811,7 @@ impl Editor {
 
                 self.cursor.line = top;
                 self.cursor.col = cursor_col;
-                self.undo_stack
-                    .end_undo_group(self.cursor.line, self.cursor.col);
+                self.undo_stack.end_undo_group();
                 (deleted, top == bottom)
             }
             _ => return None,
@@ -8286,8 +7867,7 @@ impl Editor {
             _ => return,
         }
 
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         self.mode = Mode::Normal;
         self.clamp_cursor();
         self.scroll_to_cursor();
@@ -8402,8 +7982,8 @@ impl Editor {
         }
 
         self.set_join_marks(current_line_len);
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.list_change_at(self.cursor.line + 1);
+        self.undo_stack.end_undo_group();
         self.clamp_cursor();
     }
 
@@ -8450,8 +8030,7 @@ impl Editor {
             }
         }
         self.set_join_marks(first_line_len);
-        self.undo_stack
-            .end_compound_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_compound_group();
     }
 
     /// Join current line with next line without inserting space (gJ command)
@@ -8483,8 +8062,8 @@ impl Editor {
         self.cursor.col = current_line_len;
 
         self.set_join_marks(current_line_len);
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.list_change_at(self.cursor.line + 1);
+        self.undo_stack.end_undo_group();
         self.clamp_cursor();
     }
 
@@ -8505,8 +8084,7 @@ impl Editor {
             }
         }
         self.set_join_marks(first_line_len);
-        self.undo_stack
-            .end_compound_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_compound_group();
     }
 
     // ============================================
@@ -8534,8 +8112,7 @@ impl Editor {
                 self.cursor.col = self.cursor.col.saturating_sub(1);
             }
 
-            self.undo_stack
-                .end_undo_group(self.cursor.line, self.cursor.col);
+            self.undo_stack.end_undo_group();
             self.clamp_cursor();
         } else {
             self.set_status(format!("No surrounding {} found", surround_char));
@@ -8572,8 +8149,7 @@ impl Editor {
             ));
             self.buffers[self.current_buffer_idx].insert_char(start_pos.0, start_pos.1, new_open);
 
-            self.undo_stack
-                .end_undo_group(self.cursor.line, self.cursor.col);
+            self.undo_stack.end_undo_group();
         } else {
             self.set_status(format!("No surrounding {} found", old_char));
             self.fail_command();
@@ -8589,30 +8165,28 @@ impl Editor {
     ) {
         let (open, close) = Self::get_surround_pair(surround_char);
 
-        // Find the range of the text object
-        if let Some((start_line, start_col, end_line, end_col)) =
-            self.surround_text_object_range(text_object, count)
-        {
-            self.begin_change();
+        match self.surround_text_object_range(text_object, count) {
+            Some(SurroundRange::Lines(first, last)) => {
+                self.surround_on_own_lines(first, last, open, close);
+            }
+            Some(SurroundRange::Chars((start_line, start_col), (end_line, end_col))) => {
+                self.begin_change();
 
-            // Insert closing char first (so start position doesn't shift if on same line)
-            let close_col = if start_line == end_line {
-                end_col + 1
-            } else {
-                end_col + 1
-            };
-            self.record_change(Change::insert(end_line, close_col, close.to_string()));
-            self.buffers[self.current_buffer_idx].insert_char(end_line, close_col, close);
+                // Insert closing char first (so start position doesn't shift if on same line)
+                let close_col = end_col + 1;
+                self.record_change(Change::insert(end_line, close_col, close.to_string()));
+                self.buffers[self.current_buffer_idx].insert_char(end_line, close_col, close);
 
-            // Insert opening char
-            self.record_change(Change::insert(start_line, start_col, open.to_string()));
-            self.buffers[self.current_buffer_idx].insert_char(start_line, start_col, open);
+                // Insert opening char
+                self.record_change(Change::insert(start_line, start_col, open.to_string()));
+                self.buffers[self.current_buffer_idx].insert_char(start_line, start_col, open);
 
-            self.undo_stack
-                .end_undo_group(self.cursor.line, self.cursor.col);
-        } else {
-            self.set_status("Could not find text object");
-            self.fail_command();
+                self.undo_stack.end_undo_group();
+            }
+            None => {
+                self.set_status("Could not find text object");
+                self.fail_command();
+            }
         }
     }
 
@@ -8623,19 +8197,10 @@ impl Editor {
         let Some(region) = self.motion_region(motion, count) else {
             return;
         };
-        let (start_line, start_col) = if region.linewise {
-            (region.start.line, 0)
-        } else {
-            (region.start.line, region.start.col)
-        };
-        let last = if region.linewise {
-            let past_last = self.buffer().line_len_including_newline(region.end.line);
-            Some((region.end.line, past_last.saturating_sub(1)))
-        } else {
-            self.region_last(region.start, region.end)
-        };
-
-        if let Some((end_line, end_col)) = last {
+        if region.linewise {
+            self.surround_on_own_lines(region.start.line, region.end.line, open, close);
+        } else if let Some((end_line, end_col)) = self.region_last(region.start, region.end) {
+            let (start_line, start_col) = (region.start.line, region.start.col);
             self.begin_change();
             self.record_change(Change::insert(end_line, end_col + 1, close.to_string()));
             self.buffers[self.current_buffer_idx].insert_char(end_line, end_col + 1, close);
@@ -8643,184 +8208,21 @@ impl Editor {
             self.buffers[self.current_buffer_idx].insert_char(start_line, start_col, open);
             self.cursor.line = start_line;
             self.cursor.col = start_col;
-            self.undo_stack
-                .end_undo_group(self.cursor.line, self.cursor.col);
+            self.undo_stack.end_undo_group();
             self.clamp_cursor();
             self.scroll_to_cursor();
         }
     }
 
-    /// Add surrounding to the current line (yss{char}).
-    pub fn add_surrounding_line(&mut self, surround_char: char) {
+    /// Add surrounding to the current line, or `count` lines (yss{char}).
+    pub fn add_surrounding_line(&mut self, surround_char: char, count: usize) {
         let (open, close) = Self::get_surround_pair(surround_char);
-        let line = self.cursor.line;
-        let line_len = self.buffers[self.current_buffer_idx].line_len(line);
-
-        self.begin_change();
-        self.record_change(Change::insert(line, line_len, close.to_string()));
-        self.buffers[self.current_buffer_idx].insert_char(line, line_len, close);
-        self.record_change(Change::insert(line, 0, open.to_string()));
-        self.buffers[self.current_buffer_idx].insert_char(line, 0, open);
-        self.cursor.col = 0;
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
-        self.clamp_cursor();
-    }
-
-    // ============================================
-    // Comment toggle operations (gcc, gc{motion})
-    // ============================================
-
-    /// Toggle comment on the current line (gcc command)
-    /// Toggle comment on a range of lines (gc{motion} command)
-    /// Uses the vim convention: if any line is uncommented, comment all; otherwise uncomment all
-    pub fn toggle_comment_lines(&mut self, start_line: usize, end_line: usize) {
-        let language = self.syntax.language_name();
-        let comment_start = crate::syntax::get_comment_string(language);
-        let comment_end = crate::syntax::get_comment_end(language);
-        let buffer = &self.buffers[self.current_buffer_idx];
-
-        // Determine if we should comment or uncomment
-        // If any line is not commented, we comment all; if all are commented, uncomment all
-        let mut all_commented = true;
-        for line_num in start_line..=end_line {
-            if line_num >= buffer.len_lines() {
-                break;
-            }
-            if !self.is_line_commented(line_num, comment_start) {
-                all_commented = false;
-                break;
-            }
+        if self.line_count_fails(count) {
+            self.fail_command();
+            return;
         }
-
-        self.begin_change();
-
-        if all_commented {
-            // Uncomment all lines
-            for line_num in start_line..=end_line {
-                if line_num >= self.buffers[self.current_buffer_idx].len_lines() {
-                    break;
-                }
-                self.uncomment_line(line_num, comment_start, comment_end);
-            }
-        } else {
-            // Comment all lines
-            for line_num in start_line..=end_line {
-                if line_num >= self.buffers[self.current_buffer_idx].len_lines() {
-                    break;
-                }
-                self.comment_line(line_num, comment_start, comment_end);
-            }
-        }
-
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
-        self.mark_buffer_modified(self.current_buffer_idx);
-    }
-
-    /// Check if a line is commented
-    fn is_line_commented(&self, line_num: usize, comment_start: &str) -> bool {
-        let buffer = &self.buffers[self.current_buffer_idx];
-        if let Some(line) = buffer.line(line_num) {
-            let line_str: String = line.chars().collect();
-            let trimmed = line_str.trim_start();
-            // Empty lines are considered "commented" for the all_commented check
-            if trimmed.is_empty() {
-                return true;
-            }
-            trimmed.starts_with(comment_start.trim_end())
-        } else {
-            true
-        }
-    }
-
-    /// Comment a single line
-    fn comment_line(&mut self, line_num: usize, comment_start: &str, comment_end: Option<&str>) {
-        let buffer = &self.buffers[self.current_buffer_idx];
-        if let Some(line) = buffer.line(line_num) {
-            let line_str: String = line.chars().collect();
-            let line_str = line_str.trim_end_matches('\n');
-
-            // Find the indentation
-            let indent_len = line_str.len() - line_str.trim_start().len();
-
-            // Skip empty lines
-            if line_str.trim().is_empty() {
-                return;
-            }
-
-            // Record deletion of entire line content
-            self.record_change(Change::delete(line_num, 0, line_str.to_string()));
-
-            // Build new line with comment
-            let indent = &line_str[..indent_len];
-            let content = &line_str[indent_len..];
-            let new_line = if let Some(end) = comment_end {
-                format!("{}{}{}{}", indent, comment_start, content, end)
-            } else {
-                format!("{}{}{}", indent, comment_start, content)
-            };
-
-            // Delete old content and insert new
-            let old_len = self.buffers[self.current_buffer_idx].line_len(line_num);
-            for _ in 0..old_len {
-                self.buffers[self.current_buffer_idx].delete_char(line_num, 0);
-            }
-
-            self.record_change(Change::insert(line_num, 0, new_line.clone()));
-            self.buffers[self.current_buffer_idx].insert_str(line_num, 0, &new_line);
-        }
-    }
-
-    /// Uncomment a single line
-    fn uncomment_line(&mut self, line_num: usize, comment_start: &str, comment_end: Option<&str>) {
-        let buffer = &self.buffers[self.current_buffer_idx];
-        if let Some(line) = buffer.line(line_num) {
-            let line_str: String = line.chars().collect();
-            let line_str = line_str.trim_end_matches('\n');
-            let trimmed = line_str.trim_start();
-
-            // Check if line is commented
-            let comment_prefix = comment_start.trim_end();
-            if !trimmed.starts_with(comment_prefix) {
-                return;
-            }
-
-            let indent_len = line_str.len() - trimmed.len();
-            let indent = &line_str[..indent_len];
-
-            // Remove comment prefix
-            let mut content = &trimmed[comment_prefix.len()..];
-
-            // Remove leading space after comment if present
-            if content.starts_with(' ') {
-                content = &content[1..];
-            }
-
-            // Remove comment suffix if present
-            if let Some(end) = comment_end {
-                let end_trimmed = end.trim_start();
-                if content.ends_with(end_trimmed) {
-                    content = &content[..content.len() - end_trimmed.len()];
-                    // Remove trailing space before comment end
-                    content = content.trim_end();
-                }
-            }
-
-            // Record deletion of entire line content
-            self.record_change(Change::delete(line_num, 0, line_str.to_string()));
-
-            let new_line = format!("{}{}", indent, content);
-
-            // Delete old content and insert new
-            let old_len = self.buffers[self.current_buffer_idx].line_len(line_num);
-            for _ in 0..old_len {
-                self.buffers[self.current_buffer_idx].delete_char(line_num, 0);
-            }
-
-            self.record_change(Change::insert(line_num, 0, new_line.clone()));
-            self.buffers[self.current_buffer_idx].insert_str(line_num, 0, &new_line);
-        }
+        let last = (self.cursor.line + count.max(1) - 1).min(last_addressable_line(self.buffer()));
+        self.surround_line_text(self.cursor.line, last, open, close);
     }
 
     // ============================================
@@ -8828,7 +8230,10 @@ impl Editor {
     // ============================================
 
     /// Auto-indent a range of lines based on surrounding delimiters and syntax when available.
+    /// Re-indent the lines and put the cursor on the first of them, in the
+    /// remembered column.
     pub fn auto_indent_lines(&mut self, start_line: usize, end_line: usize) {
+        let curswant = self.curswant();
         let buffer = &self.buffers[self.current_buffer_idx];
         if buffer.len_lines() == 0 {
             return;
@@ -8884,8 +8289,7 @@ impl Editor {
             changed = true;
         }
 
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
 
         if changed {
             self.mark_buffer_modified(self.current_buffer_idx);
@@ -8893,8 +8297,7 @@ impl Editor {
         }
 
         self.cursor.line = start_line;
-        self.cursor.col = self.find_first_non_blank(start_line);
-        self.clamp_cursor();
+        self.move_to_curswant(curswant);
     }
 
     fn expected_auto_indent_for_line(&mut self, line_num: usize) -> usize {
@@ -9022,7 +8425,11 @@ impl Editor {
     /// `{Visual}r{char}`: every selected character becomes `ch`.
     pub fn replace_visual_selection(&mut self, ch: char) {
         if self.mode != Mode::VisualBlock {
+            let linewise = self.mode == Mode::VisualLine;
             self.map_visual_selection_chars(|_| ch.to_string());
+            if linewise {
+                self.cursor.col = 0;
+            }
             return;
         }
         let block = self.visual_block();
@@ -9032,9 +8439,23 @@ impl Editor {
         self.cursor.col = col;
         self.begin_change();
         self.replace_block(block, ch);
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         self.clamp_cursor();
+    }
+
+    /// The column whole selected lines start in: the cursor's when it is on
+    /// the first of them, else the first column. After `$` that is past the
+    /// end of the line.
+    pub(super) fn selected_lines_start_col(&self) -> usize {
+        if let Some(col) = self.redone_lines_col {
+            col
+        } else if self.cursor.line >= self.visual.anchor_line {
+            0
+        } else if self.curswant() == usize::MAX {
+            self.buffer().line_len(self.cursor.line)
+        } else {
+            self.cursor.col
+        }
     }
 
     /// The column the selection starts in, where Visual operators leave the
@@ -9042,7 +8463,7 @@ impl Editor {
     pub(super) fn selection_start_col(&self) -> usize {
         let (_, start_col, ..) = self.get_visual_range();
         match self.mode {
-            Mode::VisualLine => 0,
+            Mode::VisualLine => self.selected_lines_start_col(),
             Mode::VisualBlock => {
                 let block = self.visual_block();
                 self.col_at_screen_column(block.top, block.left)
@@ -9119,8 +8540,7 @@ impl Editor {
             }
         }
 
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         if changed {
             self.mark_buffer_modified(buffer_idx);
         }
@@ -9131,8 +8551,10 @@ impl Editor {
     pub fn join_visual(&mut self, with_spaces: bool) {
         let (start_line, _, end_line, _) = self.get_visual_range();
         let count = (end_line - start_line + 1).max(2);
+        let start_col = self.selection_start_col();
         self.exit_visual_mode();
         self.cursor.line = start_line;
+        self.cursor.col = start_col;
         if with_spaces {
             self.join_lines_count(count);
         } else {
@@ -9140,28 +8562,11 @@ impl Editor {
         }
     }
 
-    /// `{Visual}=`: re-indent the selected lines, cursor on the first
-    /// non-blank of the first one.
+    /// `{Visual}=`: re-indent the selected lines.
     pub fn auto_indent_visual(&mut self) {
         let (start_line, _, end_line, _) = self.get_visual_range();
-        let to_line_end = self.selection_runs_to_line_end();
-        self.exit_visual_mode();
+        self.leave_visual_mode();
         self.auto_indent_lines(start_line, end_line);
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let first_non_blank = (0..buffer.line_len(start_line))
-            .find(|&col| {
-                buffer
-                    .char_at(start_line, col)
-                    .is_some_and(|ch| !ch.is_whitespace())
-            })
-            .unwrap_or(0);
-        self.cursor.line = start_line;
-        self.cursor.col = if to_line_end {
-            usize::MAX
-        } else {
-            first_non_blank
-        };
-        self.clamp_cursor();
     }
 
     // ============================================
@@ -9236,11 +8641,8 @@ impl Editor {
         }
 
         // Local mark or global mark in current file
-        if let Some(mark) = self.marks.get(&buffer_key, name) {
-            // Record jump in jump list
-            let current_path = self.buffers[self.current_buffer_idx].path.clone();
-            self.jump_list
-                .record(current_path, self.cursor.line, self.cursor.col);
+        if let Some(mark) = self.marks.get(&buffer_key, name).cloned() {
+            self.record_jump();
 
             self.cursor.line = mark.line.min(
                 self.buffers[self.current_buffer_idx]
@@ -9300,11 +8702,8 @@ impl Editor {
         }
 
         // Local mark or global mark in current file
-        if let Some(mark) = self.marks.get(&buffer_key, name) {
-            // Record jump in jump list
-            let current_path = self.buffers[self.current_buffer_idx].path.clone();
-            self.jump_list
-                .record(current_path, self.cursor.line, self.cursor.col);
+        if let Some(mark) = self.marks.get(&buffer_key, name).cloned() {
+            self.record_jump();
 
             self.cursor.line = mark.line.min(
                 self.buffers[self.current_buffer_idx]
@@ -9593,21 +8992,7 @@ impl Editor {
                 return;
             }
         }
-        // Record jump for "jump motions" (motions that move cursor significantly)
-        // These are motions that should be tracked in the jump list for Ctrl+o/Ctrl+i
-        let is_jump_motion = matches!(
-            motion,
-            Motion::FileStart
-                | Motion::FileEnd
-                | Motion::GotoLine(_)
-                | Motion::GotoPercent(..=100)
-                | Motion::ScreenTop
-                | Motion::ScreenMiddle
-                | Motion::ScreenBottom
-                | Motion::ParagraphForward
-                | Motion::ParagraphBackward
-                | Motion::MatchingBracket
-        );
+        let is_jump_motion = is_jump_motion(motion);
         let is_screen_motion = matches!(
             motion,
             Motion::ScreenTop | Motion::ScreenMiddle | Motion::ScreenBottom
@@ -9675,12 +9060,15 @@ impl Editor {
                 self.scroll_half_page(false, count);
             }
             _ => {
-                let vertical = matches!(motion, Motion::Up | Motion::Down | Motion::GotoPercent(_))
-                    || self.mode.is_visual()
-                        && matches!(
-                            motion,
-                            Motion::FileStart | Motion::FileEnd | Motion::GotoLine(_)
-                        );
+                let vertical = matches!(
+                    motion,
+                    Motion::Up
+                        | Motion::Down
+                        | Motion::FileStart
+                        | Motion::FileEnd
+                        | Motion::GotoLine(_)
+                        | Motion::GotoPercent(_)
+                );
                 let goal = match motion {
                     _ if vertical => Some(self.curswant()),
                     Motion::ToColumn => Some(count.saturating_sub(1)),
@@ -10114,8 +9502,7 @@ impl Editor {
             // as much as possible. No pure-motion fallback exists because
             // the target depends on the pane's text width.
             if let DisplayLineTarget::Middle = target {
-                let middle = self.h_offset + self.text_area_width() / 2;
-                self.cursor.col = self.col_at_screen_column(self.cursor.line, middle);
+                self.cursor.col = self.display_middle_col();
                 self.expire_curswant();
                 self.clamp_cursor();
                 self.scroll_to_cursor();
@@ -10172,15 +9559,32 @@ impl Editor {
             DisplayLineTarget::FirstNonBlank => {
                 Self::display_line_first_non_blank_col(&current_text, segment, tab_width)
             }
-            // gm: half a screenwidth right of the display-line start,
-            // clamped to the segment (Vim: "or as much as possible").
-            DisplayLineTarget::Middle => {
-                Self::display_col_to_buffer_col(&current_text, segment, wrap_width / 2, tab_width)
-            }
+            DisplayLineTarget::Middle => self.display_middle_col(),
         };
         self.expire_curswant();
         self.clamp_cursor();
         self.scroll_to_cursor();
+    }
+
+    /// Where `gm` goes: half a screenwidth right of the start of the screen
+    /// line, or as far as the text reaches.
+    pub(super) fn display_middle_col(&self) -> usize {
+        let line = self.cursor.line;
+        if !self.settings.editor.wrap || self.effective_wrap_width() == 0 {
+            let middle = self.h_offset + self.text_area_width() / 2;
+            return self.col_at_screen_column(line, middle);
+        }
+        let tab_width = self.get_effective_tab_width();
+        let wrap_width = self.effective_wrap_width();
+        let text = self
+            .buffer()
+            .line(line)
+            .map(|line| line.to_string())
+            .unwrap_or_default();
+        let segments = Self::display_line_segments(&text, wrap_width, tab_width);
+        let (index, _) =
+            Self::display_segment_for_col(&text, &segments, self.cursor.col, tab_width);
+        Self::display_col_to_buffer_col(&text, segments[index], wrap_width / 2, tab_width)
     }
 
     fn display_line_first_non_blank_col(
@@ -10219,6 +9623,16 @@ impl Editor {
             }
         }
         0
+    }
+
+    /// Vim's `beginline(BL_WHITE | BL_FIX)`: the first non-blank, or the last
+    /// character of a line of blanks.
+    pub(super) fn non_blank_or_last(&self, line: usize) -> usize {
+        let buffer = self.buffer();
+        let len = buffer.line_len(line);
+        (0..len)
+            .find(|&col| !matches!(buffer.char_at(line, col), Some(' ' | '\t')))
+            .unwrap_or(len.saturating_sub(1))
     }
 
     // ============================================
@@ -10919,11 +10333,13 @@ mod tests {
     mod lsp_rename;
     mod macro_lens;
     mod mark_adjust;
+    mod mark_motions;
     mod motion_boundaries;
     mod named_keys;
     mod open_line;
     mod parse_time_limit;
     mod paste_text;
+    mod read_only_registers;
     mod replace;
     mod screen_position;
     mod shada;
@@ -12429,7 +11845,7 @@ six
     }
 
     #[test]
-    fn undo_normal_x_restores_original_cursor_position() {
+    fn undo_of_big_x_returns_to_the_restored_character() {
         let mut editor = Editor::default();
         editor.replace_buffer_content("abc\n");
         editor.cursor.col = 2;
@@ -12441,7 +11857,7 @@ six
         editor.undo();
         assert_eq!(editor.buffer().content(), "abc\n");
         assert_eq!(editor.cursor.line, 0);
-        assert_eq!(editor.cursor.col, 2);
+        assert_eq!(editor.cursor.col, 1);
     }
 
     #[test]

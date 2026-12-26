@@ -2,6 +2,7 @@
 //! `:h d-special`, and what the operators do with the range of a motion, a
 //! mark or a count of lines.
 
+use super::jumps::is_jump_motion;
 use super::marks::Marks;
 use super::text_object::{Pos, Walker};
 use super::{CaseOperator, Editor, RegisterContent, last_addressable_line};
@@ -55,12 +56,25 @@ impl Walker<'_> {
     }
 }
 
+/// What an operator takes `motion` for with 'wrap' off, where `gj` and `gk`
+/// are `j` and `k`, linewise, and a counted `g$` goes down like `$` (:h gj).
+fn unwrapped(motion: Motion) -> Motion {
+    match motion {
+        Motion::DisplayLineDown => Motion::Down,
+        Motion::DisplayLineUp => Motion::Up,
+        Motion::DisplayLineEnd => Motion::LineEnd,
+        motion => motion,
+    }
+}
+
 impl Editor {
     /// The range `motion` gives an operator, or None when the motion fails.
     pub(super) fn motion_region(&mut self, motion: Motion, count: usize) -> Option<Region> {
         let region = self.region_of_motion(motion, count);
-        if region.is_none() {
-            self.fail_command();
+        match region {
+            None => self.fail_command(),
+            Some(_) if is_jump_motion(motion) => self.record_jump(),
+            Some(_) => {}
         }
         region
     }
@@ -83,6 +97,11 @@ impl Editor {
             Motion::Method(boundary) => {
                 let (line, col) = self.method_motion_target(boundary, count)?;
                 (Pos { line, col }, false)
+            }
+            Motion::DisplayLineMiddle => {
+                let last = buffer.line_len(cursor.line).saturating_sub(1);
+                let col = self.display_middle_col().min(last);
+                (Pos { col, ..cursor }, false)
             }
             // Nor has it a viewport, so dH, yM and cL are resolved here.
             Motion::ScreenTop | Motion::ScreenMiddle | Motion::ScreenBottom => {
@@ -122,7 +141,9 @@ impl Editor {
                 | Motion::PrevLineFirstNonBlank
                 | Motion::LinewiseFirstNonBlank
                 | Motion::SearchMatch { .. } => target.col,
-                _ => self.col_at_screen_column(target.line, self.curswant()),
+                _ => self
+                    .col_at_screen_column(target.line, self.curswant())
+                    .min(buffer.line_len(target.line).saturating_sub(1)),
             };
             let target = Pos { col, ..target };
             return Some(walker.operator_region(
@@ -200,6 +221,22 @@ impl Editor {
         } = region;
         let lines = end.line - start.line + 1;
 
+        if op != Operator::Yank && self.refuses_write(op, register) {
+            if !linewise {
+                match op {
+                    Operator::Change => self.change_without_deleting(start.line, start.col),
+                    _ => self.move_to(start.line, start.col),
+                }
+            } else if op == Operator::Change {
+                let col = self.col_at_screen_column(start.line, curswant);
+                self.change_without_deleting(start.line, col);
+            } else {
+                self.cursor.line = start.line;
+                self.move_to_curswant(curswant);
+            }
+            return;
+        }
+
         match op {
             Operator::Delete if linewise => {
                 self.cursor.line = start.line;
@@ -270,6 +307,11 @@ impl Editor {
         count: usize,
         register: Option<char>,
     ) {
+        let motion = if self.settings.editor.wrap {
+            motion
+        } else {
+            unwrapped(motion)
+        };
         match op {
             Operator::Delete => self.delete_motion(motion, count, register),
             Operator::Change => self.change_motion(motion, count, register),
@@ -283,6 +325,20 @@ impl Editor {
         }
     }
 
+    /// Vim's `beginline(BL_WHITE)` before a doubled operator: over one line it
+    /// starts no further right than the first non-blank.
+    fn start_doubled_operator(&mut self, count: usize) {
+        if count > 1 {
+            return;
+        }
+        let curswant = self.curswant();
+        self.cursor.col = self
+            .cursor
+            .col
+            .min(self.find_first_non_blank(self.cursor.line));
+        self.set_curswant(curswant);
+    }
+
     /// An operator typed twice (`dd`, `>>`, `g??`, `gcc`) takes `count` lines.
     pub(crate) fn operate_lines(&mut self, op: Operator, count: usize, register: Option<char>) {
         if self.line_count_fails(count) {
@@ -291,6 +347,19 @@ impl Editor {
         }
         if !matches!(op, Operator::Yank | Operator::Filter) {
             self.dot_repeat.mark_operator();
+        }
+        if matches!(
+            op,
+            Operator::Case(_) | Operator::Comment | Operator::AutoIndent
+        ) {
+            self.start_doubled_operator(count);
+        }
+        if matches!(op, Operator::Delete | Operator::Change) && self.refuses_write(op, register) {
+            if op == Operator::Change {
+                self.start_doubled_operator(count);
+                self.change_without_deleting(self.cursor.line, self.cursor.col);
+            }
+            return;
         }
         match op {
             Operator::Delete => self.delete_line(count, register),
@@ -315,6 +384,7 @@ impl Editor {
         register: Option<char>,
     ) {
         let Some((line, col)) = self.mark_position(name) else {
+            self.set_status(format!("Mark '{name}' not set"));
             self.fail_command();
             return;
         };
@@ -335,6 +405,7 @@ impl Editor {
             linewise: !exact,
             inclusive: false,
         };
+        self.record_jump();
         self.operate_motion(op, motion, 1, register);
     }
 
@@ -342,11 +413,7 @@ impl Editor {
     fn mark_position(&self, name: char) -> Option<(usize, usize)> {
         let path = self.buffer().path.clone();
         match name {
-            '\'' | '`' => self
-                .previous_jump_position
-                .as_ref()
-                .filter(|(previous, ..)| *previous == path)
-                .map(|&(_, line, col)| (line, col)),
+            '\'' | '`' => self.previous_context(),
             '.' => self.change_list.latest().map(|loc| (loc.line, loc.col)),
             '^' => self
                 .last_insert_position
@@ -506,6 +573,8 @@ impl Editor {
             };
         if !ends_before_start {
             self.toggle_comment_lines(start.line, end.line);
+            self.undo_stack
+                .set_op_marks((start.line, start.col), (end.line, end.col));
         }
     }
 

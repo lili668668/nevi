@@ -4,7 +4,6 @@
 use super::marks::Marks;
 use super::undo::Change;
 use super::{ChangeList, Editor, JumpList, LastVisualSelection, MarkedLines, Mode};
-use std::collections::HashSet;
 use std::path::Path;
 
 /// How the lines of a change move the positions around it.
@@ -29,10 +28,10 @@ pub enum MarkEffect {
     /// `:s`: the first line keeps its marks; the lines a match took in lose
     /// theirs.
     Substituted,
-    /// `:m`, on the removal: these lines and their marks go to line `to`,
-    /// counted once they are gone.
-    Moved { to: usize },
-    /// `:m`, on putting the lines back in: [`MarkEffect::Moved`] did it all.
+    /// `:m`, on putting the lines in: they and their marks leave line `from`
+    /// for line `to`, counted without them.
+    Moved { from: usize, to: usize },
+    /// `:m`, on removing the originals: [`MarkEffect::Moved`] did it all.
     Placed,
 }
 
@@ -214,9 +213,9 @@ fn edit_adjustments(change: &Change) -> Vec<Adjustment> {
     };
     match change.mark_effect {
         MarkEffect::Substituted => vec![lines(line + 1, removed, added, 0)],
-        MarkEffect::Moved { to } => vec![Adjustment::Move {
-            first: line,
-            count: removed,
+        MarkEffect::Moved { from, to } => vec![Adjustment::Move {
+            first: from,
+            count: added,
             to,
         }],
         MarkEffect::Placed => Vec::new(),
@@ -241,13 +240,9 @@ fn edit_adjustments(change: &Change) -> Vec<Adjustment> {
 /// every position in a block that changes size loses its line.
 fn replay_adjustment(change: &Change, undo: bool) -> Option<Adjustment> {
     match change.mark_effect {
-        MarkEffect::Moved { to } => {
-            let count = line_breaks(&change.old_text);
-            let (first, to) = if undo {
-                (to, change.start_line)
-            } else {
-                (change.start_line, to)
-            };
+        MarkEffect::Moved { from, to } => {
+            let count = line_breaks(&change.new_text);
+            let (first, to) = if undo { (to, from) } else { (from, to) };
             return Some(Adjustment::Move { first, count, to });
         }
         MarkEffect::Placed => return None,
@@ -357,23 +352,8 @@ impl JumpList {
             .iter()
             .any(|adjustment| adjustment.removes_lines())
         {
-            self.drop_older_duplicates(path);
+            self.drop_older_duplicates();
         }
-    }
-
-    /// Vim keeps only the newest of the jumps that share a line.
-    fn drop_older_duplicates(&mut self, path: Option<&Path>) {
-        let mut lines = HashSet::new();
-        let mut keep = vec![true; self.jumps.len()];
-        for (idx, jump) in self.jumps.iter().enumerate().rev() {
-            if jump.path.as_deref() == path {
-                keep[idx] = lines.insert(jump.line);
-            }
-        }
-        let dropped_before_position = keep.iter().take(self.position).filter(|kept| !**kept);
-        self.position -= dropped_before_position.count();
-        let mut keep = keep.into_iter();
-        self.jumps.retain(|_| keep.next().unwrap_or(true));
     }
 }
 
@@ -464,6 +444,17 @@ impl Editor {
         self.marks.follow(&buffer_key, path.as_deref(), adjustments);
         self.change_list.follow(&buffer_key, adjustments, editing);
         self.jump_list.follow(path.as_deref(), adjustments);
+
+        if let Some(replaced) = &mut self.replaced_previous_context {
+            let (mut line, mut col) = replaced
+                .as_ref()
+                .map_or((0, 0), |(_, line, col)| (*line, *col));
+            if follow(adjustments, &mut line, &mut col) {
+                self.replaced_previous_context = None;
+            } else if let Some((_, replaced_line, replaced_col)) = replaced {
+                (*replaced_line, *replaced_col) = (line, col);
+            }
+        }
 
         if let Some((jump_path, line, col)) = &mut self.previous_jump_position
             && *jump_path == path

@@ -37,25 +37,25 @@ impl Editor {
             indent.clone()
         };
 
-        let start_col = start_col.min(self.buffer().line_len(start_line).saturating_sub(1));
         let before = if start_line == end_line {
+            let col = match self.redone_lines_col {
+                Some(_) => start_col,
+                None => start_col.min(old_indent.chars().count()),
+            };
             Cursor {
                 line: start_line,
-                col: start_col.min(old_indent.chars().count()),
+                col,
             }
         } else {
-            let line = start_line + 1;
             Cursor {
-                line,
-                col: start_col.min(self.buffer().line_len(line).saturating_sub(1)),
+                line: start_line + 1,
+                col: start_col,
             }
         };
         self.cursor = before;
         self.begin_change();
         self.undo_stack
             .anchor_first_change_at(before.line, before.col);
-        self.undo_stack
-            .prefer_current_cursor_after(before.line, before.col);
         self.record_change(Change::new(
             start_line,
             0,

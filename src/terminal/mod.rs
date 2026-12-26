@@ -104,7 +104,7 @@ use crate::editor::{
     Block, Cursor, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, OperatedArea,
     Pane, PaneDirection, SearchDirection, SplitLayout,
 };
-use crate::input::char_argument::{char_argument, find_target, is_control_of};
+use crate::input::char_argument::{find_target, is_control_of};
 use crate::input::page_keys::shift_arrow_as_page_key;
 use crate::input::signed_count;
 use crate::input::{
@@ -7063,6 +7063,7 @@ pub fn handle_key(editor: &mut Editor, key: KeyEvent) {
     let was_visual = editor.mode.is_visual();
     editor.cancel_mouse_drag();
     handle_key_inner(editor, key);
+    editor.check_previous_context();
     editor.finish_mouse_selection();
     if was_visual && editor.mode == Mode::Normal {
         editor.clamp_cursor();
@@ -7116,6 +7117,9 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     }
 
     if editor.pending_expression_register.is_some() {
+        if editor.macros.is_recording() && !editor.replay.playing() {
+            editor.macros.record_key(key);
+        }
         match (key.modifiers, key.code) {
             (KeyModifiers::NONE, KeyCode::Esc)
             | (KeyModifiers::CONTROL, KeyCode::Char('['))
@@ -7123,7 +7127,12 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
                 editor.cancel_expression_register();
             }
             (KeyModifiers::NONE, KeyCode::Enter) => {
-                editor.submit_expression_register();
+                let target = editor.pending_expression_register;
+                if editor.submit_expression_register()
+                    && let Some(ExpressionRegisterTarget::Play(count)) = target
+                {
+                    play_macro(editor, '=', count);
+                }
             }
             (KeyModifiers::NONE, KeyCode::Backspace) => {
                 editor.pop_expression_register_char();
@@ -7180,7 +7189,7 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
             && key.modifiers == KeyModifiers::NONE
             && q_stops_recording(editor, key)
         {
-            editor.macros.stop_recording();
+            editor.stop_macro_recording();
             editor.set_status("Recording stopped");
             return;
         }
@@ -7453,7 +7462,43 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
     {
         editor.dot_repeat.mark_count_key();
     }
-    run_normal_action(editor, action, register_before_action);
+    match action {
+        KeyAction::ReplaceLiteral { ch, count, retype } => {
+            editor.dot_repeat.redo_literal(ch);
+            editor.replace_chars(ch, count);
+            if retype {
+                retype_key(editor, key);
+            }
+        }
+        action => run_normal_action(editor, action, register_before_action),
+    }
+}
+
+/// The key that only ended a `CTRL-V` code is typed again, as a command of its
+/// own, or as text when the `r` was the one command of `i_CTRL-O`. A macro
+/// being recorded already holds it.
+fn retype_key(editor: &mut Editor, key: KeyEvent) {
+    if editor.macros.is_recording()
+        && !editor.replay.playing()
+        && key.code == KeyCode::Char('q')
+        && key.modifiers == KeyModifiers::NONE
+        && q_stops_recording(editor, key)
+    {
+        editor.macros.drop_last_key();
+        editor.stop_macro_recording();
+        editor.set_status("Recording stopped");
+        return;
+    }
+    if editor.pending_insert_normal_once {
+        settle_insert_normal_once(editor);
+    }
+    editor.observe_for_repeat(key);
+    match editor.mode {
+        Mode::Insert => handle_insert_mode(editor, key),
+        Mode::Replace => handle_replace_mode(editor, key),
+        Mode::Visual | Mode::VisualLine | Mode::VisualBlock => handle_visual_mode(editor, key),
+        _ => handle_normal_mode(editor, key),
+    }
 }
 
 /// `q` closes a man page window, as Neovim's `man` filetype maps it.
@@ -7473,12 +7518,11 @@ fn close_man_page_key(editor: &mut Editor, key: KeyEvent) -> bool {
 /// ones that mean the same there.
 fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_action: Option<char>) {
     match action {
-        KeyAction::Pending => {
-            // Key was consumed, waiting for more input
-            if editor.input_state.selected_register == Some('=') {
-                editor.input_state.selected_register = None;
-                editor.start_expression_register(ExpressionRegisterTarget::Normal);
-            }
+        // Key was consumed, waiting for more input
+        KeyAction::Pending => {}
+
+        KeyAction::ExpressionRegister => {
+            editor.start_expression_register(ExpressionRegisterTarget::Normal);
         }
 
         KeyAction::Motion(motion, count) => {
@@ -7561,18 +7605,22 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         }
 
         KeyAction::StartRecordMacro(register) => {
-            editor.macros.start_recording(register);
+            editor.start_macro_recording(register);
             editor.set_status(&format!("Recording @{}", register));
         }
 
         KeyAction::StopRecordMacro => {
             // This is normally handled at the top of handle_key, but just in case
-            editor.macros.stop_recording();
+            editor.stop_macro_recording();
             editor.set_status("Recording stopped");
         }
 
         KeyAction::PlayMacro(register, count) => {
             play_macro(editor, register, count);
+        }
+
+        KeyAction::PlayExpression(count) => {
+            editor.start_expression_register(ExpressionRegisterTarget::Play(count));
         }
 
         KeyAction::ReplayLastMacro(count) => match editor.macros.last_executed() {
@@ -7674,17 +7722,25 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             editor.paste_before_move_count(register, count);
         }
 
-        KeyAction::Undo => {
-            editor.undo();
+        KeyAction::Undo(count) => {
+            editor.dot_repeat.poison_candidate();
+            editor.travel_history(true, count);
         }
 
-        KeyAction::Redo => {
-            editor.redo();
+        KeyAction::Redo(count) => {
+            editor.dot_repeat.poison_candidate();
+            editor.travel_history(false, count);
         }
 
         KeyAction::ReplaceChar(c, count) => {
             editor.replace_chars(c, count);
         }
+
+        KeyAction::ReplaceFromLine { above, count } => {
+            editor.replace_chars_from_line(count, above);
+        }
+
+        KeyAction::ReplaceLiteral { .. } => {}
 
         KeyAction::ToggleCaseChars(count) => {
             editor.toggle_case_chars(count);
@@ -8234,19 +8290,12 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             editor.add_surrounding_motion(motion, count, surround_char);
         }
 
-        KeyAction::AddSurroundLine(surround_char) => {
-            editor.add_surrounding_line(surround_char);
+        KeyAction::AddSurroundLine(surround_char, count) => {
+            editor.add_surrounding_line(surround_char, count);
         }
 
         KeyAction::ToggleCommentVisual => {
-            let (start_line, _, end_line, _) = editor.get_visual_range();
-            let (first, last) = if start_line <= end_line {
-                (start_line, end_line)
-            } else {
-                (end_line, start_line)
-            };
-            editor.toggle_comment_lines(first, last);
-            editor.enter_normal_mode();
+            editor.comment_selection();
         }
 
         KeyAction::HarpoonAdd => {
@@ -8777,9 +8826,7 @@ fn finish_cursor_key_while_typing(editor: &mut Editor, previous: Cursor) {
     }
     editor.leave_autoindented_line(previous);
     editor.note_block_insert_cursor_move();
-    editor
-        .undo_stack
-        .end_undo_group(previous.line, previous.col);
+    editor.undo_stack.end_undo_group();
     let new_undo_step = editor
         .undo_stack
         .begin_undo_group(editor.cursor.line, editor.cursor.col);
@@ -8787,7 +8834,7 @@ fn finish_cursor_key_while_typing(editor: &mut Editor, previous: Cursor) {
         if new_undo_step {
             editor
                 .undo_stack
-                .prefer_current_cursor_after(editor.cursor.line, editor.cursor.col);
+                .anchor_first_change_at(editor.cursor.line, editor.cursor.col);
         }
         editor.replace_mode_cursor_moved();
         'R'
@@ -9400,14 +9447,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
     // r{char}: any other key cancels, like Vim.
     if editor.input_state.pending_visual_replace {
-        editor.input_state.pending_visual_replace = false;
-        // Ctrl+V (literal entry) is not supported.
-        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
-            editor.exit_visual_mode();
-        } else if let Some(ch) = char_argument(key).filter(|_| !is_control_of(key, "vq")) {
-            editor.remember_operated_area(OperatedArea::AsSelected);
-            editor.replace_visual_with_key_char(ch);
-        }
+        visual_keys::handle_replace_argument(editor, key);
         return;
     }
 
@@ -19015,12 +19055,7 @@ mod tests {
         assert_eq!(editor.mode, Mode::Normal);
         assert_eq!(editor.buffer().content(), reference.buffer().content());
         assert_eq!(editor.cursor.line, 1);
-        let indent_width = reference
-            .buffer()
-            .line(1)
-            .map(|line| line.chars().take_while(|ch| *ch == ' ').count())
-            .unwrap_or(0);
-        assert_eq!(editor.cursor.col, indent_width);
+        assert_eq!(editor.cursor.col, 0);
     }
 
     #[test]
@@ -21484,7 +21519,7 @@ mod tests {
             editor.buffer().content(),
             "fn main() {\n    println!(\"hi\");\n}\n"
         );
-        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
     }
 
     #[test]
@@ -21502,7 +21537,7 @@ mod tests {
             editor.buffer().content(),
             "fn main() {\n    println!(\"hi\");\n    if true {\nprintln!(\"nested\");\n}\n}\n"
         );
-        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
     }
 
     #[test]

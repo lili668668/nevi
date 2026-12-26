@@ -34,6 +34,7 @@ impl Editor {
         self.cursor.col = selection.cursor_col;
         self.mode = selection.mode;
         self.redone_block = None;
+        self.redone_lines_col = None;
         self.clamp_cursor();
         self.desired_col = Some(self.desired_col_record(selection.curswant));
         self.render_damage.mark_full();

@@ -88,6 +88,18 @@ impl Change {
         };
         (start, end)
     }
+
+    /// Where `'.` and `g;` go: the place Vim last reports as changed, which
+    /// after a line break is put in or taken out is the start of the line
+    /// after it.
+    pub(super) fn listed_position(&self) -> (usize, usize) {
+        let joins = self.mark_effect == MarkEffect::Charwise && self.old_text.contains('\n');
+        if joins || self.new_text.starts_with('\n') {
+            (self.start_line + 1, 0)
+        } else {
+            (self.start_line, self.start_col)
+        }
+    }
 }
 
 /// A group of changes that form a single undoable action
@@ -95,12 +107,9 @@ impl Change {
 pub struct UndoEntry {
     /// The changes in this entry (in order they were made)
     pub changes: Vec<Change>,
-    /// Cursor position before this entry
+    /// Where the cursor was when the first change was saved (Vim's
+    /// `uh_cursor`), which both `u` and `CTRL-R` aim for.
     pub cursor_before: (usize, usize),
-    /// Cursor position after this entry
-    pub cursor_after: (usize, usize),
-    /// Optional semantic cursor anchor used by Vim-compatible redo behavior.
-    preferred_cursor_after: Option<(usize, usize)>,
     /// What undoing or redoing this entry brings back.
     pub(super) positions: Option<SavedPositions>,
 }
@@ -110,8 +119,6 @@ impl UndoEntry {
         Self {
             changes: Vec::new(),
             cursor_before: (cursor_line, cursor_col),
-            cursor_after: (cursor_line, cursor_col),
-            preferred_cursor_after: None,
             positions: None,
         }
     }
@@ -124,16 +131,6 @@ impl UndoEntry {
     /// Check if this entry has any changes
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
-    }
-
-    /// Set the cursor position after all changes
-    pub fn set_cursor_after(&mut self, line: usize, col: usize) {
-        self.cursor_after = self.preferred_cursor_after.unwrap_or((line, col));
-    }
-
-    pub fn prefer_cursor_after(&mut self, line: usize, col: usize) {
-        self.preferred_cursor_after = Some((line, col));
-        self.cursor_after = (line, col);
     }
 
     /// First and last buffer line this entry touches when undone (`undo`)
@@ -186,7 +183,6 @@ pub struct UndoStack {
     op_marks_fresh: bool,
     /// Undo is to return to where the next change begins.
     anchor_next_change: bool,
-    redo_cursor: Option<(usize, usize)>,
 }
 
 impl Default for UndoStack {
@@ -202,7 +198,6 @@ impl Default for UndoStack {
             op_marks: None,
             op_marks_fresh: true,
             anchor_next_change: false,
-            redo_cursor: None,
         }
     }
 }
@@ -237,28 +232,22 @@ impl UndoStack {
         }
 
         // Finalize any existing group and start a new one
-        self.end_undo_group(cursor_line, cursor_col);
+        self.end_undo_group();
         self.current_entry = Some(UndoEntry::new(cursor_line, cursor_col));
         true
     }
 
     /// End the current undo group (call after changes are done)
     /// Also resets the edit timing so the next edit starts a fresh group
-    pub fn end_undo_group(&mut self, cursor_line: usize, cursor_col: usize) {
-        if self.compound_group_depth > 0 {
-            if let Some(ref mut entry) = self.current_entry {
-                entry.set_cursor_after(cursor_line, cursor_col);
-            }
-            return;
+    pub fn end_undo_group(&mut self) {
+        if self.compound_group_depth == 0 {
+            self.finish_undo_group();
         }
-
-        self.finish_undo_group(cursor_line, cursor_col);
     }
 
-    fn finish_undo_group(&mut self, cursor_line: usize, cursor_col: usize) {
-        if let Some(mut entry) = self.current_entry.take() {
+    fn finish_undo_group(&mut self) {
+        if let Some(entry) = self.current_entry.take() {
             if !entry.is_empty() {
-                entry.set_cursor_after(cursor_line, cursor_col);
                 self.undo_stack.push_back(entry);
                 // Clear redo stack when new changes are made
                 self.redo_stack.clear();
@@ -274,40 +263,26 @@ impl UndoStack {
 
     /// Close whatever group is open, compound groups included. Called on the
     /// saved stack of a buffer the editor has just left, since Vim ends a
-    /// buffer's undo block when it is left. The group keeps the last cursor
-    /// it recorded while its buffer was current.
+    /// buffer's undo block when it is left.
     pub fn close_open_groups(&mut self) {
         self.compound_group_depth = 0;
-        let (line, col) = self
-            .current_entry
-            .as_ref()
-            .map_or((0, 0), |entry| entry.cursor_after);
-        self.finish_undo_group(line, col);
+        self.finish_undo_group();
     }
 
     /// Start a compound undo group that nested edit commands cannot split.
     pub fn begin_compound_group(&mut self, cursor_line: usize, cursor_col: usize) {
         if self.compound_group_depth == 0 {
-            self.finish_undo_group(cursor_line, cursor_col);
+            self.finish_undo_group();
             self.current_entry = Some(UndoEntry::new(cursor_line, cursor_col));
         }
         self.compound_group_depth += 1;
     }
 
     /// End a compound undo group, finalizing it when the outermost group closes.
-    pub fn end_compound_group(&mut self, cursor_line: usize, cursor_col: usize) {
+    pub fn end_compound_group(&mut self) {
         self.anchor_next_change = false;
-        if self.compound_group_depth == 0 {
-            self.end_undo_group(cursor_line, cursor_col);
-            return;
-        }
-
-        self.compound_group_depth -= 1;
-        if self.compound_group_depth == 0 {
-            self.finish_undo_group(cursor_line, cursor_col);
-        } else if let Some(ref mut entry) = self.current_entry {
-            entry.set_cursor_after(cursor_line, cursor_col);
-        }
+        self.compound_group_depth = self.compound_group_depth.saturating_sub(1);
+        self.end_undo_group();
     }
 
     /// Leave a compound group without ending its undo step, so that edits
@@ -337,6 +312,13 @@ impl UndoStack {
             self.undo_stack.push_back(entry);
             self.redo_stack.clear();
         }
+    }
+
+    /// Whether the next change is the first of its undo step.
+    pub(super) fn starts_step(&self) -> bool {
+        self.current_entry
+            .as_ref()
+            .is_none_or(|entry| entry.is_empty())
     }
 
     /// Whether the entry the next change joins has no positions to bring back.
@@ -389,28 +371,6 @@ impl UndoStack {
     pub fn set_op_marks(&mut self, start: (usize, usize), end: (usize, usize)) {
         self.op_marks = Some((start, end));
         self.op_marks_fresh = true;
-    }
-
-    /// Keep group finalization from replacing an operation-specific redo cursor.
-    pub fn prefer_current_cursor_after(&mut self, line: usize, col: usize) {
-        if let Some(entry) = self.current_entry.as_mut() {
-            entry.prefer_cursor_after(line, col);
-        }
-    }
-
-    /// Vim redoes a command line to the cursor it undoes it to, unless the
-    /// command says otherwise.
-    pub(crate) fn redo_returns_to_start(&mut self) {
-        let said = self.redo_cursor.take();
-        if let Some(entry) = self.current_entry.as_mut() {
-            let (line, col) = said.unwrap_or(entry.cursor_before);
-            entry.prefer_cursor_after(line, col);
-        }
-    }
-
-    /// The first change of a command line says where.
-    pub(crate) fn redo_to(&mut self, cursor: (usize, usize)) {
-        self.redo_cursor.get_or_insert(cursor);
     }
 
     /// Anchor the step where the next change begins, as for the keys of a
@@ -553,18 +513,17 @@ mod tests {
         stack.begin_compound_group(0, 0);
         stack.begin_undo_group(0, 0);
         stack.record_change(Change::insert(0, 0, "a".to_string()));
-        stack.end_undo_group(0, 1);
+        stack.end_undo_group();
 
         stack.begin_undo_group(0, 1);
         stack.record_change(Change::insert(0, 1, "b".to_string()));
-        stack.end_undo_group(0, 2);
+        stack.end_undo_group();
 
         assert_eq!(stack.undo_count(), 1);
-        stack.end_compound_group(0, 2);
+        stack.end_compound_group();
 
         let entry = stack.pop_undo().expect("compound undo entry");
         assert_eq!(entry.changes.len(), 2);
         assert_eq!(entry.cursor_before, (0, 0));
-        assert_eq!(entry.cursor_after, (0, 2));
     }
 }

@@ -124,9 +124,7 @@ fn ctrl_j_replaces_a_visual_selection_with_nul_characters() {
 
 #[test]
 fn replace_is_cancelled_by_keys_it_does_not_take() {
-    for keys in [
-        "r<C-v>", "r<C-q>", "r<C-e>", "r<C-y>", "r<BS>", "r<Del>", "r<Left>",
-    ] {
+    for keys in ["r<BS>", "r<Del>", "r<Left>", "r<C-v><BS>", "r<C-v>ud800"] {
         let mut editor = editor_with("abc\ndef\n");
 
         feed(&mut editor, keys);
@@ -135,6 +133,60 @@ fn replace_is_cancelled_by_keys_it_does_not_take() {
         assert_eq!(editor.mode, Mode::Normal, "{keys}");
         assert!(!editor.input_state.has_pending_sequence(), "{keys}");
     }
+}
+
+/// The oracle cannot read a line that holds a NUL.
+#[test]
+fn a_literal_nul_or_line_feed_code_is_kept_as_a_nul() {
+    for keys in ["r<C-v>000", "r<C-v>10<Esc>", "r<C-v><C-j>"] {
+        let mut editor = editor_with("abc\n");
+
+        feed(&mut editor, keys);
+
+        assert_eq!(editor.buffer().content(), "\0bc\n", "{keys}");
+    }
+}
+
+/// Digraphs are not supported, unlike in Neovim.
+#[test]
+fn replace_with_a_digraph_takes_both_keys_and_fails() {
+    for keys in ["r<C-k>a:", "r<C-k><Esc>", "r<C-k>a<Esc>", "vlr<C-k>a:<Esc>"] {
+        let mut editor = editor_with("abc\ndef\n");
+
+        feed(&mut editor, keys);
+
+        assert_eq!(editor.buffer().content(), "abc\ndef\n", "{keys}");
+        assert_eq!(editor.mode, Mode::Normal, "{keys}");
+        assert!(!editor.input_state.has_pending_sequence(), "{keys}");
+    }
+}
+
+#[test]
+fn a_failed_digraph_replace_stops_a_macro() {
+    let mut editor = editor_with("abc\ndef\n");
+
+    feed(&mut editor, "qqr<C-k>a:xq@q");
+
+    assert_eq!(editor.buffer().content(), "bc\ndef\n");
+}
+
+#[test]
+fn a_code_ended_by_q_stops_the_recording() {
+    let mut editor = editor_with("abc\n");
+
+    feed(&mut editor, "qqr<C-v>65qx");
+
+    assert!(!editor.macros.is_recording());
+    assert_eq!(editor.buffer().content(), "bc\n");
+}
+
+#[test]
+fn a_code_ended_by_a_key_after_ctrl_o_types_it_in_insert_mode() {
+    let mut editor = editor_with("abc\n");
+
+    feed(&mut editor, "i<C-o>r<C-v>65lQ<Esc>");
+
+    assert_eq!(editor.buffer().content(), "lQAbc\n");
 }
 
 #[test]

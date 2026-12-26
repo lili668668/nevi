@@ -126,7 +126,7 @@ fn macro_edit_saving_empty_content_clears_the_register() {
 #[test]
 fn macro_edit_is_blocked_while_recording() {
     let mut editor = Editor::default();
-    editor.macros.start_recording('q');
+    editor.start_macro_recording('q');
 
     let error = editor.open_macro_edit_buffer('a').expect_err("recording");
 

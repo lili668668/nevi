@@ -95,7 +95,7 @@ fn float(text: &str) -> Key {
 impl Editor {
     /// Sort the lines of the range.
     pub(crate) fn sort_ex_lines(&mut self, lines: Lines, sort: &Sort) -> Result<(), ExError> {
-        if self.reject_read_only_edit() {
+        if self.reject_read_only_edit() || lines.0 == lines.1 {
             return Ok(());
         }
         let pattern = match &sort.pattern {
@@ -160,13 +160,7 @@ impl Editor {
             });
         }
 
-        let cursor = (self.cursor.line, self.cursor.col);
-        // Undo far from the sorted lines aims for where the sort left off.
-        let indent = sorted
-            .first()
-            .map_or(0, |line| line.len() - line.trim_start().len());
-        let (line, col) = self.near_change((first, before.len()), cursor, indent);
-        self.begin_ex_change(line, col);
+        self.anchor_ex_change(self.cursor.line, self.cursor.col);
         // Vim's sort leaves `'[` `']` where they were, on a buffer just read
         // its first and last line.
         let end = self.buffer().addressable_line_count().saturating_sub(1);

@@ -119,6 +119,7 @@ impl Editor {
             col: end_col,
         };
         self.redone_block = redone;
+        self.redone_lines_col = (extent.mode != Mode::VisualBlock).then_some(col);
         self.expire_curswant();
         if to_line_end {
             self.mark_selection_to_line_end();

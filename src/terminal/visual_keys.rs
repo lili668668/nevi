@@ -4,10 +4,44 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::{ex_commands, leave_visual_for_command, run_normal_action};
+use super::{ex_commands, leave_visual_for_command, retype_key, run_normal_action};
 use crate::editor::{Editor, Mode, OperatedArea, VisualPut};
+use crate::input::replace_argument::ReplaceArgument;
 use crate::input::{KeyAction, Motion, Operator, signed_count};
 use crate::replay::{play_macro_on_lines, refuse_record_key};
+
+/// The argument of `{Visual}r`. `CTRL-E` and `CTRL-Y` are plain control
+/// characters here.
+pub(super) fn handle_replace_argument(editor: &mut Editor, key: KeyEvent) {
+    if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
+        editor.input_state.reset();
+        editor.exit_visual_mode();
+        return;
+    }
+    let argument = editor.input_state.read_replace_argument(key);
+    if argument == ReplaceArgument::More {
+        return;
+    }
+    editor.input_state.reset();
+    let ch = match argument {
+        ReplaceArgument::With(ch) => ch,
+        ReplaceArgument::Literal { ch, .. } => ch,
+        ReplaceArgument::FromLine { above: true } => '\u{19}',
+        ReplaceArgument::FromLine { above: false } => '\u{5}',
+        ReplaceArgument::Fail => return editor.fail_command(),
+        ReplaceArgument::More | ReplaceArgument::Cancel => return,
+    };
+    editor.remember_operated_area(OperatedArea::AsSelected);
+    if let ReplaceArgument::Literal { retype, .. } = argument {
+        editor.dot_repeat.redo_literal(ch);
+        editor.replace_visual_selection(ch);
+        if retype {
+            retype_key(editor, key);
+        }
+    } else {
+        editor.replace_visual_with_key_char(ch);
+    }
+}
 
 /// Keys Visual mode hands to Normal mode's parser.
 pub(super) fn is_parsed_key(key: KeyEvent) -> bool {
@@ -64,7 +98,7 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
             Some(Operator::Comment) => {
                 editor.remember_operated_area(OperatedArea::AsSelected);
                 editor.input_state.reset();
-                toggle_comment(editor);
+                editor.comment_selection();
             }
             Some(Operator::Case(case)) => {
                 editor.remember_operated_area(OperatedArea::AsSelected);
@@ -124,6 +158,7 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
             repeat_ex_command(editor, count);
         }
         KeyAction::PlayMacro(..)
+        | KeyAction::PlayExpression(_)
         | KeyAction::ReplayLastMacro(_)
         | KeyAction::ReplayLastRecordedMacro(_) => {
             run_normal_action(editor, action, None);
@@ -247,14 +282,6 @@ fn play_on_selected_lines(editor: &mut Editor, register: Option<char>) {
             editor.fail_command();
         }
     }
-}
-
-/// `{Visual}gc` leaves the cursor where the selection starts.
-fn toggle_comment(editor: &mut Editor) {
-    let (first, _, last, _) = editor.get_visual_range();
-    leave_visual_for_command(editor);
-    editor.toggle_comment_lines(first, last);
-    editor.clamp_cursor();
 }
 
 /// A mark in another file is reached from Normal mode.

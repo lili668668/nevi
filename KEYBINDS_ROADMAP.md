@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 541 keybinds implemented, 88 planned Vim/Neovim parity defaults.**
+**Status: 548 keybinds implemented, 88 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -160,7 +160,9 @@ difference is a decision, not an accident.
 | `gd` / `gr` | LSP definition / references | Local declaration / none |
 | `Ctrl+n` / `Ctrl+p` (insert) | Navigate the completion popup | Keyword completion |
 | `Ctrl+h` `Ctrl+j` `Ctrl+k` `Ctrl+l` | Move to the neighboring window | Cursor left, cursor down, unused, redraw the screen |
+| `r Ctrl+k {char1}{char2}` | Takes both keys and fails | Replace with a digraph |
 | `Ctrl+s` | Save the file | Unmapped. Neovim 0.11 maps it to signature help in insert mode |
+| `r Ctrl+v ud800` and other codes that are no character | The replace fails | Writes the bytes of the code, which are not valid text |
 | `PageUp` `PageDown` `Shift+Up` `Shift+Down` (insert, replace) | A move starts a new undo step and drops the count, like the arrow keys, so `u` can take everything back; `.` repeats only the text typed after the move | Neovim 0.11 leaves the text typed after the move in the buffer however often `u` is pressed; a count repeats that text too, and `.` repeats all of the text |
 
 Some Ex command names are also taken by a Nevi command:
@@ -180,8 +182,9 @@ reach for one of these, open an issue and it moves up.
 `ga` (char value), `g8` (UTF-8 bytes), `gF`
 (open file at line number), `['` / `]'` / `` [` `` / `` ]` `` (previous/next
 lowercase mark), `Ctrl+k` digraphs (insert), the `Ctrl+x` completion sub-mode
-(insert; LSP completion covers this), `Ctrl+v` character-code entry
-(`<C-v>123`, `<C-v>u1f600`; the literal-next-key form is implemented),
+(insert; LSP completion covers this), `Ctrl+v` character-code entry in Insert
+mode and on the command line (`<C-v>123`, `<C-v>u1f600`; the literal-next-key
+form is implemented, and `r Ctrl+v` takes codes),
 operator-forced motions (`dvj`, `dVj`), and Neovim 0.11's
 `gri`/`grn`/`grr`/`gra`/`gO` LSP maps (covered by Nevi's own LSP keys above).
 

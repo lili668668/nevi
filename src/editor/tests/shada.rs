@@ -5,9 +5,7 @@ use std::path::PathBuf;
 
 fn populated_editor() -> Editor {
     let mut editor = Editor::default();
-    editor
-        .macros
-        .set_macro('a', parse_key_sequence("0f,ci\"hi<Esc>").unwrap());
+    editor.store_macro('a', parse_key_sequence("0f,ci\"hi<Esc>").unwrap());
     editor.registers.set(
         Some('r'),
         RegisterContent::Lines("a full line\n".to_string()),

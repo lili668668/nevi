@@ -70,8 +70,7 @@ impl Editor {
         );
         self.buffers[self.current_buffer_idx].insert_str(start_line, start_col, &transformed);
 
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         self.mark_buffer_modified(self.current_buffer_idx);
         self.clamp_cursor();
     }
@@ -108,10 +107,10 @@ impl Editor {
             .min(last_addressable_line(self.buffer()));
         let past_last = self.buffer().line_len_including_newline(last);
         if past_last > 0 || last > start {
-            self.cursor.col = 0;
             self.transform_case(start, 0, last, past_last.saturating_sub(1), op);
         }
-        self.settle_after_lines(start, col, count);
+        self.move_to(start, col);
+        self.expire_curswant();
     }
 
     /// `gcc` over `count` lines.
@@ -121,18 +120,7 @@ impl Editor {
             .saturating_add(count.saturating_sub(1))
             .min(last_addressable_line(self.buffer()));
         self.toggle_comment_lines(start, last);
-        self.settle_after_lines(start, col, count);
-    }
-
-    /// One line leaves the cursor no further right than its first non-blank; a
-    /// count keeps the column.
-    fn settle_after_lines(&mut self, line: usize, col: usize, count: usize) {
-        let col = if count > 1 {
-            col
-        } else {
-            col.min(self.find_first_non_blank(line))
-        };
-        self.move_to(line, col);
+        self.move_to(start, col);
         self.expire_curswant();
     }
 

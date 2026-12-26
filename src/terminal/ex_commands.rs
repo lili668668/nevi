@@ -112,10 +112,7 @@ fn open_group(editor: &mut Editor, run: &mut ExRun) {
 
 fn close_group(editor: &mut Editor, run: &mut ExRun) {
     if std::mem::take(&mut run.group_open) {
-        editor.undo_stack.redo_returns_to_start();
-        editor
-            .undo_stack
-            .end_compound_group(editor.cursor.line, editor.cursor.col);
+        editor.undo_stack.end_compound_group();
     }
 }
 

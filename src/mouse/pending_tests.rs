@@ -93,7 +93,7 @@ fn a_click_after_visual_g_does_not_comment_lines() {
     assert_eq!(editor.mode, Mode::Normal);
     assert_eq!(cursor(&editor), (2, 2));
 
-    keys(&mut editor, "ggx");
+    keys(&mut editor, "gg0x");
     assert_eq!(editor.buffer().content(), TEXT.replacen('a', "", 1));
 }
 

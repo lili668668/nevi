@@ -23,8 +23,7 @@ impl Editor {
         self.cursor.col = col;
         self.begin_change();
         let changed = self.break_lines_at_block(block);
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         if changed {
             self.mark_buffer_modified(buffer_idx);
         }

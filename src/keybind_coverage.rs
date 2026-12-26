@@ -482,6 +482,26 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Append to macro in register",
         "uppercase register appends to the macro",
     ),
+    vim_oracle(
+        "q{0-9}",
+        "Record a macro into a numbered register",
+        "a numbered register takes a recording",
+    ),
+    vim_oracle(
+        "q\"",
+        "Record a macro into register \"0",
+        "q with a quote records into register zero",
+    ),
+    vim_oracle(
+        "@{register}",
+        "Play the text of any other register",
+        "text yanked into a register is played",
+    ),
+    vim_oracle(
+        "@=",
+        "Play the result of an expression",
+        "an expression is typed and played",
+    ),
     vim_oracle("q", "Stop recording", "record and play macro"),
     vim_oracle(
         "@{a-z}",
@@ -645,6 +665,21 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
     vim_oracle("V", "Line-wise visual mode", "visual linewise delete"),
     vim_oracle("<C-v>", "Block visual mode", "visual block delete"),
     vim_oracle("Esc", "Exit visual mode", "escape cancels visual selection"),
+    vim_oracle(
+        "r<C-v>{code}",
+        "Replace with a literal character, or one given by its code",
+        "CTRL-V reads a decimal code",
+    ),
+    vim_oracle(
+        "r<C-e>",
+        "Replace with the character below",
+        "a counted copy follows the screen columns as they move",
+    ),
+    vim_oracle(
+        "r<C-y>",
+        "Replace with the character above",
+        "CTRL-Y copies a tab as a tab",
+    ),
     vim_oracle(
         "gv",
         "Reselect last visual selection",

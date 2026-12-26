@@ -25,11 +25,80 @@ fn surround_takes_counts_and_every_text_object() {
         ("one two three\n", "2ysaw)", "(one two) three\n"),
         ("say \"hi\" now\n", "ysa\"]", "say [\"hi\"] now\n"),
         ("(ab) c\n", "lysi(}", "({ab}) c\n"),
-        ("a\nb\n\nc\n", "ysip)", "(a\nb)\n\nc\n"),
+        ("a\nb\n\nc\n", "ysip)", "(\na\nb\n)\n\nc\n"),
+        (
+            "  a\n    b  \n\nc\n",
+            "ysip)",
+            "  (\n  a\n    b  \n  )\n\nc\n",
+        ),
+        (
+            "    alpha one\n  beta two\ngamma\n",
+            "ysj)",
+            "    (\n    alpha one\n  beta two\n    )\ngamma\n",
+        ),
+        ("  a\n    b\nc\n", "jysk(", "  (\n  a\n    b\n  )\nc\n"),
+        ("a\n  b\n  c\n", "ys2j]", "[\na\n  b\n  c\n]\n"),
+        ("a\n b\nc\n", "jysG{", "a\n {\n b\nc\n }\n"),
+        ("a\n\n", "ysj)", "(\na\n)\n"),
+        ("a\nb\n\nc\n", "ysap)", "(\na\nb\n)\nc\n"),
+        ("a\n  \nc\n", "ysj\"", "\"\na\n  \"\nc\n"),
+        ("\na\nb\n", "ysj)", "(\na\n)\nb\n"),
+        ("a\nb\n\nc\n", "ys})", "(\na\nb\n)\n\nc\n"),
+        ("  a b  \nc\n", "$yss)", "  (a b)  \nc\n"),
+        ("  a\n  b\nc\n", "2yss\"", "  \"a\n  b\"\nc\n"),
+        ("\nc\n", "yss)", "()\nc\n"),
+        ("a\nb\nc\nd\n", "ysj)4j.", "(\na\nb\n)\n(\nc\nd\n)\n"),
+        ("a\nb\n", "ysj)u", "a\nb\n"),
     ] {
         let editor = after(text, keys);
 
         assert_eq!(editor.buffer().content(), expected, "{keys}");
+    }
+}
+
+#[test]
+fn surround_over_lines_leaves_the_cursor_on_the_opening_line_and_the_register() {
+    let editor = after("x\n    a\n    b\n", "yyjysj)");
+
+    assert_eq!(editor.buffer().content(), "x\n    (\n    a\n    b\n    )\n");
+    assert_eq!((editor.cursor.line, editor.cursor.col), (1, 0));
+    let mut editor = editor;
+    for key in parse_key_sequence("p").unwrap() {
+        handle_key(&mut editor, key);
+    }
+    assert_eq!(editor.buffer().line(2).unwrap().to_string(), "x\n");
+}
+
+#[test]
+fn surround_over_lines_indents_them_where_the_language_has_brackets() {
+    for (path, expected, col) in [
+        (
+            "a.rs",
+            "fn f() {\n    {\n        a();\n        b();\n    }\n}\n",
+            4,
+        ),
+        ("a.py", "fn f() {\n    {\n    a();\n    b();\n    }\n}\n", 0),
+    ] {
+        let mut editor = Editor::default();
+        editor.set_size(80, 24);
+        editor.replace_buffer_content("fn f() {\n    a();\n    b();\n}\n");
+        editor
+            .syntax
+            .set_language_from_path(std::path::Path::new(path));
+        for key in parse_key_sequence("jysj{").unwrap() {
+            handle_key(&mut editor, key);
+        }
+
+        assert_eq!(editor.buffer().content(), expected, "{path}");
+        assert_eq!((editor.cursor.line, editor.cursor.col), (1, col), "{path}");
+        for key in parse_key_sequence("u").unwrap() {
+            handle_key(&mut editor, key);
+        }
+        assert_eq!(
+            editor.buffer().content(),
+            "fn f() {\n    a();\n    b();\n}\n",
+            "{path}"
+        );
     }
 }
 
@@ -43,7 +112,7 @@ fn a_count_reaches_indent_and_comment_over_text_objects() {
     for keys in ["gc2ap", "2gcap"] {
         assert_eq!(
             after(text, keys).buffer().content(),
-            "// a\n\n// b\n\nc\n",
+            "// a\n//\n// b\n//\nc\n",
             "{keys}"
         );
     }

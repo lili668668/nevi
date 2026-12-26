@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **541 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **88 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **384 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 332 verified against real Neovim (v0.11.3) by the Vim oracle
+- **548 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **88 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **391 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 339 verified against real Neovim (v0.11.3) by the Vim oracle
   - 51 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **4008 oracle cases**: ex-ranges (110), filters (68), line-commands (415), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), case-operators (90), char-argument (42), block-register (139), visual-put (50), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
+- **4278 oracle cases**: ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), case-operators (90), char-argument (42), block-register (139), visual-put (50), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
 - **0 tracked coverage gaps**
-- **331 of 601 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **334 of 607 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -136,6 +136,10 @@ claim protection.
 | `caw` | Change around word | `change around word` |
 | `q{a-z}` | Record macro into register | `record and play macro` |
 | `q{A-Z}` | Append to macro in register | `uppercase register appends to the macro` |
+| `q{0-9}` | Record a macro into a numbered register | `a numbered register takes a recording` |
+| `q"` | Record a macro into register "0 | `q with a quote records into register zero` |
+| `@{register}` | Play the text of any other register | `text yanked into a register is played` |
+| `@=` | Play the result of an expression | `an expression is typed and played` |
 | `q` | Stop recording | `record and play macro` |
 | `@{a-z}` | Play macro from register | `record and play macro` |
 | `@@` | Replay last executed macro | `replay last macro` |
@@ -173,6 +177,9 @@ claim protection.
 | `V` | Line-wise visual mode | `visual linewise delete` |
 | `<C-v>` | Block visual mode | `visual block delete` |
 | `Esc` | Exit visual mode | `escape cancels visual selection` |
+| `r<C-v>{code}` | Replace with a literal character, or one given by its code | `CTRL-V reads a decimal code` |
+| `r<C-e>` | Replace with the character below | `a counted copy follows the screen columns as they move` |
+| `r<C-y>` | Replace with the character above | `CTRL-Y copies a tab as a tab` |
 | `gv` | Reselect last visual selection | `reselect last visual selection` |
 | `_` | Extend selection to the first nonblank | `visual underscore deletes back to the first nonblank` |
 | `<C-f>` | Extend selection one page down | `visual ctrl-f extends the selection` |
@@ -447,7 +454,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>270 untracked rows</summary>
+<summary>273 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -455,6 +462,8 @@ rows may already be covered compositionally.)
 | `>` | Indent right |
 | `<` | Indent left |
 | `gc` | [Toggle comment](#comment) |
+| `r Ctrl+v {code}` / `r Ctrl+q {code}` | Replace with the character of a code: up to 3 decimal digits, `x41`, `o101`, `u20ac` or `U0001f600`. The key that ends a shorter code is then typed as usual. Any other key is taken literally, so `r Ctrl+v Enter` writes a carriage return and breaks no line. Also in Visual mode |
+| `r Ctrl+e` / `r Ctrl+y` | Replace with the character shown below / above the cursor; with a count, each character from its own column. Where that line is too short the character stays. `r Ctrl+k` takes its two keys and fails, as digraphs are not supported |
 | `>>` | Indent current line |
 | `<<` | Dedent current line |
 | `>{motion}` | Indent with motion (e.g., `>j` indents current and next line) |
@@ -504,6 +513,7 @@ rows may already be covered compositionally.)
 | `"*` | Selection clipboard (same as `+` on macOS) |
 | `"%` | Current filename |
 | `":` | Last command |
+| `"/` | Last search pattern |
 | `"#` | Alternate filename |
 | `"=` | Expression register |
 | `gd` | Go to definition |
@@ -522,7 +532,7 @@ rows may already be covered compositionally.)
 | `ds{char}` | Delete surrounding pair |
 | `cs{old}{new}` | Change surrounding pair |
 | `ys{motion}{char}` | Add surrounding pair |
-| `yss{char}` | Add surrounding pair around current line |
+| `yss{char}` / `{n}yss{char}` | Add surrounding pair around current line, or n lines |
 | `S{char}` | Surround selection |
 | `gcc` | Toggle comment on current line |
 | `gc{motion}` | Toggle comment with motion |

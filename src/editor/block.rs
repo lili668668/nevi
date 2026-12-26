@@ -299,8 +299,7 @@ impl Editor {
         }
         self.cursor.line = block.top;
         self.cursor.col = col;
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         col
     }
 

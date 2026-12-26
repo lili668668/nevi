@@ -1,4 +1,5 @@
 use super::{Change, Editor, MarkEffect, Mode};
+use crate::screen_column;
 
 #[derive(Debug)]
 enum ReplaceEdit {
@@ -46,8 +47,7 @@ impl Editor {
     pub fn enter_replace_mode(&mut self, count: usize) {
         let start = (self.cursor.line, self.cursor.col);
         self.begin_change();
-        self.undo_stack
-            .prefer_current_cursor_after(start.0, start.1);
+        self.undo_stack.anchor_first_change_at(start.0, start.1);
         self.replace_session = ReplaceSession::with_count(count);
         self.mode = Mode::Replace;
     }
@@ -202,10 +202,8 @@ impl Editor {
         let count = count.max(1);
         let line = self.cursor.line;
         let start_col = self.cursor.col;
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let line_len = buffer.line_len(line) - usize::from(buffer.has_dos_cr(line));
-        let available = line_len.saturating_sub(start_col);
-        if available < count {
+        let line_len = self.replaceable_len(line);
+        if line_len.saturating_sub(start_col) < count {
             self.fail_command();
             return;
         }
@@ -240,13 +238,68 @@ impl Editor {
         } else {
             std::iter::repeat(ch).take(count).collect()
         };
+        let end = if ch == '\n' {
+            (line + 1, indent.chars().count().saturating_sub(1))
+        } else {
+            (line, start_col + count - 1)
+        };
+        self.overwrite_at_cursor(removed, &replacement, end);
+    }
+
+    /// `{count}r<C-E>` and `{count}r<C-Y>`: each character becomes the one
+    /// shown below or above it, and stays where that line has none. It is an
+    /// undo step even when nothing differs (:h r).
+    pub(crate) fn replace_chars_from_line(&mut self, count: usize, above: bool) {
+        let count = count.max(1);
+        let line = self.cursor.line;
+        let start_col = self.cursor.col;
+        if self.replaceable_len(line).saturating_sub(start_col) < count {
+            self.fail_command();
+            return;
+        }
+        let source = if above {
+            line.checked_sub(1)
+        } else {
+            Some(line + 1).filter(|&next| next < self.buffer().addressable_line_count())
+        };
+        let tab_width = self.get_effective_tab_width();
+        let mut chars: Vec<char> = self.text_chars(line).collect();
+        let removed: String = chars[start_col..start_col + count].iter().collect();
+        let mut column = self.cursor_screen_column();
+        for col in start_col..start_col + count {
+            if col > start_col {
+                column = screen_column::cells_of(chars.iter().copied(), col, tab_width).0;
+            }
+            let shown = source.and_then(|source| {
+                let source_col = self.col_at_screen_column(source, column);
+                self.buffer()
+                    .char_at(source, source_col)
+                    .filter(|_| source_col < self.replaceable_len(source))
+            });
+            if let Some(ch) = shown {
+                chars[col] = ch;
+            }
+        }
+        let replacement: String = chars[start_col..start_col + count].iter().collect();
+        self.overwrite_at_cursor(removed, &replacement, (line, start_col + count - 1));
+    }
+
+    /// The characters of `line` that `r` can replace, without a CRLF's CR.
+    fn replaceable_len(&self, line: usize) -> usize {
+        let buffer = &self.buffers[self.current_buffer_idx];
+        buffer.line_len(line) - usize::from(buffer.has_dos_cr(line))
+    }
+
+    fn overwrite_at_cursor(&mut self, removed: String, replacement: &str, end: (usize, usize)) {
+        let line = self.cursor.line;
+        let start_col = self.cursor.col;
         let removed_len = removed.chars().count();
 
         self.begin_change();
-        self.undo_stack.prefer_current_cursor_after(line, start_col);
+        self.undo_stack.anchor_first_change_at(line, start_col);
         self.record_change(Change::delete(line, start_col, removed));
         self.record_change(
-            Change::insert(line, start_col, replacement.clone())
+            Change::insert(line, start_col, replacement.to_string())
                 .with_mark_effect(MarkEffect::Charwise),
         );
 
@@ -256,17 +309,10 @@ impl Editor {
             line,
             start_col + removed_len,
         );
-        self.buffers[self.current_buffer_idx].insert_str(line, start_col, &replacement);
+        self.buffers[self.current_buffer_idx].insert_str(line, start_col, replacement);
 
-        if ch == '\n' {
-            self.cursor.line += 1;
-            self.cursor.col = indent.chars().count().saturating_sub(1);
-        } else {
-            self.cursor.col = start_col + count - 1;
-        }
-
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        (self.cursor.line, self.cursor.col) = end;
+        self.undo_stack.end_undo_group();
         self.clamp_cursor();
         self.scroll_to_cursor();
     }

@@ -163,7 +163,7 @@ impl Registers {
     /// back from the clipboard, which otherwise reads a final line break as
     /// linewise.
     pub fn keep_unnamed_charwise(&mut self, name: Option<char>) {
-        if !is_black_hole_register(name) {
+        if !is_black_hole_register(name) && !is_read_only_register(name) {
             self.keep_charwise = true;
         }
     }
@@ -299,7 +299,7 @@ impl Registers {
     /// Note: Always syncs with system clipboard for modern UX (like clipboard=unnamedplus)
     pub fn yank(&mut self, name: Option<char>, content: RegisterContent) {
         // Black hole register discards content
-        if is_black_hole_register(name) {
+        if is_black_hole_register(name) || is_read_only_register(name) {
             return;
         }
 
@@ -330,7 +330,7 @@ impl Registers {
     /// Note: Always syncs with system clipboard for modern UX (like clipboard=unnamedplus)
     pub fn delete(&mut self, name: Option<char>, content: RegisterContent, is_small: bool) {
         // Black hole register discards content and doesn't update any registers
-        if is_black_hole_register(name) {
+        if is_black_hole_register(name) || is_read_only_register(name) {
             return;
         }
 
@@ -375,7 +375,7 @@ impl Registers {
     /// `"1` also takes a delete within one line made with `%`, `(`, `)`, `{`
     /// or `}` (:h quote_number).
     pub fn number_small_delete(&mut self, name: Option<char>, content: RegisterContent) {
-        if !is_black_hole_register(name) {
+        if !is_black_hole_register(name) && !is_read_only_register(name) {
             self.shift_into_numbered(content);
         }
     }

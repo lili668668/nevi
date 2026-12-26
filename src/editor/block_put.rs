@@ -57,7 +57,7 @@ impl Editor {
     pub(super) fn put_block(&mut self, text: &str, width: usize, after: bool, cursor_after: bool) {
         let tab_width = self.get_effective_tab_width();
         let Cursor { line: top, col } = self.cursor;
-        self.undo_stack.prefer_current_cursor_after(top, col);
+        self.undo_stack.anchor_first_change_at(top, col);
 
         let after = after && col < self.block_chars(top).count();
         let (start, end) = self.screen_cells(top, col);

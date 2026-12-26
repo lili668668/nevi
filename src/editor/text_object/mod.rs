@@ -12,6 +12,7 @@ pub(crate) use walker::{NUL, Pos, Walker, is_blank};
 
 use super::operator_motion::Region;
 use super::shift::Shift;
+use super::surround_lines::SurroundRange;
 use super::{Editor, Mode};
 use crate::input::{Operator, TextObject, TextObjectModifier, TextObjectType};
 
@@ -109,11 +110,7 @@ impl Editor {
             Operator::Dedent => {
                 self.shift_object_lines((start.line, start.col), end.line, Shift::Left)
             }
-            Operator::AutoIndent => {
-                self.auto_indent_lines(start.line, end.line);
-                self.cursor.line = start.line;
-                self.move_to_curswant(curswant);
-            }
+            Operator::AutoIndent => self.auto_indent_lines(start.line, end.line),
             Operator::Filter => self.begin_filter((start.line, start.col), end.line),
             Operator::Delete | Operator::Change | Operator::Yank => {
                 self.delete_change_or_yank(op, region, register, curswant)
@@ -123,6 +120,7 @@ impl Editor {
                 if region.linewise {
                     start.col = 0;
                     end.col = self.buffer().line_len(end.line);
+                    self.move_to(start.line, 0);
                 }
                 if let Some((line, col)) = self.region_last(start, end) {
                     self.transform_case(start.line, start.col, line, col, case);
@@ -137,28 +135,31 @@ impl Editor {
         }
     }
 
-    /// The inclusive range `ys` surrounds. White space at the end of the
-    /// object stays outside the pair, as in vim-surround.
+    /// What `ys` surrounds. White space at the end of a characterwise object
+    /// stays outside the pair, as in vim-surround.
     pub(super) fn surround_text_object_range(
         &self,
         object: TextObject,
         count: usize,
-    ) -> Option<(usize, usize, usize, usize)> {
+    ) -> Option<SurroundRange> {
         let mut walker = self.text_object_walker(None);
         if !walker.select(object, count) {
             return None;
         }
         let (start, mut end) = (walker.start, walker.cursor);
         if walker.linewise {
-            end.col = walker.len(end.line);
-        } else if !walker.inclusive && walker.decl(&mut end) == -1 {
+            return Some(SurroundRange::Lines(start.line, end.line));
+        }
+        if !walker.inclusive && walker.decl(&mut end) == -1 {
             return None;
         }
         while end > start && (is_blank(walker.gchar(end)) || walker.gchar(end) == NUL) {
             walker.decl(&mut end);
         }
-        (end >= start && walker.gchar(end) != NUL)
-            .then_some((start.line, start.col, end.line, end.col))
+        (end >= start && walker.gchar(end) != NUL).then_some(SurroundRange::Chars(
+            (start.line, start.col),
+            (end.line, end.col),
+        ))
     }
 
     /// Select a text object in Visual mode. Repeating it extends the selection

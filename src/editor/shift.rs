@@ -65,11 +65,10 @@ impl Editor {
             return;
         }
         let (start_line, start_col, end_line, _) = self.get_visual_range();
-        let (column, start_col) = match self.mode {
-            Mode::VisualLine if self.cursor.line < self.visual.anchor_line => {
-                (self.curswant(), self.cursor.col)
-            }
-            _ => (self.curswant(), start_col),
+        let column = self.curswant();
+        let start_col = match self.mode {
+            Mode::VisualLine => self.selected_lines_start_col(),
+            _ => start_col,
         };
         let shift = if indent { Shift::Right } else { Shift::Left };
         self.exit_visual_mode();
@@ -94,8 +93,7 @@ impl Editor {
         }
         self.cursor.col = col;
         self.clamp_cursor();
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.end_undo_group();
         self.mark_buffer_modified(self.current_buffer_idx);
         self.expire_curswant();
         self.scroll_to_cursor();
@@ -143,6 +141,7 @@ impl Editor {
         let end_line = end_line.min(self.buffer().len_lines().saturating_sub(1));
         let added = tab_width.saturating_mul(count);
 
+        let selection_col = start_col;
         let start_col = start_col.or_else(|| {
             (start_line != self.cursor.line).then(|| self.col_at_screen_column(start_line, column))
         });
@@ -152,6 +151,9 @@ impl Editor {
             self.clamp_cursor();
         }
         self.begin_change();
+        if let Some(col) = selection_col.filter(|&col| col >= self.buffer().line_len(start_line)) {
+            self.undo_stack.anchor_first_change_at(start_line, col);
+        }
         let mut changed = false;
         for line in start_line..=end_line {
             if self.buffer().line_len(line) == 0 {
@@ -166,8 +168,10 @@ impl Editor {
             let new_indent = indent_of_width(&indent, width, tab_width);
             changed |= self.replace_indent(line, &indent, &new_indent);
         }
-        self.undo_stack
-            .end_undo_group(self.cursor.line, self.cursor.col);
+        if changed {
+            self.list_change_at(start_line);
+        }
+        self.undo_stack.end_undo_group();
         if changed {
             self.mark_buffer_modified(self.current_buffer_idx);
         }

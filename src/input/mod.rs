@@ -1,12 +1,15 @@
 pub(crate) mod char_argument;
 pub mod key_notation;
+pub(crate) mod literal_key;
 pub mod motion;
 pub(crate) mod page_keys;
+pub(crate) mod replace_argument;
 
 pub use motion::{Motion, apply_motion};
 
-use char_argument::{char_argument, find_target, is_control_of};
+use char_argument::{find_target, is_control_of};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use replace_argument::{ReplaceArgument, ReplaceReader};
 
 /// Type of find char command (f, F, t, T)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +85,8 @@ pub struct InputState {
     pub selected_register: Option<char>,
     /// Pending replace char (r waiting for replacement char)
     pub pending_replace: bool,
+    /// What has been typed of the argument of `r`.
+    replace_reader: ReplaceReader,
     /// Pending window command (Ctrl-w waiting for second key)
     pub pending_window_cmd: bool,
     /// Pending surround delete (ds waiting for char)
@@ -218,7 +223,23 @@ pub enum KeyAction {
     /// Start a labeled jump (s)
     LabeledJump,
     /// Replace character at cursor with given char (r)
+    /// `"=`: the expression is typed before the command it is for.
+    ExpressionRegister,
+    /// `@=`: type an expression to be executed.
+    PlayExpression(usize),
     ReplaceChar(char, usize),
+    /// `r<C-V>`: a character read literally. `retype` asks for the key just
+    /// read to be typed again.
+    ReplaceLiteral {
+        ch: char,
+        count: usize,
+        retype: bool,
+    },
+    /// `r<C-E>` and `r<C-Y>`: the characters below or above.
+    ReplaceFromLine {
+        above: bool,
+        count: usize,
+    },
     /// Toggle case of count chars starting at cursor (~)
     ToggleCaseChars(usize),
     /// Join current line with next (J)
@@ -273,9 +294,9 @@ pub enum KeyAction {
     /// Paste before cursor and leave cursor after pasted text
     PasteBeforeMove(usize),
     /// Undo
-    Undo,
+    Undo(usize),
     /// Redo
-    Redo,
+    Redo(usize),
     /// Enter command mode; a count types the range of that many lines.
     EnterCommand(Option<usize>),
     /// Enter search mode (forward)
@@ -429,7 +450,7 @@ pub enum KeyAction {
     /// Add surrounding to motion range (ys{motion})
     AddSurroundMotion(Motion, usize, char),
     /// Add surrounding to current line (yss)
-    AddSurroundLine(char),
+    AddSurroundLine(char, usize),
     /// Toggle comment on visual selection
     ToggleCommentVisual,
     /// Harpoon: add current file to marks (<leader>m)
@@ -556,6 +577,7 @@ impl InputState {
         self.pending_register_select = false;
         self.selected_register = None;
         self.pending_replace = false;
+        self.replace_reader = ReplaceReader::default();
         self.pending_window_cmd = false;
         self.pending_surround_delete = false;
         self.pending_surround_change = None;
@@ -646,8 +668,16 @@ impl InputState {
             (KeyModifiers::CONTROL, KeyCode::Char('c'))
         ) {
             let show_exit_hint = !self.has_pending_sequence();
+            let playing_a_register = self.pending_play_macro;
             self.reset();
-            return KeyAction::Interrupt { show_exit_hint };
+            return if playing_a_register {
+                KeyAction::Unknown
+            } else {
+                KeyAction::Interrupt { show_exit_hint }
+            };
+        }
+        if self.pending_replace {
+            return self.handle_replace_argument(key);
         }
         if key.code == KeyCode::Esc || is_control_of(key, "[") {
             self.reset();
@@ -692,10 +722,12 @@ impl InputState {
                     || c == ':'
                     || c == '#'
                     || c == '.'
-                    || c == '='
                 {
                     self.selected_register = Some(c);
                     return KeyAction::Pending;
+                }
+                if c == '=' {
+                    return KeyAction::ExpressionRegister;
                 }
             }
             // Invalid register name - reset and ignore
@@ -706,20 +738,6 @@ impl InputState {
         // Handle find char target after f/F/t/T
         if let Some(find_type) = self.pending_find_char.take() {
             return self.handle_find_char_target(find_type, key, count);
-        }
-
-        // Handle replace char target after 'r'
-        if self.pending_replace {
-            self.pending_replace = false;
-            self.reset();
-            // Ctrl+E/Ctrl+Y (copy from the line below or above) and Ctrl+V
-            // (literal entry) are not supported.
-            return match char_argument(key).filter(|_| !is_control_of(key, "eyvq")) {
-                Some('\r' | '\n') => KeyAction::ReplaceChar('\n', count),
-                Some(ch) => KeyAction::ReplaceChar(ch, count),
-                None if key.code == KeyCode::Esc => KeyAction::Pending,
-                None => KeyAction::Unknown,
-            };
         }
 
         // Handle window command after Ctrl-w
@@ -794,10 +812,11 @@ impl InputState {
             if self.surround_add_line {
                 if let KeyCode::Char(c) = key.code {
                     let surround_char = Self::normalize_surround_char(c);
+                    let count = self.combined_count();
                     self.pending_surround_add = false;
                     self.surround_add_line = false;
                     self.reset();
-                    return KeyAction::AddSurroundLine(surround_char);
+                    return KeyAction::AddSurroundLine(surround_char, count);
                 }
                 self.reset();
                 return KeyAction::Unknown;
@@ -959,7 +978,7 @@ impl InputState {
         if self.pending_record_macro {
             if let KeyCode::Char(c) = key.code {
                 // qA appends to macro a (`:h q`).
-                if c.is_ascii_alphabetic() && self.pending_operator.is_none() {
+                if (c.is_ascii_alphanumeric() || c == '"') && self.pending_operator.is_none() {
                     self.reset();
                     return KeyAction::StartRecordMacro(c);
                 }
@@ -970,22 +989,23 @@ impl InputState {
 
         // Handle pending play macro (@ waiting for register or @)
         if self.pending_play_macro {
-            if let KeyCode::Char(c) = key.code {
-                if c.is_ascii_lowercase() {
-                    self.reset();
-                    return KeyAction::PlayMacro(c, count);
-                } else if c == '@' {
-                    // @@ - replay the last @, a macro or @:
-                    self.reset();
-                    return KeyAction::ReplayLastMacro(count);
-                } else if c == ':' {
-                    // @: - repeat the last Ex command
-                    self.reset();
-                    return KeyAction::RepeatLastExCommand(count);
-                }
-            }
             self.reset();
-            return KeyAction::Unknown;
+            let KeyCode::Char(c) = key.code else {
+                return KeyAction::Unknown;
+            };
+            return match c {
+                _ if key.modifiers.contains(KeyModifiers::CONTROL) => KeyAction::Unknown,
+                // @@ - replay the last @, a macro or @:
+                '@' => KeyAction::ReplayLastMacro(count),
+                // @: - repeat the last Ex command
+                ':' => KeyAction::RepeatLastExCommand(count),
+                '=' => KeyAction::PlayExpression(count),
+                '"' | '-' | '.' | '*' | '+' | '_' => KeyAction::PlayMacro(c, count),
+                _ if c.is_ascii_alphanumeric() => {
+                    KeyAction::PlayMacro(c.to_ascii_lowercase(), count)
+                }
+                _ => KeyAction::Unknown,
+            };
         }
 
         if let Some(operator) = self.pending_operator {
@@ -1443,11 +1463,11 @@ impl InputState {
             // Undo/Redo
             (KeyModifiers::NONE, KeyCode::Char('u')) => {
                 self.reset();
-                KeyAction::Undo
+                KeyAction::Undo(count)
             }
             (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
                 self.reset();
-                KeyAction::Redo
+                KeyAction::Redo(count)
             }
 
             // Command mode
@@ -2164,6 +2184,28 @@ impl InputState {
             self.reset();
             KeyAction::Unknown
         }
+    }
+
+    /// Takes one more key of the argument of `r`, in Normal or Visual mode.
+    pub(crate) fn read_replace_argument(&mut self, key: KeyEvent) -> ReplaceArgument {
+        self.replace_reader.feed(key)
+    }
+
+    fn handle_replace_argument(&mut self, key: KeyEvent) -> KeyAction {
+        let count = self.effective_count();
+        let action = match self.read_replace_argument(key) {
+            ReplaceArgument::More => return KeyAction::Pending,
+            ReplaceArgument::With('\r' | '\n') => KeyAction::ReplaceChar('\n', count),
+            ReplaceArgument::With(ch) => KeyAction::ReplaceChar(ch, count),
+            ReplaceArgument::Literal { ch, retype } => {
+                KeyAction::ReplaceLiteral { ch, count, retype }
+            }
+            ReplaceArgument::FromLine { above } => KeyAction::ReplaceFromLine { above, count },
+            ReplaceArgument::Cancel => KeyAction::Pending,
+            ReplaceArgument::Fail => KeyAction::Unknown,
+        };
+        self.reset();
+        action
     }
 
     /// Handle window command after Ctrl-w
@@ -2901,11 +2943,11 @@ mod tests {
             other => panic!("expected counted RepeatLastChange, got {:?}", other),
         }
         match run(&[key('u')]) {
-            KeyAction::Undo => {}
+            KeyAction::Undo(1) => {}
             other => panic!("expected Undo, got {:?}", other),
         }
         match run(&[ctrl('r')]) {
-            KeyAction::Redo => {}
+            KeyAction::Redo(1) => {}
             other => panic!("expected Redo, got {:?}", other),
         }
 
@@ -3153,7 +3195,7 @@ mod tests {
             other => panic!("expected AddSurround, got {:?}", other),
         }
         match run(&[key('y'), key('s'), key('s'), key(')')]) {
-            KeyAction::AddSurroundLine(')') => {}
+            KeyAction::AddSurroundLine(')', 1) => {}
             other => panic!("expected AddSurroundLine, got {:?}", other),
         }
 

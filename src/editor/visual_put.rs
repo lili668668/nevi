@@ -140,7 +140,7 @@ impl Editor {
         let curswant = self.curswant();
         self.visual_delete(put.keep_registers.then_some('_'));
         if mode == Mode::VisualLine {
-            self.cursor.col = self.find_first_non_blank(self.cursor.line);
+            self.cursor.col = self.non_blank_or_last(self.cursor.line);
             self.clamp_cursor();
         }
         let Cursor { line, col } = self.cursor;
@@ -169,7 +169,7 @@ impl Editor {
                     cursor: if put.cursor_after {
                         (last + 1, 0)
                     } else {
-                        (first, self.find_first_non_blank(first))
+                        (first, self.non_blank_or_last(first))
                     },
                     start: (first, 0),
                     end: (last, self.last_col(last)),
@@ -230,7 +230,10 @@ impl Editor {
             Some(block) => (block.top, self.col_at_screen_column(block.top, block.left)),
             None => {
                 let (line, col, ..) = self.get_visual_range();
-                (line, col)
+                match self.mode {
+                    Mode::VisualLine => (line, self.selected_lines_start_col()),
+                    _ => (line, col),
+                }
             }
         };
         self.undo_stack.begin_compound_group(top, left);
@@ -264,9 +267,8 @@ impl Editor {
         };
 
         let Cursor { line, col } = self.cursor;
-        // Redo returns to the selection.
-        self.undo_stack.prefer_current_cursor_after(top, left);
-        self.undo_stack.end_compound_group(line, col);
+        self.undo_stack.anchor_first_change_at(top, left);
+        self.undo_stack.end_compound_group();
         let (deleted, is_small) = deleted?;
         Some(Outcome {
             deleted,
@@ -298,7 +300,7 @@ impl Editor {
         let last = first + count - 1;
         let end = (last, self.last_col(last));
         let cursor = if !put.cursor_after {
-            (first, self.find_first_non_blank(first))
+            (first, self.non_blank_or_last(first))
         } else if last + 1 < line_count {
             (last + 1, 0)
         } else if first == 0 {
@@ -366,8 +368,6 @@ impl Editor {
                 let count = Self::linewise_paste_line_count(&block);
 
                 self.undo_stack.begin_compound_group(top, left);
-                // Redo returns to the block, not to the lines.
-                self.undo_stack.prefer_current_cursor_after(top, left);
                 let deleted = self.replace_visual_selection_with(String::new());
                 self.cursor.line = line;
                 self.cursor.col = 0;
@@ -380,7 +380,7 @@ impl Editor {
                     line
                 };
                 let Cursor { line, col } = self.cursor;
-                self.undo_stack.end_compound_group(line, col);
+                self.undo_stack.end_compound_group();
 
                 let (deleted, is_small) = deleted?;
                 let last = first + count - 1;

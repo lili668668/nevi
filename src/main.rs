@@ -2893,9 +2893,7 @@ fn apply_copilot_completion(editor: &mut Editor, completion: &CopilotCompletion)
     }
 
     // Force a new undo group so acceptance is a separate step from typing.
-    editor
-        .undo_stack
-        .end_undo_group(editor.cursor.line, editor.cursor.col);
+    editor.undo_stack.end_undo_group();
     editor
         .undo_stack
         .begin_undo_group(editor.cursor.line, editor.cursor.col);
@@ -2946,9 +2944,7 @@ fn apply_copilot_completion(editor: &mut Editor, completion: &CopilotCompletion)
     editor.cursor.col = new_col;
     editor.clamp_cursor();
     editor.scroll_to_cursor();
-    editor
-        .undo_stack
-        .end_undo_group(editor.cursor.line, editor.cursor.col);
+    editor.undo_stack.end_undo_group();
 }
 
 /// Find workspace root by walking up the tree and checking root markers.

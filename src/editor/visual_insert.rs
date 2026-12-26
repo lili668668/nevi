@@ -90,7 +90,7 @@ impl Editor {
         self.cursor = Cursor { line, col };
         self.enter_insert_mode();
         self.undo_stack
-            .prefer_current_cursor_after(self.cursor.line, self.cursor.col);
+            .anchor_first_change_at(self.cursor.line, self.cursor.col);
         self.set_insert_repeat_count(insert.count);
         self.scroll_to_cursor();
     }

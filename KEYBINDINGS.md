@@ -303,6 +303,8 @@ The case operators, `g?` and `gc` take every motion, text object, search and mar
 | `[p` / `[P` / `]P` | Paste before, adjusting the indent to the current line |
 | `gP` / `{n}gP` | Paste before and leave cursor after pasted text |
 | `r{char}` / `{n}r{char}` | Replace exactly one/count characters; `Tab` writes tab characters, and `Enter` replaces them with one newline, keeping the indent |
+| `r Ctrl+v {code}` / `r Ctrl+q {code}` | Replace with the character of a code: up to 3 decimal digits, `x41`, `o101`, `u20ac` or `U0001f600`. The key that ends a shorter code is then typed as usual. Any other key is taken literally, so `r Ctrl+v Enter` writes a carriage return and breaks no line. Also in Visual mode |
+| `r Ctrl+e` / `r Ctrl+y` | Replace with the character shown below / above the cursor; with a count, each character from its own column. Where that line is too short the character stays. `r Ctrl+k` takes its two keys and fails, as digraphs are not supported |
 | `R` / `{n}R` | Enter replace mode; a count repeats the entered replacement text |
 | `.` / `{n}.` | Repeat the last change; a count replaces the change's original count. A change made in [Visual mode](#visual-mode) is done again on a selection of the same size at the cursor, and a count is ignored |
 | `[<Space>` / `]<Space>` | Add an empty line above / below the cursor line, a count adds several |
@@ -491,10 +493,13 @@ Record and replay sequences of commands.
 
 | Key | Action |
 |-----|--------|
-| `q{a-z}` | Start recording macro into register |
+| `q{a-z}` / `q{0-9}` | Start recording macro into register |
 | `q{A-Z}` | Record and append to the macro in the lowercase register |
+| `q"` | Record into register `"0` |
 | `q` | Stop recording (when recording) |
-| `@{a-z}` | Play macro from register |
+| `@{a-z}` / `@{0-9}` | Play macro from register |
+| `@{register}` | Play the text of another register: `@"`, `@-`, `@.`, `@*` or `@+` |
+| `@=` | Type an expression and play the result |
 | `@@` | Replay last executed macro |
 | `{n}@{a-z}` | Play macro n times |
 | `@:` | Repeat the last Ex command |
@@ -507,6 +512,8 @@ Record and replay sequences of commands.
 > **When playback stops:** as in Neovim, a command that fails ends the macro, for example `h` in the first column, `f` with no match, a search that finds nothing or a text object that is not there. What ran before stays, and one `u` takes it all back. A count ends there too, so `100@a` with a macro that moves down stops on the last line, and a macro may call itself (`qa…@aq`) until a command fails. `.` and your own mappings stop the same way. `Ctrl+c` interrupts a macro that never fails.
 >
 > While recording, only what you type goes into the macro: `@b` and `.` are recorded as such, not the keys they play.
+>
+> **A macro is the text of its register**, as in Neovim: `"ap` puts what `qa` recorded, a later delete moves a macro in `"1` on to `"2`, and `@a` plays text you yanked into `a` (a yanked line ends in a line break, which moves down like `j`, or starts a new line while typing). Recording leaves the unnamed register alone. A key with no character, such as an arrow, is missing from the put text but is still played while the register is unchanged. `Ctrl+c` after `@` ends the macro it is in.
 
 ### Macro Lens
 
@@ -731,8 +738,11 @@ A register keeps what kind of text it took: characters, whole lines or a block (
 | `".` | Last inserted text |
 | `"%` | Current filename |
 | `":` | Last command |
+| `"/` | Last search pattern |
 | `"#` | Alternate filename |
 | `"=` | Expression register |
+
+`".`, `"%`, `":`, `"/` and `"=` can only be read: by `p`, `Ctrl+r` while typing and in prompts, and by `@` for `".` and `":`. A delete or yank into one is refused and changes nothing, `c` then only starting Insert mode.
 
 > **Examples:**
 > - `"ayy` - Yank line into register `a`
@@ -742,7 +752,7 @@ A register keeps what kind of text it took: characters, whole lines or a block (
 > - `"_dd` - Delete line without saving to any register
 > - `"=1+2*3<Enter>p` - Paste evaluated expression result
 
-> **Expression register:** supports arithmetic (`+`, `-`, `*`, `/`, parentheses) and quoted string literals.
+> **Expression register:** supports arithmetic (`+`, `-`, `*`, `/`, parentheses) and quoted string literals. An empty expression stands for the one before.
 
 ---
 
@@ -783,7 +793,9 @@ Add, change, or delete surrounding pairs (quotes, brackets, etc.).
 | `ds{char}` | Delete surrounding pair |
 | `cs{old}{new}` | Change surrounding pair |
 | `ys{motion}{char}` | Add surrounding pair |
-| `yss{char}` | Add surrounding pair around current line |
+| `yss{char}` / `{n}yss{char}` | Add surrounding pair around current line, or n lines |
+
+`yss` and `{n}yss` put the pair around the text of the lines, from the first non-blank of the first line to the last non-blank of the last one. A linewise motion or text object (`ysj`, `ysk`, `ysG`, `ys2j`, `ysip`) puts each half on a line of its own, above and below, at the indent of the first line. In Rust, JavaScript, TypeScript, CSS, SCSS, JSON, TOML, HTML, Go, PHP and Swift files the new lines are then indented as `=` does.
 
 The `{motion}` of `ys` can also be any [text object](#text-objects) with an optional count: `ysa"]`, `ys3iw)`.
 

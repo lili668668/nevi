@@ -307,6 +307,41 @@ pub(crate) fn play_macro_on_lines(editor: &mut Editor, register: char, first: us
     });
 }
 
+/// The keys that type `text` from a register, where a line break is NL and
+/// not Enter.
+pub(crate) fn keys_of_register(text: &str) -> Rc<[KeyEvent]> {
+    keys_of_text(text)
+        .iter()
+        .zip(text.chars())
+        .map(|(&key, ch)| match ch {
+            '\n' => KeyEvent::new(KeyCode::Char('\n'), KeyModifiers::NONE),
+            _ => key,
+        })
+        .collect()
+}
+
+/// What a register holds after `keys` are recorded into it. A key without a
+/// character, such as an arrow, is left out.
+pub(crate) fn text_of_keys(keys: &[KeyEvent]) -> String {
+    keys.iter()
+        .filter_map(|key| {
+            let control = key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT);
+            match key.code {
+                KeyCode::Char(ch) if control => ch
+                    .is_ascii_alphabetic()
+                    .then(|| char::from(ch.to_ascii_lowercase() as u8 - b'a' + 1)),
+                KeyCode::Char(ch) => Some(ch),
+                KeyCode::Enter => Some('\r'),
+                KeyCode::Tab => Some('\t'),
+                KeyCode::Esc => Some('\u{1b}'),
+                KeyCode::Backspace => Some('\u{8}'),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 /// The keys a terminal would send for the characters of `text`.
 pub(crate) fn keys_of_text(text: &str) -> Rc<[KeyEvent]> {
     text.chars()
@@ -383,18 +418,10 @@ pub(crate) fn play_normal(editor: &mut Editor, text: &str, lines: Option<(usize,
 
 /// The keys of a macro about to be played, which `@@` then repeats.
 fn take_macro(editor: &mut Editor, register: char) -> Option<Rc<[KeyEvent]>> {
-    let keys: Rc<[KeyEvent]> = match editor.macros.get_macro(register) {
-        Some(keys) if !keys.is_empty() => keys.as_slice().into(),
-        found => {
-            let problem = if found.is_some() {
-                "is empty"
-            } else {
-                "not recorded"
-            };
-            editor.set_status(format!("Macro @{register} {problem}"));
-            editor.fail_command();
-            return None;
-        }
+    let Some(keys) = editor.macro_keys(register) else {
+        editor.set_status(format!("Macro @{register} is empty"));
+        editor.fail_command();
+        return None;
     };
 
     editor.macros.set_last_executed(register);
@@ -449,6 +476,7 @@ fn type_key(editor: &mut Editor, key: KeyEvent) -> bool {
         return false;
     }
     editor.replay.forget_failure();
+    let key = editor.line_feed_key(key);
     handle_key(editor, key);
     !editor.replay.failed && !editor.should_quit
 }
@@ -478,9 +506,7 @@ fn playback(editor: &mut Editor, play: impl FnOnce(&mut Editor)) {
     if outermost && matches!(editor.mode, Mode::Insert | Mode::Replace) {
         editor.undo_stack.release_compound_group();
     } else {
-        editor
-            .undo_stack
-            .end_compound_group(editor.cursor.line, editor.cursor.col);
+        editor.undo_stack.end_compound_group();
     }
     if interrupted {
         editor.clamp_cursor();

@@ -336,6 +336,11 @@ impl Buffer {
     }
 
     /// Get a specific line (0-indexed)
+    /// The text as it is now, which shares its storage with the buffer.
+    pub(crate) fn snapshot(&self) -> Rope {
+        self.text.clone()
+    }
+
     pub fn line(&self, idx: usize) -> Option<ropey::RopeSlice<'_>> {
         if idx < self.text.len_lines() {
             Some(self.text.line(idx))

@@ -17,6 +17,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::editor::{Mode, VisualExtent, VisualInsert};
+use crate::input::char_argument::is_control_of;
 
 /// What a Visual change needs besides its keys.
 #[derive(Debug, Clone, Copy)]
@@ -117,11 +118,6 @@ impl DotRepeat {
         if matches!(mode, Mode::Insert | Mode::Replace) && !self.resumed_insert {
             self.ran_insert_session = true;
         }
-        // u / Ctrl-r change the buffer but are never a change for `.`.
-        if mode == Mode::Normal && self.candidate.is_empty() && is_undo_redo(key) {
-            self.poisoned = true;
-        }
-
         self.candidate.push(key);
     }
 
@@ -256,6 +252,16 @@ impl DotRepeat {
         self.poisoned = false;
     }
 
+    /// The change in progress did nothing and can never do anything: it takes
+    /// the last change's place all the same.
+    pub(crate) fn forget_change(&mut self) {
+        if !self.replaying {
+            self.redo_keys.clear();
+            self.redo_visual = None;
+            self.poison_candidate();
+        }
+    }
+
     /// The keys ran an operator other than a yank.
     pub fn mark_operator(&mut self) {
         if !self.replaying {
@@ -334,6 +340,27 @@ impl DotRepeat {
         self.candidate.extend_from_slice(keys);
     }
 
+    /// `.` types the character `r` read with `CTRL-V` by its code, whatever
+    /// keys spelled it.
+    pub(crate) fn redo_literal(&mut self, ch: char) {
+        if self.replaying {
+            return;
+        }
+        let Some(at) = self
+            .candidate
+            .iter()
+            .rposition(|key| is_control_of(*key, "vq"))
+        else {
+            return;
+        };
+        self.candidate.truncate(at + 1);
+        self.candidate.extend(
+            format!("U{:08x}", u32::from(ch))
+                .chars()
+                .map(|ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)),
+        );
+    }
+
     /// Record a paste typed into the current insert or replace session.
     pub fn record_paste(&mut self, text: &str) {
         if self.replaying {
@@ -390,13 +417,6 @@ impl DotRepeat {
     pub fn has_recorded_change(&self) -> bool {
         !self.redo_keys.is_empty()
     }
-}
-
-fn is_undo_redo(key: KeyEvent) -> bool {
-    matches!(
-        (key.modifiers, key.code),
-        (KeyModifiers::NONE, KeyCode::Char('u')) | (KeyModifiers::CONTROL, KeyCode::Char('r'))
-    )
 }
 
 #[cfg(test)]
@@ -525,6 +545,7 @@ mod tests {
         let mut dot = DotRepeat::default();
         dot.observe(Mode::Normal, false, 1, 0, key('x'));
         dot.observe(Mode::Normal, false, 2, 0, key('u'));
+        dot.poison_candidate();
         dot.observe(Mode::Normal, false, 1, 0, key('j'));
         assert_eq!(chars(&dot.take_replay_keys(None).unwrap()), "x");
     }

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 /// Macro recording and playback state
 #[derive(Debug, Clone, Default)]
 pub struct MacroState {
-    /// Stored macros by register (a-z)
+    /// The keys recorded into each register
     macros: HashMap<char, Vec<KeyEvent>>,
     /// Currently recording to this register (None if not recording)
     recording: Option<char>,
@@ -36,31 +36,20 @@ impl MacroState {
         self.recording
     }
 
-    /// Start recording a macro to the given register
-    ///
-    /// An uppercase register (`qA`) appends to the lowercase macro, as in
-    /// Vim (`:h q`): the keys recorded so far start with the stored ones.
-    pub fn start_recording(&mut self, register: char) {
+    /// Start recording into `register`, after the keys `so_far`.
+    pub(crate) fn start_recording(&mut self, register: char, so_far: Vec<KeyEvent>) {
         self.recording = Some(register);
-        self.current_recording = if register.is_ascii_uppercase() {
-            self.macros
-                .get(&register.to_ascii_lowercase())
-                .cloned()
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        self.current_recording = so_far;
     }
 
-    /// Stop recording and save the macro
-    pub fn stop_recording(&mut self) {
-        if let Some(register) = self.recording.take() {
-            let register = register.to_ascii_lowercase();
-            // An empty recording (`qaq`) empties the register, as in Vim.
-            let keys = std::mem::take(&mut self.current_recording);
-            self.set_macro(register, keys);
-            self.last_recorded = Some(register);
-        }
+    /// Stop recording, and return the register and what goes into it. An empty
+    /// recording (`qaq`) empties the register, as in Vim, and `q"` records into
+    /// `"0` while `Q` goes on to play `""`.
+    pub(crate) fn stop_recording(&mut self) -> Option<(char, Vec<KeyEvent>)> {
+        let register = self.recording.take()?.to_ascii_lowercase();
+        self.last_recorded = Some(register);
+        let target = if register == '"' { '0' } else { register };
+        Some((target, std::mem::take(&mut self.current_recording)))
     }
 
     /// Record a key event (called during recording)
@@ -68,6 +57,11 @@ impl MacroState {
         if self.recording.is_some() {
             self.current_recording.push(key);
         }
+    }
+
+    /// Take back the key recorded last, which turned out to end the recording
+    pub(crate) fn drop_last_key(&mut self) {
+        self.current_recording.pop();
     }
 
     /// Note that the next recorded key begins a new command
@@ -130,7 +124,7 @@ impl MacroState {
         self.last_executed = Some(register);
     }
 
-    /// Check if a register name is valid for macros (a-z)
+    /// Whether the macro editor takes this register (a-z)
     pub fn is_valid_register(c: char) -> bool {
         c.is_ascii_lowercase()
     }

@@ -141,7 +141,7 @@ impl Editor {
                 }
                 mark.line
             }
-            '\'' | '`' => self.previous_jump_position.as_ref().ok_or_else(not_set)?.1,
+            '\'' | '`' => self.previous_context().ok_or_else(not_set)?.0,
             '^' => self.last_insert_position.ok_or_else(not_set)?.0,
             _ => return Err(not_set()),
         };
