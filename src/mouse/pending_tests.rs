@@ -292,7 +292,7 @@ fn insert_normal_mode_returns_to_insert_after_a_click() {
         keys(&mut editor, pending);
         click(&mut editor, 4, 1);
         assert_eq!(editor.mode, Mode::Insert, "{pending}");
-        assert!(!editor.pending_insert_normal_once, "{pending}");
+        assert!(editor.insert_restart.is_none(), "{pending}");
         assert_eq!(editor.buffer().content() != TEXT, changed, "{pending}");
     }
 }

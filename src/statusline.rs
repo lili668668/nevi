@@ -6,6 +6,8 @@
 //! and does nothing but gather state, call this, and emit ANSI. That keeps
 //! both visual modes testable without a terminal.
 
+use std::borrow::Cow;
+
 use crossterm::style::Color;
 
 use crate::editor::Mode;
@@ -33,6 +35,8 @@ pub struct StatusContext<'a> {
     pub mode: Mode,
     /// The finder is open in live-grep mode; the badge reads GREP, not FINDER.
     pub live_grep: bool,
+    /// "(INSERT)" or "(REPLACE)" while the one command after `i_CTRL-O` runs.
+    pub one_command: Option<&'static str>,
     /// Preformatted pending count/operator, e.g. "3d" ("" when none).
     pub pending: &'a str,
     /// Macro register currently recording.
@@ -110,11 +114,16 @@ fn mode_color(mode: Mode, theme: &Theme) -> Color {
 }
 
 /// Vim parity: command mode keeps showing NORMAL in the statusline.
-fn mode_label(ctx: &StatusContext) -> &'static str {
-    match ctx.mode {
+fn mode_label(ctx: &StatusContext) -> Cow<'static, str> {
+    let label = match ctx.mode {
         Mode::Command => "NORMAL",
         Mode::Finder if ctx.live_grep => "GREP",
         mode => mode.as_str(),
+    };
+    match ctx.one_command {
+        Some(restart) if matches!(ctx.mode, Mode::Normal | Mode::Command) => restart.into(),
+        Some(restart) if ctx.mode.is_visual() => format!("{restart} {label}").into(),
+        _ => label.into(),
     }
 }
 
@@ -382,6 +391,7 @@ mod tests {
         StatusContext {
             mode: Mode::Normal,
             live_grep: false,
+            one_command: None,
             pending: "",
             recording: None,
             project: Some("rvim"),
@@ -409,6 +419,17 @@ mod tests {
             .chain(content.right.iter())
             .map(|s| s.text.as_str())
             .collect()
+    }
+
+    #[test]
+    fn the_command_after_ctrl_o_keeps_the_mode_it_goes_back_to() {
+        let mut ctx = ctx_base();
+        ctx.one_command = Some("(INSERT)");
+        assert_eq!(mode_label(&ctx), "(INSERT)");
+        ctx.mode = Mode::Visual;
+        assert_eq!(mode_label(&ctx), "(INSERT) VISUAL");
+        ctx.mode = Mode::Insert;
+        assert_eq!(mode_label(&ctx), "INSERT");
     }
 
     #[test]

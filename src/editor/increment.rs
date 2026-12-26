@@ -177,6 +177,7 @@ impl Editor {
         if self.reject_read_only_edit() {
             return;
         }
+        self.dot_repeat.mark_operator();
         let Some(line) = self.buffers[self.current_buffer_idx].line(self.cursor.line) else {
             return;
         };
@@ -184,6 +185,7 @@ impl Editor {
         let chars: Vec<char> = line_str.chars().collect();
         let delta = delta.clamp(-MAX_COUNT, MAX_COUNT);
         let Some(change) = add_to_number(&chars, self.cursor.col, delta) else {
+            self.keep_undo_step();
             self.fail_command();
             return;
         };
@@ -215,7 +217,7 @@ impl Editor {
             return;
         }
         let delta = delta.clamp(-MAX_COUNT, MAX_COUNT);
-        let (top, ..) = self.get_visual_range();
+        let (top, _, bottom, _) = self.get_visual_range();
         let col = self.selection_start_col();
         let linewise = self.mode == Mode::VisualLine;
         let ranges = self.selected_line_ranges();
@@ -238,6 +240,7 @@ impl Editor {
             };
             if marks.is_none() {
                 self.begin_change();
+                self.undo_stack.note_saved_lines(top, bottom);
             }
             let start = marks.map_or((line, change.start), |(start, _)| start);
             marks = Some((start, (line, change.cursor_col())));
@@ -259,6 +262,8 @@ impl Editor {
             self.undo_stack.set_op_marks(start, end);
             self.undo_stack.end_undo_group();
             self.mark_buffer_modified(buffer_idx);
+        } else {
+            self.keep_undo_step_over(top, bottom);
         }
     }
 }

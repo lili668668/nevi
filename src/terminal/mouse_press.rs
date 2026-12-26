@@ -87,7 +87,7 @@ fn operate(editor: &mut Editor, operator: Operator, col: u16, row: u16) {
     let stand_in = if editor.mode == Mode::Insert {
         Some(KeyCode::Char('i'))
     } else {
-        editor.pending_insert_normal_once.then_some(KeyCode::Esc)
+        editor.insert_restart.is_some().then_some(KeyCode::Esc)
     };
     replace_recorded_keys(editor, stand_in);
     resume_insert(editor);
@@ -95,7 +95,7 @@ fn operate(editor: &mut Editor, operator: Operator, col: u16, row: u16) {
 
 fn drop_recorded_keys(editor: &mut Editor) {
     // A recorded Ctrl-O still needs a command after it.
-    let stand_in = editor.pending_insert_normal_once.then_some(KeyCode::Esc);
+    let stand_in = editor.insert_restart.is_some().then_some(KeyCode::Esc);
     replace_recorded_keys(editor, stand_in);
 }
 
@@ -112,7 +112,5 @@ fn replace_recorded_keys(editor: &mut Editor, stand_in: Option<KeyCode>) {
 }
 
 fn resume_insert(editor: &mut Editor) {
-    if editor.pending_insert_normal_once {
-        super::settle_insert_normal_once(editor);
-    }
+    super::settle_one_command(editor);
 }

@@ -36,6 +36,7 @@ impl Editor {
         self.dot_repeat.redo_as_insert(extent, insert);
         self.exit_visual_mode();
         self.type_beside(insert, start, end, to_line_end);
+        self.keep_restart_through_insert();
     }
 
     /// `.` after `I` or `A`: the selection is as many lines from the cursor,

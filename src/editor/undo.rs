@@ -1,4 +1,4 @@
-use super::mark_adjust::{MarkEffect, SavedPositions};
+use super::mark_adjust::{MarkEffect, SavedPositions, replayed_block};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -107,6 +107,13 @@ impl Change {
 pub struct UndoEntry {
     /// The changes in this entry (in order they were made)
     pub changes: Vec<Change>,
+    /// The line a put in this entry was made on.
+    put_line: Option<usize>,
+    /// The step stands even with no change in it.
+    kept: bool,
+    /// The first and last line the commands of this entry saved, changed or
+    /// not.
+    saved_lines: Option<(usize, usize)>,
     /// Where the cursor was when the first change was saved (Vim's
     /// `uh_cursor`), which both `u` and `CTRL-R` aim for.
     pub cursor_before: (usize, usize),
@@ -120,6 +127,9 @@ impl UndoEntry {
             changes: Vec::new(),
             cursor_before: (cursor_line, cursor_col),
             positions: None,
+            put_line: None,
+            kept: false,
+            saved_lines: None,
         }
     }
 
@@ -135,24 +145,45 @@ impl UndoEntry {
 
     /// First and last buffer line this entry touches when undone (`undo`)
     /// or redone, for the `'[` and `']` marks Vim sets after u and Ctrl-r.
+    /// A block that goes leaves them on the line that moves up into the gap,
+    /// and lines an operator saved count even where nothing changed in them.
     pub fn touched_lines(&self, undo: bool) -> (usize, usize) {
-        let mut first = usize::MAX;
-        let mut last = 0;
-        for change in &self.changes {
-            let text = if undo {
-                &change.old_text
+        let mut span: Option<(usize, usize)> = None;
+        let mut lines_added = 0;
+        for index in 0..self.changes.len() {
+            let index = if undo {
+                self.changes.len() - 1 - index
             } else {
-                &change.new_text
+                index
             };
-            let newlines = text
-                .strip_suffix('\n')
-                .unwrap_or(text)
-                .matches('\n')
-                .count();
-            first = first.min(change.start_line);
-            last = last.max(change.start_line + newlines);
+            let (start, removed, added) = replayed_block(&self.changes[index], undo);
+            lines_added += added.saturating_sub(removed);
+            let end = start + added.saturating_sub(1);
+            span = Some(match span {
+                Some((first, last)) => {
+                    let last = if last >= start + removed {
+                        last + added - removed
+                    } else if last >= start {
+                        start
+                    } else {
+                        last
+                    };
+                    (first.min(start), last.max(end))
+                }
+                None => (start, end),
+            });
         }
-        (first.min(last), last)
+        if let Some((top, bottom)) = self.saved_lines {
+            span = Some(span.map_or((top, bottom), |(first, last)| {
+                (first.min(top), last.max(bottom))
+            }));
+        }
+        let cursor_line = self.cursor_before.0;
+        let (first, mut last) = span.unwrap_or((cursor_line, cursor_line));
+        if let Some(line) = self.put_line {
+            last = last.max(line + 1 + lines_added);
+        }
+        (first, last)
     }
 }
 
@@ -214,11 +245,11 @@ impl UndoStack {
         if std::mem::take(&mut self.anchor_next_change) {
             self.anchor_first_change_at(cursor_line, cursor_col);
         }
+        self.op_marks_fresh = true;
         if self.compound_group_depth > 0 && self.current_entry.is_some() {
             return false;
         }
 
-        self.op_marks_fresh = true;
         let now = Instant::now();
 
         // Check if we should continue the existing group (rapid edits)
@@ -247,7 +278,7 @@ impl UndoStack {
 
     fn finish_undo_group(&mut self) {
         if let Some(entry) = self.current_entry.take() {
-            if !entry.is_empty() {
+            if !entry.is_empty() || entry.kept {
                 self.undo_stack.push_back(entry);
                 // Clear redo stack when new changes are made
                 self.redo_stack.clear();
@@ -289,6 +320,35 @@ impl UndoStack {
     /// still to be typed join it, as after a macro that ends in Insert mode.
     pub fn release_compound_group(&mut self) {
         self.compound_group_depth = self.compound_group_depth.saturating_sub(1);
+    }
+
+    /// Keep the step being made even if nothing changes in it.
+    pub(super) fn keep_step(&mut self) {
+        if let Some(entry) = &mut self.current_entry {
+            entry.kept = true;
+        }
+    }
+
+    /// The step being made saved the lines from `first` to `last`.
+    pub(super) fn note_saved_lines(&mut self, first: usize, last: usize) {
+        if let Some(entry) = &mut self.current_entry {
+            let (top, bottom) = entry.saved_lines.unwrap_or((first, last));
+            entry.saved_lines = Some((top.min(first), bottom.max(last)));
+        }
+    }
+
+    /// The step being made holds a put on `line`.
+    pub(super) fn note_put(&mut self, line: usize) {
+        if let Some(entry) = &mut self.current_entry {
+            entry.put_line = Some(line);
+        }
+    }
+
+    /// The step just made is a put on `line`.
+    pub(super) fn note_put_on_last_step(&mut self, line: usize) {
+        if let Some(entry) = self.current_entry.as_mut().or(self.undo_stack.back_mut()) {
+            entry.put_line = Some(line);
+        }
     }
 
     /// Record a change in the current undo group
@@ -394,7 +454,7 @@ impl UndoStack {
 
         // First finalize any current entry
         if let Some(entry) = self.current_entry.take() {
-            if !entry.is_empty() {
+            if !entry.is_empty() || entry.kept {
                 self.undo_stack.push_back(entry);
             }
         }
@@ -502,7 +562,12 @@ mod tests {
         assert_eq!(entry.touched_lines(true), (1, 1));
         entry.push(Change::insert(3, 0, "a\nb\n".into()));
         assert_eq!(entry.touched_lines(false), (1, 4));
+        let mut opened = UndoEntry::new(0, 0);
+        opened.push(Change::insert(1, 4, "\nlow".into()).with_mark_effect(MarkEffect::Appended));
+        assert_eq!(opened.touched_lines(true), (2, 2));
+        assert_eq!(opened.touched_lines(false), (2, 2));
         assert_eq!(UndoEntry::new(0, 0).touched_lines(true), (0, 0));
+        assert_eq!(UndoEntry::new(3, 2).touched_lines(true), (3, 3));
     }
     use super::{Change, UndoStack};
 

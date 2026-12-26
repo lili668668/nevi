@@ -216,7 +216,7 @@ fn cancelling_a_ctrl_o_jump_returns_to_insert() {
         feed(&mut editor, keys);
 
         assert_eq!(editor.mode, Mode::Insert, "{keys}");
-        assert!(!editor.pending_insert_normal_once, "{keys}");
+        assert!(editor.insert_restart.is_none(), "{keys}");
         assert!(editor.labeled_jump.is_none(), "{keys}");
         assert_eq!(editor.buffer().content(), "abc\n", "{keys}");
     }

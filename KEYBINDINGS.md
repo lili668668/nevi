@@ -453,6 +453,8 @@ While typing a `/` or `?` search prompt.
 | `Ctrl+u` | Delete from cursor to beginning of search input |
 | `Del` | Delete the character under the cursor, or the one before it at the end of the pattern, where it acts like `Backspace` |
 | `Ctrl+r {reg}` | Insert register contents |
+| `Ctrl+v {key}` / `Ctrl+q {key}` | Insert the next key literally |
+| `Ctrl+v {code}` | Insert a character by its code: `065`, `x41`, `o101`, `u20ac`, `U0001f600` |
 | `Ctrl+g` | Step to the next match, without leaving the prompt |
 | `Ctrl+t` | Step to the previous match, without leaving the prompt |
 | `Up` / `PageUp` / `Shift+Up` | Navigate to previous search history entry |
@@ -545,19 +547,31 @@ View and edit recorded macros as readable key notation instead of re-recording.
 | Key | Action |
 |-----|--------|
 | `Esc` or `Ctrl+[` | Exit insert mode |
+| `Home` / `End` | Move to the start / end of the line |
+| `Ctrl+Home` / `Ctrl+End` | Move to the first line of the buffer / past the end of the last one |
+| `Ctrl+Left` / `Ctrl+Right` or `Shift+Left` / `Shift+Right` | Move a word left / right |
 | `PageDown` / `Shift+Down` | Scroll a page down and stay in Insert mode; with the completion popup open, move down a page in the popup instead |
 | `PageUp` / `Shift+Up` | Scroll a page up and stay in Insert mode; with the completion popup open, move up a page in the popup instead |
-| `Backspace` | Delete character before cursor |
-| `Ctrl+w` | Delete word before cursor |
-| `Ctrl+u` | Delete to start of line |
+| `Backspace` or `Ctrl+h` | Delete the character before the cursor, or in the indent go back a `shiftwidth` |
+| `Del` | Delete the character under the cursor; at the end of a line, join the next one |
+| `Enter` or `Ctrl+j` | Break the line, with autoindent |
+| `Tab` | Insert to the next tab stop (accepts or moves through the popup or a snippet first) |
+| `Insert` | Switch between Insert and Replace mode |
+| `Ctrl+w` | Delete the word before the cursor, stopping first where the insert started |
+| `Ctrl+u` | Delete to where the insert started on this line, or else to the indent |
 | `Ctrl+t` | Increase indent of current line to the next multiple of the tab width |
 | `Ctrl+d` | Decrease indent of current line to the previous multiple of the tab width |
 | `Ctrl+a` | Insert previously inserted text |
-| `Ctrl+r {reg}` | Insert contents of register |
-| `Ctrl+o` | Run one normal-mode command, then return to insert |
+| `Ctrl+r {reg}` | Insert contents of register; `Ctrl+r` `Ctrl+r`, `Ctrl+o` or `Ctrl+p` `{reg}` put the text without typing it |
+| `Ctrl+o` | Run one Normal or Visual mode command, then go on inserting (or replacing) where it left the cursor |
 | `Ctrl+v {key}` or `Ctrl+q {key}` | Insert the next key literally (e.g. `Ctrl+v` `Ctrl+y` inserts the `0x19` control character, `Ctrl+v` `Tab` a real tab) |
+| `Ctrl+v {code}` | Insert a character by its code: `065`, `x41`, `o101`, `u20ac`, `U0001f600` |
+| `Ctrl+g u` | Start a new undo step |
+| `Ctrl+g j` / `Ctrl+g k` | Move down / up to the column the insert started at |
 | `Ctrl+e` | Insert the character from the line below the cursor, by screen column (with the completion popup open, closes the popup instead) |
 | `Ctrl+y` | Insert the character from the line above the cursor, by screen column (with the completion popup open, accepts the selected item instead) |
+
+A move starts a new undo step, and `.` then repeats only the text typed after it.
 
 **Copilot (if enabled):**
 
@@ -571,17 +585,23 @@ View and edit recorded macros as readable key notation instead of re-recording.
 
 ## Replace Mode
 
-Enter replace mode with `R`. Printable characters overwrite existing text and
-extend the line when the cursor reaches its end. `Enter` inserts a newline and
-keeps replace mode active. During straight-line input, `Backspace` restores
-text overwritten in the current session and a count repeats the entered text.
-Moving the cursor cancels that restoration and counted replay history.
+Enter replace mode with `R`, or with `Insert` while inserting. Printable
+characters overwrite existing text and extend the line when the cursor reaches
+its end. During straight-line input, `Backspace` restores text overwritten in
+the current session and a count repeats the entered text. Moving the cursor
+cancels that restoration and counted replay history.
+
+The Insert mode keys work here too; what they type replaces characters.
 
 | Key | Action |
 |-----|--------|
 | `Esc` or `Ctrl+[` | Exit replace mode |
 | `Backspace` | Restore the previous straight-line replacement, or navigate backward after cursor movement |
+| `Ctrl+w` / `Ctrl+u` | Restore the replaced word / line the same way |
 | `Enter` | Insert a newline and continue replacing |
+| `Tab` | Replace one character with a tab, or the spaces up to the next tab stop |
+| `Ctrl+r {reg}`, `Ctrl+a`, `Ctrl+y`, `Ctrl+e` | Replace with a register, the last inserted text, or the character above / below |
+| `Insert` | Switch to Insert mode |
 | `PageDown` / `Shift+Down` | Scroll a page down and continue replacing; a move starts a new undo step |
 | `PageUp` / `Shift+Up` | Scroll a page up and continue replacing; a move starts a new undo step |
 
@@ -1077,7 +1097,8 @@ While typing an Ex command after `:`.
 | `Ctrl+w` | Delete word before cursor |
 | `Ctrl+u` | Delete from cursor to beginning of command line |
 | `Ctrl+r {reg}` | Insert register contents |
-| `Ctrl+v` / `Ctrl+q` | Insert the next key literally |
+| `Ctrl+v {key}` / `Ctrl+q {key}` | Insert the next key literally |
+| `Ctrl+v {code}` | Insert a character by its code: `065`, `x41`, `o101`, `u20ac`, `U0001f600` |
 | `Ctrl+k {char1}{char2}` | Insert a Vim-compatible digraph, for example `a:` -> `ä` |
 | `Ctrl+d` | List command-line completions |
 | `Ctrl+l` | Complete longest common command prefix |

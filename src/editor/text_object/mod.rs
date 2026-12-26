@@ -8,7 +8,7 @@ mod tag;
 mod walker;
 mod word;
 
-pub(crate) use walker::{NUL, Pos, Walker, is_blank};
+pub(crate) use walker::{NUL, Pos, Walker, char_class, is_blank};
 
 use super::operator_motion::Region;
 use super::shift::Shift;
@@ -123,6 +123,7 @@ impl Editor {
                     self.move_to(start.line, 0);
                 }
                 if let Some((line, col)) = self.region_last(start, end) {
+                    self.move_to(start.line, start.col);
                     self.transform_case(start.line, start.col, line, col, case);
                 }
                 self.move_to(start.line, start.col);

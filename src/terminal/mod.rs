@@ -22,6 +22,7 @@ mod lsp_pickers;
 mod mouse_press;
 mod save_commands;
 mod session;
+mod typing_keys;
 mod visual_keys;
 mod visual_register;
 pub(crate) use ex_commands::stop_substitute_confirm;
@@ -100,11 +101,13 @@ fn finder_severity_color(display: &str) -> Option<Color> {
 
 use crate::commands::{Command, CommandPopupMode, CommandResult, PendingDigraph};
 use crate::config::{CommandModeAction, LeaderAction};
+use crate::dot_repeat::Recorded;
 use crate::editor::{
     Block, Cursor, Editor, ExpressionRegisterTarget, LspAction, MessageLevel, Mode, OperatedArea,
-    Pane, PaneDirection, SearchDirection, SplitLayout,
+    Pane, PaneDirection, SearchDirection, SplitLayout, Typed,
 };
 use crate::input::char_argument::{find_target, is_control_of};
+use crate::input::literal_key::{Literal, LiteralKey};
 use crate::input::page_keys::shift_arrow_as_page_key;
 use crate::input::signed_count;
 use crate::input::{
@@ -3825,6 +3828,7 @@ impl Terminal {
         let ctx = crate::statusline::StatusContext {
             mode: editor.mode,
             live_grep: editor.finder.mode == crate::finder::FinderMode::Grep,
+            one_command: editor.insert_restart.map(|restart| restart.label()),
             pending: &pending,
             recording: editor.macros.recording_register(),
             project: project_name,
@@ -6753,7 +6757,7 @@ impl CursorRowDamageCandidate {
 
     fn can_capture_normal_state(editor: &Editor, key: KeyEvent) -> bool {
         editor.mode == Mode::Normal
-            && !editor.pending_insert_normal_once
+            && editor.insert_restart.is_none()
             && !editor.input_state.has_pending_sequence()
             && editor.input_state.count.is_none()
             && editor.input_state.selected_register.is_none()
@@ -6772,7 +6776,7 @@ impl CursorRowDamageCandidate {
             (KeyModifiers::NONE, KeyCode::Up | KeyCode::Down)
         ) && editor.mode == Mode::Insert
             && !editor.pending_insert_register
-            && !editor.pending_insert_normal_once
+            && editor.insert_restart.is_none()
             && !editor.macros.is_recording()
             && editor.pending_expression_register.is_none()
             && editor.keymap.remap_insert(key) == key
@@ -6942,7 +6946,7 @@ impl ContentRowDamageCandidate {
     fn capture(editor: &Editor, key: KeyEvent) -> Option<Self> {
         if editor.mode != Mode::Insert
             || editor.pending_insert_register
-            || editor.pending_insert_normal_once
+            || editor.insert_restart.is_some()
             || editor.macros.is_recording()
             || editor.keymap.remap_insert(key) != key
             || Terminal::has_partial_render_blocking_ui(editor)
@@ -7061,8 +7065,12 @@ impl ContentRowDamageCandidate {
 /// `Editor::sync_active_pane_view`).
 pub fn handle_key(editor: &mut Editor, key: KeyEvent) {
     let was_visual = editor.mode.is_visual();
+    let one_command = editor.insert_restart.is_some();
     editor.cancel_mouse_drag();
     handle_key_inner(editor, key);
+    if one_command {
+        settle_one_command(editor);
+    }
     editor.check_previous_context();
     editor.finish_mouse_selection();
     if was_visual && editor.mode == Mode::Normal {
@@ -7166,9 +7174,6 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
 
     if editor.labeled_jump.is_some() {
         handle_labeled_jump_key(editor, key);
-        if editor.pending_insert_normal_once {
-            settle_insert_normal_once(editor);
-        }
         return;
     }
 
@@ -7201,6 +7206,7 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
             && !editor.input_state.has_pending_sequence()
             && !editor.pending_insert_register
             && !editor.pending_insert_literal
+            && !editor.pending_insert_ctrl_g
         {
             editor.macros.mark_pending_start();
         }
@@ -7222,15 +7228,15 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
 
     // `.` replays a recorded paste as text, never as the keys it contains.
     if key == crate::dot_repeat::PASTE_KEY {
-        if let Some(text) = editor.dot_repeat.next_replay_paste() {
-            editor.paste_text(&text);
+        match editor.dot_repeat.next_replay_paste() {
+            Some(Recorded::Paste(text)) => editor.paste_text(&text),
+            Some(Recorded::Typed(keys)) => {
+                for typed in keys {
+                    editor.type_in_insert(typed);
+                }
+            }
+            None => {}
         }
-        return;
-    }
-
-    if editor.pending_insert_normal_once && editor.mode == Mode::Normal {
-        handle_normal_mode(editor, key);
-        settle_insert_normal_once(editor);
         return;
     }
 
@@ -7257,20 +7263,28 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     }
 }
 
-/// Resume Insert mode once the command after i_CTRL-O is complete, which for a
-/// leader sequence or a labeled jump takes more than one key.
-fn settle_insert_normal_once(editor: &mut Editor) {
-    if editor.input_state.has_pending_sequence()
+/// Resume typing once the command after `i_CTRL-O` is complete, which may
+/// take several keys, a Visual selection or a prompt. A command that enters
+/// Insert mode itself stays there.
+fn settle_one_command(editor: &mut Editor) {
+    let Some(restart) = editor.insert_restart else {
+        return;
+    };
+    if editor.dot_repeat.is_replaying()
+        || editor.remap.replaying()
+        || editor.input_state.has_pending_sequence()
         || editor.leader_sequence.is_some()
         || editor.labeled_jump.is_some()
+        || editor.pending_expression_register.is_some()
+        || editor.substitute_confirm.is_some()
     {
         return;
     }
-    // Ctrl-C clears the flag so the editor stays in Normal mode.
-    if editor.mode == Mode::Normal && editor.pending_insert_normal_once {
-        editor.finish_insert_normal_once();
-    } else {
-        editor.pending_insert_normal_once = false;
+    match editor.mode {
+        Mode::Normal => editor.finish_one_command(),
+        Mode::Insert | Mode::Replace if !restart.survives_insert() => editor.insert_restart = None,
+        Mode::Finder | Mode::Explorer | Mode::RenamePrompt => editor.insert_restart = None,
+        _ => {}
     }
 }
 
@@ -7489,9 +7503,7 @@ fn retype_key(editor: &mut Editor, key: KeyEvent) {
         editor.set_status("Recording stopped");
         return;
     }
-    if editor.pending_insert_normal_once {
-        settle_insert_normal_once(editor);
-    }
+    settle_one_command(editor);
     editor.observe_for_repeat(key);
     match editor.mode {
         Mode::Insert => handle_insert_mode(editor, key),
@@ -7526,6 +7538,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         }
 
         KeyAction::Motion(motion, count) => {
+            editor.note_one_command_motion(motion);
             editor.apply_motion(motion, count);
             // Clear search highlights on non-search movement (like Neovim)
             editor.clear_search_highlights();
@@ -7541,7 +7554,9 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 .input_state
                 .take_register()
                 .or(register_before_action);
+            editor.note_one_command_motion(motion);
             editor.operate_motion(op, motion, count, register);
+            editor.note_one_command_operator();
         }
 
         KeyAction::OperatorLine(op, count) => {
@@ -7681,7 +7696,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
                 editor.macros.discard_current_command();
                 // The recorded Ctrl-O still needs a command, or playback
                 // would run the next typed character as one.
-                if editor.pending_insert_normal_once {
+                if editor.insert_restart.is_some() {
                     editor
                         .macros
                         .record_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -7973,7 +7988,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         KeyAction::Interrupt { show_exit_hint } => {
             // After i_CTRL-O, Vim's Ctrl-C also drops the return to Insert
             // (restart_edit) and skips the quit guidance.
-            let from_insert = std::mem::take(&mut editor.pending_insert_normal_once);
+            let from_insert = editor.insert_restart.take().is_some();
             if show_exit_hint && !from_insert {
                 editor.set_status(if editor.has_any_unsaved_changes() {
                     "Type  :qa!  and press <Enter> to abandon all changes and exit Nevi"
@@ -8384,15 +8399,18 @@ fn replace_completion_text(editor: &mut Editor, trigger_col: usize, text: &str) 
     let chars_after_cursor = completion_word_suffix_len(editor);
     for _ in 0..chars_after_cursor {
         editor.delete_char_at();
+        editor.note_typed(Typed::Delete);
     }
 
     let chars_before_cursor = editor.cursor.col.saturating_sub(trigger_col);
     for _ in 0..chars_before_cursor {
         editor.delete_char_before();
+        editor.note_typed(Typed::Backspace);
     }
 
     for ch in text.chars() {
         editor.insert_char(ch);
+        editor.note_typed(Typed::Literal(ch));
     }
 }
 
@@ -8401,30 +8419,14 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
     let had_visible_search_matches = !editor.search_matches.is_empty();
 
     // Vim inserts the key after <C-v> without mapping, so take it before remap.
-    if editor.pending_insert_literal {
-        editor.pending_insert_literal = false;
-        if let Some(ch) = command_literal_char(key) {
-            editor.insert_char(ch);
-        }
+    if typing_keys::handle_literal_key(editor, key) {
         return;
     }
 
     // Apply custom keymap remapping for insert mode
     let key = shift_arrow_as_page_key(editor.keymap.remap_insert(key));
 
-    if editor.pending_insert_register {
-        editor.pending_insert_register = false;
-        match (key.modifiers, key.code) {
-            (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {}
-            (_, KeyCode::Char(register)) => {
-                if register == '=' {
-                    editor.start_expression_register(ExpressionRegisterTarget::Insert);
-                } else {
-                    editor.insert_register_text(register);
-                }
-            }
-            _ => {}
-        }
+    if typing_keys::handle_argument_key(editor, key) {
         return;
     }
 
@@ -8485,6 +8487,7 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
                     if needs_brackets && !text.ends_with("()") && !text.ends_with('(') {
                         editor.insert_char('(');
                         editor.insert_char(')');
+                        editor.note_typed(Typed::Char('('));
                         // Move cursor back inside the parentheses
                         if editor.cursor.col > 0 {
                             editor.cursor.col -= 1;
@@ -8541,7 +8544,7 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
                 return;
             }
             // Dismiss on Esc (will fall through to enter normal mode below)
-            (KeyModifiers::NONE, KeyCode::Esc) => {
+            (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
                 editor.copilot_ghost = None;
                 editor.pending_copilot_action = Some(crate::editor::CopilotAction::Dismiss);
                 // Continue to enter normal mode below
@@ -8571,205 +8574,7 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
     // Track if completion was active before processing key
     let completion_was_active = editor.completion.active;
 
-    match (key.modifiers, key.code) {
-        // Exit insert mode
-        (KeyModifiers::NONE, KeyCode::Esc) => {
-            editor.enter_normal_mode();
-        }
-
-        // Also allow Ctrl-[ as escape (like vim)
-        (KeyModifiers::CONTROL, KeyCode::Char('[')) => {
-            editor.enter_normal_mode();
-        }
-
-        // Delete word before cursor (Ctrl+w)
-        (KeyModifiers::CONTROL, KeyCode::Char('w')) => {
-            editor.delete_word_before();
-        }
-
-        // Delete to start of line (Ctrl+u)
-        (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
-            editor.delete_to_line_start();
-        }
-
-        // Increase indentation of current line (Ctrl+t)
-        (KeyModifiers::CONTROL, KeyCode::Char('t')) => {
-            editor.indent_current_line_in_insert_mode();
-        }
-
-        // Decrease indentation of current line (Ctrl+d)
-        (KeyModifiers::CONTROL, KeyCode::Char('d')) => {
-            editor.dedent_current_line_in_insert_mode();
-        }
-
-        // Insert previously inserted text (Ctrl+a)
-        (KeyModifiers::CONTROL, KeyCode::Char('a')) => {
-            editor.insert_last_inserted_text();
-        }
-
-        // Insert the contents of a register (Ctrl+r {register})
-        (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
-            editor.pending_insert_register = true;
-        }
-
-        // Insert the next key literally (Ctrl+v, or Vim's Ctrl+q alias).
-        // Digit/unicode entry (<C-v>123, <C-v>u1f600) is not supported, same
-        // as the command-line <C-v>.
-        (KeyModifiers::CONTROL, KeyCode::Char('v'))
-        | (KeyModifiers::CONTROL, KeyCode::Char('q')) => {
-            editor.pending_insert_literal = true;
-        }
-
-        // Copy the character under the cursor's screen column from the line
-        // below / above (Ctrl+e / Ctrl+y). Vim's redo buffer keeps the copied
-        // character rather than the key, so `.` re-inserts the same text; a
-        // press that copied nothing leaves no trace in the change.
-        (KeyModifiers::CONTROL, KeyCode::Char('e'))
-        | (KeyModifiers::CONTROL, KeyCode::Char('y')) => {
-            let above = key.code == KeyCode::Char('y');
-            let replay: Vec<KeyEvent> = editor
-                .insert_char_from_adjacent_line(above)
-                .map(|ch| {
-                    vec![
-                        KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL),
-                        KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
-                    ]
-                })
-                .unwrap_or_default();
-            editor.dot_repeat.replace_last_key(&replay);
-        }
-
-        // Execute one normal-mode command, then return to insert mode (Ctrl+o)
-        (KeyModifiers::CONTROL, KeyCode::Char('o')) => {
-            // Ends this insert as a change of its own, so `.` redoes it as
-            // if <Esc> had been typed (Vim's redo buffer gets ESC here too).
-            editor
-                .dot_repeat
-                .replace_last_key(&[KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)]);
-            editor.enter_insert_normal_once();
-        }
-
-        // Backspace
-        (KeyModifiers::NONE, KeyCode::Backspace) => {
-            // Auto-pairs: delete matching pair if cursor is between them
-            if editor.settings.editor.auto_pairs {
-                let col = editor.cursor.col;
-                let line = editor.cursor.line;
-                if col > 0 {
-                    let prev_char = editor.buffer().char_at(line, col - 1);
-                    let next_char = editor.buffer().char_at(line, col);
-                    if let (Some(prev), Some(next)) = (prev_char, next_char) {
-                        let is_matching_pair = matches!(
-                            (prev, next),
-                            ('(', ')')
-                                | ('[', ']')
-                                | ('{', '}')
-                                | ('"', '"')
-                                | ('\'', '\'')
-                                | ('`', '`')
-                        );
-                        if is_matching_pair {
-                            // Delete both characters
-                            editor.delete_char_before(); // Delete opening
-                            editor.delete_char_at_in_current_group(); // Delete closing (now at cursor)
-                            return;
-                        }
-                    }
-                }
-            }
-            editor.delete_char_before();
-        }
-
-        // Enter
-        (KeyModifiers::NONE, KeyCode::Enter) => {
-            editor.insert_char('\n');
-        }
-
-        // Tab
-        (KeyModifiers::NONE, KeyCode::Tab) => {
-            // Insert spaces based on the buffer's effective tab width
-            for _ in 0..editor.get_effective_tab_width() {
-                editor.insert_char(' ');
-            }
-        }
-
-        // Regular character. SHIFT and AltGr (reported as CONTROL|ALT on some
-        // terminals) still type their character, but a bare CONTROL chord is a
-        // command key: unhandled ones must not fall through and type the raw
-        // letter (Vim treats unmapped insert-mode ctrl keys as no-ops).
-        (mods, KeyCode::Char(c))
-            if !c.is_control()
-                && (!mods.contains(KeyModifiers::CONTROL) || mods.contains(KeyModifiers::ALT)) =>
-        {
-            if editor.settings.editor.auto_pairs {
-                // Auto-pairs: skip over closing pair if next char is the same
-                let next_char = editor
-                    .buffer()
-                    .char_at(editor.cursor.line, editor.cursor.col);
-                let is_closing = matches!(c, ')' | ']' | '}' | '"' | '\'' | '`');
-                if is_closing && next_char == Some(c) {
-                    // Skip over the closing character
-                    editor.cursor.col += 1;
-                    return;
-                }
-
-                // Auto-pairs: insert matching closing pair
-                let closing = match c {
-                    '(' => Some(')'),
-                    '[' => Some(']'),
-                    '{' => Some('}'),
-                    '"' => Some('"'),
-                    '\'' => Some('\''),
-                    '`' => Some('`'),
-                    _ => None,
-                };
-
-                if let Some(close) = closing {
-                    editor.insert_char(c);
-                    editor.insert_char(close);
-                    // Move cursor back between the pair
-                    if editor.cursor.col > 0 {
-                        editor.cursor.col -= 1;
-                    }
-                    return;
-                }
-            }
-            editor.insert_char(c);
-        }
-
-        (_, KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down) => {
-            let previous = editor.cursor;
-            match key.code {
-                KeyCode::Left => editor.cursor.col = editor.cursor.col.saturating_sub(1),
-                KeyCode::Right => {
-                    let line_len = editor.buffer().line_len(editor.cursor.line);
-                    if editor.cursor.col < line_len {
-                        editor.cursor.col += 1;
-                    }
-                }
-                KeyCode::Up | KeyCode::Down => {
-                    editor.move_line_while_typing(key.code == KeyCode::Down);
-                }
-                _ => {}
-            }
-
-            // A real move ends the insertion for dot repeat and starts a new
-            // undo step, as in Neovim. A blocked arrow does not split either,
-            // and neither arrow should be replayed.
-            finish_cursor_key_while_typing(editor, previous);
-        }
-
-        (KeyModifiers::NONE, KeyCode::PageUp) => {
-            scroll_page_key_while_typing(editor, Motion::PageUp)
-        }
-        (KeyModifiers::NONE, KeyCode::PageDown) => {
-            scroll_page_key_while_typing(editor, Motion::PageDown)
-        }
-
-        (_, KeyCode::Home | KeyCode::End) => editor.keep_autoindent(),
-
-        _ => {}
-    }
+    typing_keys::handle_typing_key(editor, key);
 
     // Update completion filter after character changes
     if completion_was_active && editor.completion.active {
@@ -8819,29 +8624,18 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
 }
 
 /// Start a new undo step and change if a cursor key moved the cursor while typing
-fn finish_cursor_key_while_typing(editor: &mut Editor, previous: Cursor) {
-    if editor.cursor == previous {
-        editor.dot_repeat.replace_last_key(&[]);
-        return;
-    }
+fn finish_cursor_key_while_typing(editor: &mut Editor, previous: Cursor, start_key: char) {
     editor.leave_autoindented_line(previous);
-    editor.note_block_insert_cursor_move();
     editor.undo_stack.end_undo_group();
     let new_undo_step = editor
         .undo_stack
         .begin_undo_group(editor.cursor.line, editor.cursor.col);
-    let start_key = if editor.mode == Mode::Replace {
-        if new_undo_step {
-            editor
-                .undo_stack
-                .anchor_first_change_at(editor.cursor.line, editor.cursor.col);
-        }
-        editor.replace_mode_cursor_moved();
-        'R'
-    } else {
-        editor.drop_insert_repeat_count();
-        'i'
-    };
+    if editor.mode == Mode::Replace && new_undo_step {
+        editor
+            .undo_stack
+            .anchor_first_change_at(editor.cursor.line, editor.cursor.col);
+    }
+    editor.restart_insert_after_move(previous);
     editor
         .dot_repeat
         .replace_last_key(&[KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)]);
@@ -8854,60 +8648,25 @@ fn finish_cursor_key_while_typing(editor: &mut Editor, previous: Cursor) {
 fn scroll_page_key_while_typing(editor: &mut Editor, motion: Motion) {
     let previous = editor.cursor;
     editor.scroll_page_while_typing(motion);
-    finish_cursor_key_while_typing(editor, previous);
+    if editor.cursor == previous {
+        editor.dot_repeat.replace_last_key(&[]);
+    } else {
+        let start_key = if editor.mode == Mode::Replace {
+            'R'
+        } else {
+            'i'
+        };
+        finish_cursor_key_while_typing(editor, previous, start_key);
+    }
 }
 
 fn handle_replace_mode(editor: &mut Editor, key: KeyEvent) {
+    if typing_keys::handle_literal_key(editor, key) {
+        return;
+    }
     let key = shift_arrow_as_page_key(key);
-    match (key.modifiers, key.code) {
-        // Exit replace mode
-        (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {
-            editor.enter_normal_mode();
-        }
-
-        // Backspace restores text overwritten during this replace session.
-        (KeyModifiers::NONE, KeyCode::Backspace) => {
-            editor.replace_mode_backspace();
-        }
-
-        // Enter inserts a newline and keeps replace mode active.
-        (KeyModifiers::NONE, KeyCode::Enter) => {
-            editor.replace_mode_newline();
-        }
-
-        (KeyModifiers::NONE, KeyCode::PageUp) => {
-            scroll_page_key_while_typing(editor, Motion::PageUp)
-        }
-        (KeyModifiers::NONE, KeyCode::PageDown) => {
-            scroll_page_key_while_typing(editor, Motion::PageDown)
-        }
-
-        // Arrow keys for navigation
-        (_, KeyCode::Left) => {
-            if editor.cursor.col > 0 {
-                editor.cursor.col -= 1;
-                editor.replace_mode_cursor_moved();
-            }
-        }
-        (_, KeyCode::Right) => {
-            let line_len = editor.buffer().line_len(editor.cursor.line);
-            if editor.cursor.col < line_len {
-                editor.cursor.col += 1;
-                editor.replace_mode_cursor_moved();
-            }
-        }
-        (_, KeyCode::Up | KeyCode::Down) => {
-            if editor.move_line_while_typing(key.code == KeyCode::Down) {
-                editor.replace_mode_cursor_moved();
-            }
-        }
-
-        // Regular character - replace
-        (_, KeyCode::Char(c)) if !c.is_control() => {
-            editor.replace_mode_char(c);
-        }
-
-        _ => {}
+    if !typing_keys::handle_argument_key(editor, key) {
+        typing_keys::handle_typing_key(editor, key);
     }
 }
 
@@ -8953,7 +8712,7 @@ fn execute_command_mode_action(editor: &mut Editor, action: CommandModeAction) {
             editor.command_line.pending_register = true;
         }
         CommandModeAction::InsertLiteral => {
-            editor.command_line.pending_literal = true;
+            editor.command_line.pending_literal = Some(LiteralKey::default());
         }
         CommandModeAction::InsertDigraph => {
             editor.command_line.pending_digraph = PendingDigraph::First;
@@ -9038,10 +8797,16 @@ fn handle_command_mode(editor: &mut Editor, key: KeyEvent) {
         return;
     }
 
-    if editor.command_line.pending_literal {
-        editor.command_line.pending_literal = false;
-        if let Some(ch) = command_literal_char(key) {
+    if let Some(reader) = &mut editor.command_line.pending_literal {
+        let Some((ch, retype)) = literal_of(reader, key) else {
+            return;
+        };
+        editor.command_line.pending_literal = None;
+        if let Some(ch) = ch {
             editor.command_line.insert_char(ch);
+        }
+        if retype {
+            handle_command_mode(editor, key);
         }
         return;
     }
@@ -9197,6 +8962,20 @@ fn command_digraph_char(key: KeyEvent) -> Option<char> {
     }
 }
 
+/// What the keys after `CTRL-V` stand for: None while a code can go on, else
+/// the character, if there is one, and whether `key` is still to be typed.
+fn literal_of(reader: &mut LiteralKey, key: KeyEvent) -> Option<(Option<char>, bool)> {
+    let coded = matches!(key.code, KeyCode::Char(_))
+        && !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+    Some(match reader.feed(key)? {
+        Literal::Char { ch, retype } => (Some(ch), retype),
+        Literal::Invalid if coded => (None, false),
+        Literal::Invalid => (command_literal_char(key), false),
+    })
+}
+
 fn command_literal_char(key: KeyEvent) -> Option<char> {
     match key.code {
         KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -9316,6 +9095,21 @@ fn vim_latin1_digraph(first: char, second: char) -> Option<char> {
 }
 
 fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
+    if let Some(reader) = &mut editor.search.pending_literal {
+        let Some((ch, retype)) = literal_of(reader, key) else {
+            return;
+        };
+        editor.search.pending_literal = None;
+        if let Some(ch) = ch {
+            editor.search.insert_char(ch);
+            editor.update_incremental_search();
+        }
+        if retype {
+            handle_search_mode(editor, key);
+        }
+        return;
+    }
+
     if editor.search.pending_register {
         editor.search.pending_register = false;
         match (key.modifiers, key.code) {
@@ -9406,6 +9200,9 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
         (KeyModifiers::CONTROL, KeyCode::Char('r')) => {
             editor.search.pending_register = true;
         }
+        (KeyModifiers::CONTROL, KeyCode::Char('v' | 'q')) => {
+            editor.search.pending_literal = Some(LiteralKey::default());
+        }
         // Vim steps through matches without leaving the prompt.
         (KeyModifiers::CONTROL, KeyCode::Char('g')) => {
             editor.search_prompt_step(SearchDirection::Forward);
@@ -9438,7 +9235,9 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
     if editor.input_state.pending_visual_surround {
         editor.input_state.pending_visual_surround = false;
-        if let KeyCode::Char(c) = key.code {
+        if let KeyCode::Char(c) = key.code
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
             editor.remember_operated_area(OperatedArea::AsSelected);
             editor.surround_visual_selection(c);
         }
@@ -9548,9 +9347,12 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
 
     match (key.modifiers, key.code) {
         // Exit visual mode
-        (KeyModifiers::NONE, KeyCode::Esc)
-        | (KeyModifiers::CONTROL, KeyCode::Char('['))
-        | (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
+        (KeyModifiers::NONE, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('[')) => {
+            editor.exit_visual_mode();
+        }
+
+        (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
+            editor.insert_restart = None;
             editor.exit_visual_mode();
         }
 
@@ -9609,10 +9411,10 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.visual_yank_linewise(register);
         }
         (KeyModifiers::NONE, KeyCode::Char('p')) => {
-            editor.visual_paste(register, count);
+            editor.visual_paste(register, typed_count.unwrap_or(1));
         }
         (KeyModifiers::SHIFT, KeyCode::Char('P')) | (KeyModifiers::NONE, KeyCode::Char('P')) => {
-            editor.visual_paste_keep_register(register, count);
+            editor.visual_paste_keep_register(register, typed_count.unwrap_or(1));
         }
         (KeyModifiers::SHIFT, KeyCode::Char('I')) if editor.mode == Mode::VisualBlock => {
             editor.enter_visual_block_insert_mode(false);
@@ -11624,9 +11426,7 @@ pub fn execute_leader_action(editor: &mut Editor, action: &LeaderAction) {
 /// Run the leader action whose timeout elapsed, outside of any key press.
 pub fn execute_timed_out_leader_action(editor: &mut Editor, action: &LeaderAction) {
     execute_leader_action(editor, action);
-    if editor.pending_insert_normal_once {
-        settle_insert_normal_once(editor);
-    }
+    settle_one_command(editor);
 }
 
 #[cfg(test)]
@@ -11638,6 +11438,7 @@ mod tests {
     mod final_newline;
     mod finder;
     mod hover;
+    mod insert_keys;
     mod insert_paging;
     mod key_log;
     mod labeled_jump;
@@ -17347,7 +17148,7 @@ mod tests {
         handle_key(&mut editor, key('i'));
         handle_key(&mut editor, key('A'));
 
-        handle_key(&mut editor, ctrl_key('g'));
+        handle_key(&mut editor, ctrl_key('f'));
         handle_key(&mut editor, key('B'));
         handle_key(&mut editor, esc_key());
 

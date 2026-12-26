@@ -44,13 +44,17 @@ impl Editor {
         end_col: usize,
         op: CaseOperator,
     ) {
+        self.undo_stack
+            .set_op_marks((start_line, start_col), (end_line, end_col));
         let text = self.get_range_text(start_line, start_col, end_line, end_col);
         let transformed: String = text.chars().map(|c| op.apply(c)).collect();
         if text == transformed {
+            self.keep_undo_step_over(start_line, end_line);
             return;
         }
 
         self.begin_change();
+        self.undo_stack.note_saved_lines(start_line, end_line);
 
         // Record one replacement. As a delete plus an insert, a range that
         // covers the whole buffer would hand the insert an empty buffer,
@@ -120,12 +124,16 @@ impl Editor {
             .saturating_add(count.saturating_sub(1))
             .min(last_addressable_line(self.buffer()));
         self.toggle_comment_lines(start, last);
+        if let Some((first, _)) = self.undo_stack.op_marks() {
+            self.undo_stack.set_op_marks(first, (last, 0));
+        }
         self.move_to(start, col);
         self.expire_curswant();
     }
 
     /// Case transformation on visual selection
     pub fn case_visual(&mut self, op: CaseOperator) {
+        self.dot_repeat.mark_operator();
         self.map_visual_selection_chars(|c| op.apply(c).to_string());
     }
 }

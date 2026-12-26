@@ -651,6 +651,112 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Run one normal-mode command, then return to insert",
         "dot after ctrl-o redoes the restarted insert as i",
     ),
+    insert_oracle(
+        "<C-u>",
+        "Delete to the start of the line, stopping at the insert start",
+        "Ctrl-U stops at the insert start",
+    ),
+    insert_oracle(
+        "<C-t>",
+        "Indent the line while inserting",
+        "Ctrl-T indents the line while typing",
+    ),
+    insert_oracle(
+        "<C-d>",
+        "Unindent the line while inserting",
+        "a count with o and Ctrl-D",
+    ),
+    insert_oracle(
+        "<CR>",
+        "Break the line, with autoindent",
+        "Enter drops the blanks behind the cursor",
+    ),
+    insert_oracle(
+        "<Tab>",
+        "Insert to the next tab stop",
+        "Tab goes to the next tab stop",
+    ),
+    insert_oracle(
+        "<C-h>",
+        "Delete the character before the cursor, like Backspace",
+        "Ctrl-H deletes like Backspace",
+    ),
+    insert_oracle(
+        "<C-j>",
+        "Break the line, like Enter",
+        "Ctrl-J breaks the line like Enter",
+    ),
+    insert_oracle(
+        "<Del>",
+        "Delete the character under the cursor",
+        "Del under the cursor with a count",
+    ),
+    insert_oracle(
+        "<Insert>",
+        "Switch between Insert and Replace mode",
+        "Insert switches to Replace mode and back",
+    ),
+    insert_oracle(
+        "<Home>",
+        "Move to the start of the line",
+        "Home and End move while typing",
+    ),
+    insert_oracle(
+        "<End>",
+        "Move to the end of the line",
+        "Home and End move while typing",
+    ),
+    insert_oracle(
+        "<C-Home>",
+        "Move to the start of the buffer",
+        "Ctrl-Home and Ctrl-End move while typing",
+    ),
+    insert_oracle(
+        "<C-End>",
+        "Move to the end of the buffer",
+        "Ctrl-Home and Ctrl-End move while typing",
+    ),
+    insert_oracle(
+        "<C-Left>",
+        "Move a word left",
+        "Ctrl-Left and Ctrl-Right move by words",
+    ),
+    insert_oracle(
+        "<C-Right>",
+        "Move a word right",
+        "Ctrl-Left and Ctrl-Right move by words",
+    ),
+    insert_oracle(
+        "<S-Left>",
+        "Move a word left",
+        "Shift-Left and Shift-Right move by words",
+    ),
+    insert_oracle(
+        "<S-Right>",
+        "Move a word right",
+        "Shift-Left and Shift-Right move by words",
+    ),
+    insert_oracle(
+        "<C-v>",
+        "Insert the next key literally, or the character of a code",
+        "Ctrl-V with a decimal code",
+    ),
+    insert_oracle("<C-q>", "Same as CTRL-V", "Ctrl-Q reads a code too"),
+    insert_oracle(
+        "<C-g>u",
+        "Start a new undo step",
+        "Ctrl-G u starts a new undo step",
+    ),
+    insert_oracle(
+        "<C-g>j",
+        "Move down to the column the insert started at",
+        "Ctrl-G j goes down to the insert column",
+    ),
+    insert_oracle(
+        "<C-g>k",
+        "Move up to the column the insert started at",
+        "Ctrl-G k goes up to the insert column",
+    ),
     vim_oracle(
         "<C-a>",
         "Add count to the number at or after the cursor",

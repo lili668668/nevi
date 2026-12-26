@@ -15,6 +15,7 @@ impl Editor {
     }
 
     fn break_lines_at_visual_block(&mut self) {
+        self.dot_repeat.mark_operator();
         let block = self.visual_block();
         let col = self.col_at_screen_column(block.top, block.left);
         let buffer_idx = self.current_buffer_idx;

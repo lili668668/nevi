@@ -348,6 +348,7 @@ impl Editor {
         if !matches!(op, Operator::Yank | Operator::Filter) {
             self.dot_repeat.mark_operator();
         }
+        let given_col = self.cursor.col;
         if matches!(
             op,
             Operator::Case(_) | Operator::Comment | Operator::AutoIndent
@@ -367,7 +368,7 @@ impl Editor {
             Operator::Yank => self.yank_line(count, register),
             Operator::Indent => self.indent_line(count),
             Operator::Dedent => self.dedent_line(count),
-            Operator::AutoIndent => self.auto_indent_line(count),
+            Operator::AutoIndent => self.auto_indent_line(count, given_col),
             Operator::Filter => self.filter_line(count),
             Operator::Case(case) => self.case_lines(case, count),
             Operator::Comment => self.comment_counted_lines(count),
@@ -440,6 +441,12 @@ impl Editor {
             .filter(|_| motion.numbers_small_deletes() && !region.linewise)
             .map(|(line, col)| self.get_range_text(region.start.line, region.start.col, line, col))
             .filter(|text| !text.contains('\n'));
+        let nothing = !region.linewise
+            && !matches!(motion, Motion::LineEnd | Motion::DisplayLineEnd)
+            && self.region_last(region.start, region.end).is_none();
+        if nothing {
+            self.keep_undo_step_at(region.start.line, region.start.col);
+        }
         self.delete_change_or_yank(Operator::Delete, region, register, curswant);
         self.number_small_delete(register, small_delete);
     }

@@ -120,7 +120,7 @@ impl Editor {
 
     /// `:d`
     pub(crate) fn delete_ex_lines(&mut self, lines: Lines, register: Option<char>) {
-        if self.reject_read_only_edit() {
+        if self.buffer().is_empty() || self.reject_read_only_edit() {
             return;
         }
         let curswant = self.curswant();

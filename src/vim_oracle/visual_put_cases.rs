@@ -253,4 +253,84 @@ pub(super) const VISUAL_PUT_CASES: &[OracleCase] = &[
         initial_text: "abcdef\ng\n\nmnopqr\n",
         keys: "yiwll<C-v>3jlp",
     },
+    OracleCase {
+        name: "a linewise put over the only line of an emptied buffer",
+        initial_text: "abc\n",
+        keys: "yy:%d<CR>Vp",
+    },
+    OracleCase {
+        name: "a charwise selection over an emptied buffer",
+        initial_text: "abc\n\ndef\n",
+        keys: "yy:%d<CR>vp",
+    },
+    OracleCase {
+        name: "a block over an emptied buffer",
+        initial_text: "abc\n",
+        keys: "yy:%d<CR><C-v>p",
+    },
+    OracleCase {
+        name: "a counted linewise put into an empty buffer",
+        initial_text: "\n",
+        keys: "yyVG3p",
+    },
+    OracleCase {
+        name: "undo after a put into an emptied buffer",
+        initial_text: "abc\n\ndef\n",
+        keys: "ggVGyggVGdVpu",
+    },
+    OracleCase {
+        name: "deleting in an emptied buffer keeps the registers",
+        initial_text: "abc\ndef\n",
+        keys: "yl:%d<CR>ddp",
+    },
+    OracleCase {
+        name: "Visual delete in an emptied buffer keeps the registers",
+        initial_text: "abc\ndef\n",
+        keys: "yl:%d<CR>Vdp",
+    },
+    OracleCase {
+        name: "the last inserted text before any insert keeps the selection",
+        initial_text: "    abc def\nsecond line\nthird\n",
+        keys: "wlvll\".px",
+    },
+    OracleCase {
+        name: "the last inserted text before any insert keeps the block",
+        initial_text: "    abc def\nsecond line\nthird\n",
+        keys: "wl<C-v>j\".px",
+    },
+    OracleCase {
+        name: "the last inserted text before any insert empties whole lines",
+        initial_text: "    abc def\nsecond line\nthird\n",
+        keys: "wlVj\".pj",
+    },
+    OracleCase {
+        name: "adjusting a put whose last line is empty indents the rest of the line",
+        initial_text: "x\n\n    abc def\n  ghi\nlast\n",
+        keys: "ggv$yjj0w]p",
+    },
+    OracleCase {
+        name: "adjusting a Visual put whose last line is empty",
+        initial_text: "x\n\n    abc def\n  ghi\nlast\n",
+        keys: "ggv$yjj0wvll]p",
+    },
+    OracleCase {
+        name: "adjusting a counted put whose last line is empty",
+        initial_text: "x\n\n    abc def\n  ghi\nlast\n",
+        keys: "ggvjyjj0w2]p",
+    },
+    OracleCase {
+        name: "adjusting a block put whose last line is empty",
+        initial_text: "x\n\n    abc def\n  ghi\nlast\n",
+        keys: "ggv$yjj0w<C-v>jl]p",
+    },
+    OracleCase {
+        name: "a linewise put of an empty register goes to column one",
+        initial_text: "  abcdefgh\n    ijklmnop\n      qrstuvwx\n  yz\n",
+        keys: "j5lVj\"zp",
+    },
+    OracleCase {
+        name: "undoing a repeated linewise put of an empty register",
+        initial_text: "  abcdefgh\n    ijklmnop\n      qrstuvwx\n  yz\n",
+        keys: "4lVjp.u",
+    },
 ];

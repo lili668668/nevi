@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 548 keybinds implemented, 88 planned Vim/Neovim parity defaults.**
+**Status: 567 keybinds implemented, 80 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -70,17 +70,6 @@ immediately. The ones most hands reach for first:
 | `gqq` | Format the current line |
 | `gw{motion}` | Format like `gq` but keep the cursor position |
 | `gww` | Format the current line, keeping the cursor position |
-
-#### Insert Mode
-
-| Keybind | Planned behavior |
-|---------|------------------|
-| `Home` / `End` | Move to the start / end of the line |
-| `Del` | Delete the character under the cursor |
-| `Insert` | Switch between insert and replace mode |
-| `Ctrl+h` | Delete the character before the cursor, same as `Backspace` |
-| `Ctrl+j` | Start a new line, same as `Enter` |
-| `Ctrl+Left` / `Ctrl+Right` | Move one word left / right. Today they move one column |
 
 #### Buffers
 
@@ -159,11 +148,13 @@ difference is a decision, not an accident.
 | `S{char}` (visual) | Surround the selection | Substitute the selected lines |
 | `gd` / `gr` | LSP definition / references | Local declaration / none |
 | `Ctrl+n` / `Ctrl+p` (insert) | Navigate the completion popup | Keyword completion |
-| `Ctrl+h` `Ctrl+j` `Ctrl+k` `Ctrl+l` | Move to the neighboring window | Cursor left, cursor down, unused, redraw the screen |
+| `Ctrl+h` `Ctrl+j` `Ctrl+k` `Ctrl+l` (Normal mode) | Move to the neighboring window. In Insert mode `Ctrl+h` and `Ctrl+j` are `Backspace` and `Enter`, as in Vim | Cursor left, cursor down, unused, redraw the screen |
 | `r Ctrl+k {char1}{char2}` | Takes both keys and fails | Replace with a digraph |
 | `Ctrl+s` | Save the file | Unmapped. Neovim 0.11 maps it to signature help in insert mode |
 | `r Ctrl+v ud800` and other codes that are no character | The replace fails | Writes the bytes of the code, which are not valid text |
 | `PageUp` `PageDown` `Shift+Up` `Shift+Down` (insert, replace) | A move starts a new undo step and drops the count, like the arrow keys, so `u` can take everything back; `.` repeats only the text typed after the move | Neovim 0.11 leaves the text typed after the move in the buffer however often `u` is pressed; a count repeats that text too, and `.` repeats all of the text |
+| `.` after a change on a `v…$` selection | Works from the cursor to the end of the line | Starts at the first column of the line |
+| `vg` followed by a mouse click | The click leaves Visual mode | `g` and a click are a tag jump, which Nevi does not have |
 
 Some Ex command names are also taken by a Nevi command:
 
@@ -182,17 +173,14 @@ reach for one of these, open an issue and it moves up.
 `ga` (char value), `g8` (UTF-8 bytes), `gF`
 (open file at line number), `['` / `]'` / `` [` `` / `` ]` `` (previous/next
 lowercase mark), `Ctrl+k` digraphs (insert), the `Ctrl+x` completion sub-mode
-(insert; LSP completion covers this), `Ctrl+v` character-code entry in Insert
-mode and on the command line (`<C-v>123`, `<C-v>u1f600`; the literal-next-key
-form is implemented, and `r Ctrl+v` takes codes),
+(insert; LSP completion covers this), `Ctrl+\` `Ctrl+o` (insert),
 operator-forced motions (`dvj`, `dVj`), and Neovim 0.11's
 `gri`/`grn`/`grr`/`gra`/`gO` LSP maps (covered by Nevi's own LSP keys above).
 
 Also noted: `gR` (virtual replace mode), `gh` / `gH` (select mode), `g'` /
 `` g` `` (jump to a mark without touching the jump list), `z+` / `z^` (page down
 / up from the window edge), `do` / `dp` (diff mode), `Ctrl+w f` / `Ctrl+w gf` (open
-the file under the cursor in a new window), `Ctrl+g u` / `Ctrl+g j` /
-`Ctrl+g k` and `Ctrl+@` (insert), the argument list (`[a`, `]a`, `:args`), and
+the file under the cursor in a new window), `Ctrl+@` (insert), the argument list (`[a`, `]a`, `:args`), and
 the runtime `:map` family and `:source` (keymaps and settings live in the
 config file).
 

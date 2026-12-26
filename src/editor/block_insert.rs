@@ -154,6 +154,8 @@ impl Editor {
                 self.insert_block_text(line, part.start, &typed);
             }
         }
+        self.undo_stack
+            .set_op_marks((top, from), (top, from + typed.chars().count()));
     }
 
     /// Moving the cursor before typing moves the block with it, so the column
@@ -243,6 +245,11 @@ impl Editor {
             } else {
                 self.insert_in_block_line(line, block, &typed);
             }
+        }
+        if block.bottom > top {
+            let end = typed_at + typed_len as usize;
+            self.undo_stack
+                .set_op_marks((top, typed_at), (block.bottom, end));
         }
         Some((top, cursor_col))
     }

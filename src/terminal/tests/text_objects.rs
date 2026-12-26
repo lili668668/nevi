@@ -131,3 +131,16 @@ fn a_visual_text_object_that_is_not_there_keeps_the_selection() {
         );
     }
 }
+
+#[test]
+fn ctrl_c_and_esc_cancel_a_surround_instead_of_naming_it() {
+    for start in ["wvllS", "wVS", "wysiw", "wcs(", "wds"] {
+        for cancel in ["<C-c>", "<Esc>", "<C-[>"] {
+            let keys = format!("{start}{cancel}");
+
+            let editor = after("a (bc) d\n", &keys);
+
+            assert_eq!(editor.buffer().content(), "a (bc) d\n", "{keys}");
+        }
+    }
+}

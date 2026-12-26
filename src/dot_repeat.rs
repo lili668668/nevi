@@ -16,7 +16,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::editor::{Mode, VisualExtent, VisualInsert};
+use crate::editor::{Mode, Typed, VisualExtent, VisualInsert};
 use crate::input::char_argument::is_control_of;
 
 /// What a Visual change needs besides its keys.
@@ -38,12 +38,16 @@ pub enum VisualRedo {
 #[derive(Debug, Default)]
 pub struct DotRepeat {
     /// The committed last change, replayed by `.`.
-    redo_keys: Vec<KeyEvent>,
+    redo: Change,
+    /// The change committed before it, which `.` repeats right after
+    /// `i_CTRL-O` ended the last one.
+    earlier: Change,
+    /// `i_CTRL-O` ended the last change.
+    ended_by_one_command: bool,
     /// Keys of the sequence currently being built.
     candidate: Vec<KeyEvent>,
-    /// Set when the candidate, or the committed change, is a Visual one.
+    /// Set when the candidate is a Visual change.
     candidate_visual: Option<VisualRepeat>,
-    redo_visual: Option<VisualRepeat>,
     /// Buffer version when the candidate started.
     start_version: u64,
     /// Buffer index when the candidate started; a switch discards the
@@ -66,21 +70,38 @@ pub struct DotRepeat {
     poisoned: bool,
     /// True while `.` is replaying; replayed keys are not observed.
     replaying: bool,
-    /// Text pasted during the candidate, one entry per `PASTE_KEY` in it.
-    /// A paste is kept as text because replaying it as keys would run
-    /// auto-pairs and auto-indent over it.
-    candidate_pastes: Vec<String>,
-    /// The pastes of the committed change, one per `PASTE_KEY` in it.
-    redo_pastes: Vec<String>,
+    /// What was put into the candidate without its keys, one entry per
+    /// `PASTE_KEY` in it.
+    candidate_pastes: Vec<Recorded>,
     /// Where the candidate holds keys the parser read as a count, which a
     /// register name, an `f` target or typed text are not.
     candidate_count_keys: Vec<usize>,
-    /// The same for the committed change.
-    redo_count_keys: Vec<usize>,
-    /// Next entry of `redo_pastes` to hand out during a replay.
+    /// Next entry of the change's pastes to hand out during a replay.
     replay_paste_idx: usize,
     /// Where the candidate's keys for a search prompt after an operator start.
     search_prompt_start: Option<usize>,
+}
+
+/// A committed change.
+#[derive(Debug, Default)]
+struct Change {
+    keys: Vec<KeyEvent>,
+    /// The pastes of the change, one per `PASTE_KEY` in it.
+    pastes: Vec<Recorded>,
+    count_keys: Vec<usize>,
+    visual: Option<VisualRepeat>,
+}
+
+/// Part of a change kept as what it did rather than as keys, which would not
+/// do the same again.
+#[derive(Debug, Clone)]
+pub(crate) enum Recorded {
+    /// A terminal paste: replaying it as keys would run auto pairs and
+    /// auto-indent over it.
+    Paste(String),
+    /// What `CTRL-R`, `CTRL-A`, `CTRL-Y` or `CTRL-E` typed, which may have
+    /// changed by the time `.` runs.
+    Typed(Vec<Typed>),
 }
 
 /// Stands in for one paste in a recorded change. Terminals never send a
@@ -234,10 +255,13 @@ impl DotRepeat {
         let changed = version != self.start_version || self.ran_insert_session || self.ran_operator;
         let same_buffer = buffer_idx == self.start_buffer_idx;
         if !self.candidate.is_empty() && changed && same_buffer && !self.poisoned {
-            self.redo_keys = std::mem::take(&mut self.candidate);
-            self.redo_pastes = std::mem::take(&mut self.candidate_pastes);
-            self.redo_count_keys = std::mem::take(&mut self.candidate_count_keys);
-            self.redo_visual = self.candidate_visual.take();
+            let change = Change {
+                keys: std::mem::take(&mut self.candidate),
+                pastes: std::mem::take(&mut self.candidate_pastes),
+                count_keys: std::mem::take(&mut self.candidate_count_keys),
+                visual: self.candidate_visual.take(),
+            };
+            self.earlier = std::mem::replace(&mut self.redo, change);
         } else {
             self.candidate.clear();
             self.candidate_pastes.clear();
@@ -256,8 +280,8 @@ impl DotRepeat {
     /// the last change's place all the same.
     pub(crate) fn forget_change(&mut self) {
         if !self.replaying {
-            self.redo_keys.clear();
-            self.redo_visual = None;
+            self.redo.keys.clear();
+            self.redo.visual = None;
             self.poison_candidate();
         }
     }
@@ -281,7 +305,8 @@ impl DotRepeat {
     /// sequence becomes the remembered change so a following plain `.` reuses
     /// the new count.
     pub fn take_replay_keys(&mut self, count: Option<usize>) -> Option<Vec<KeyEvent>> {
-        if self.redo_keys.is_empty() {
+        let redo = &mut self.redo;
+        if redo.keys.is_empty() {
             return None;
         }
         if let Some(count) = count {
@@ -292,22 +317,40 @@ impl DotRepeat {
                 .collect();
             let digits = keys.len();
             keys.extend(
-                self.redo_keys
+                redo.keys
                     .iter()
                     .enumerate()
-                    .filter(|(index, _)| !self.redo_count_keys.contains(index))
+                    .filter(|(index, _)| !redo.count_keys.contains(index))
                     .map(|(_, key)| *key),
             );
-            self.redo_keys = keys;
-            self.redo_count_keys = (0..digits).collect();
+            redo.keys = keys;
+            redo.count_keys = (0..digits).collect();
         }
-        Some(self.redo_keys.clone())
+        Some(redo.keys.clone())
+    }
+
+    /// `i_CTRL-O` ends the insert in the candidate. If that makes it the last
+    /// change, `.` as the one command repeats the change before it, as Vim's
+    /// `.` does there.
+    pub(crate) fn end_by_one_command(&mut self, version: u64, buffer_idx: usize) {
+        if !self.replaying {
+            self.ended_by_one_command = buffer_idx == self.start_buffer_idx
+                && (version != self.start_version || self.ran_insert_session);
+        }
+    }
+
+    /// Make the change before the one `i_CTRL-O` ended the last change again.
+    pub(crate) fn repeat_change_before_one_command(&mut self) {
+        if std::mem::take(&mut self.ended_by_one_command) {
+            std::mem::swap(&mut self.redo, &mut self.earlier);
+        }
     }
 
     /// Settle the preceding change after Ctrl-O or a cursor move and start
-    /// the new session behind `start_key`, `i` or `R`. Typed keys then replay
-    /// as text: a typed `.` replayed as a command would repeat itself forever
-    /// (#338).
+    /// the new session behind `start_key`. Vim's redo buffer holds `i` there,
+    /// also in Replace mode, except after a page move or a click. Typed keys
+    /// then replay as text: a typed `.` replayed as a command would repeat
+    /// itself forever (#338).
     pub fn resume_session(&mut self, version: u64, buffer_idx: usize, start_key: char) {
         if self.replaying {
             return;
@@ -367,15 +410,49 @@ impl DotRepeat {
             return;
         }
         self.candidate.push(PASTE_KEY);
-        self.candidate_pastes.push(text.to_string());
+        self.candidate_pastes
+            .push(Recorded::Paste(text.to_string()));
+    }
+
+    /// The key just observed typed `typed`, which is what `.` types again.
+    pub(crate) fn record_typed(&mut self, typed: Vec<Typed>) {
+        if self.replaying || self.candidate.pop().is_none() {
+            return;
+        }
+        self.candidate.push(PASTE_KEY);
+        self.candidate_pastes.push(Recorded::Typed(typed));
+    }
+
+    /// Like `record_typed`, for a register named after `CTRL-R`, `CTRL-R
+    /// CTRL-R` or the expression prompt.
+    pub(crate) fn record_register(&mut self, typed: Vec<Typed>) {
+        if self.replaying {
+            return;
+        }
+        while self
+            .candidate
+            .last()
+            .is_some_and(|key| !is_control_of(*key, "r"))
+        {
+            self.candidate.pop();
+        }
+        while self
+            .candidate
+            .last()
+            .is_some_and(|key| is_control_of(*key, "r"))
+        {
+            self.candidate.pop();
+        }
+        self.candidate.push(PASTE_KEY);
+        self.candidate_pastes.push(Recorded::Typed(typed));
     }
 
     /// The text for the next `PASTE_KEY` of the change being replayed.
-    pub fn next_replay_paste(&mut self) -> Option<String> {
+    pub(crate) fn next_replay_paste(&mut self) -> Option<Recorded> {
         if !self.replaying {
             return None;
         }
-        let text = self.redo_pastes.get(self.replay_paste_idx).cloned();
+        let text = self.redo.pastes.get(self.replay_paste_idx).cloned();
         self.replay_paste_idx += 1;
         text
     }
@@ -411,11 +488,11 @@ impl DotRepeat {
 
     /// The committed change's Visual part, if it was made in Visual mode.
     pub fn visual_repeat(&self) -> Option<VisualRepeat> {
-        self.redo_visual
+        self.redo.visual
     }
 
     pub fn has_recorded_change(&self) -> bool {
-        !self.redo_keys.is_empty()
+        !self.redo.keys.is_empty()
     }
 }
 

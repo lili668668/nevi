@@ -1878,6 +1878,62 @@ desc = "Scroll a page up, or page through the completion popup"
 status = "implemented"
 vim_default = true
 
+[[insert.movement]]
+key = "<Home>"
+action = "line_start"
+desc = "Move to the start of the line"
+status = "implemented"
+vim_default = true
+
+[[insert.movement]]
+key = "<End>"
+action = "line_end"
+desc = "Move to the end of the line"
+status = "implemented"
+vim_default = true
+
+[[insert.movement]]
+key = "<C-Home>"
+action = "buffer_start"
+desc = "Move to the first line of the buffer"
+status = "implemented"
+vim_default = true
+
+[[insert.movement]]
+key = "<C-End>"
+action = "buffer_end"
+desc = "Move past the end of the last line"
+status = "implemented"
+vim_default = true
+
+[[insert.movement]]
+key = "<C-Left>"
+action = "word_left"
+desc = "Move a word left"
+status = "implemented"
+vim_default = true
+
+[[insert.movement]]
+key = "<C-Right>"
+action = "word_right"
+desc = "Move a word right"
+status = "implemented"
+vim_default = true
+
+[[insert.movement]]
+key = "<S-Left>"
+action = "word_left"
+desc = "Move a word left"
+status = "implemented"
+vim_default = true
+
+[[insert.movement]]
+key = "<S-Right>"
+action = "word_right"
+desc = "Move a word right"
+status = "implemented"
+vim_default = true
+
 [[insert.editing]]
 key = "<Esc>"
 action = "exit_insert"
@@ -1910,21 +1966,21 @@ vim_default = true
 [[insert.editing]]
 key = "<Tab>"
 action = "insert_tab"
-desc = "Insert tab/spaces"
+desc = "Insert to the next tab stop"
 status = "implemented"
 vim_default = true
 
 [[insert.editing]]
 key = "<C-w>"
 action = "delete_word_before"
-desc = "Delete word before cursor"
+desc = "Delete word before cursor, stopping first at the insert start"
 status = "implemented"
 vim_default = true
 
 [[insert.editing]]
 key = "<C-u>"
 action = "delete_to_line_start"
-desc = "Delete to beginning of line"
+desc = "Delete to the insert start, or else to the indent"
 status = "implemented"
 vim_default = true
 
@@ -1939,6 +1995,69 @@ vim_default = true
 key = "<C-d>"
 action = "dedent_line"
 desc = "Decrease indent of current line"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<Del>"
+action = "delete_char_under"
+desc = "Delete the character under the cursor"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<Insert>"
+action = "toggle_replace"
+desc = "Switch between Insert and Replace mode"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<C-h>"
+action = "delete_char_before"
+desc = "Delete character before cursor"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<C-j>"
+action = "new_line"
+desc = "Insert new line"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<C-v>"
+action = "insert_literal"
+desc = "Insert the next key literally, or a character by its code"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<C-q>"
+action = "insert_literal"
+desc = "Insert the next key literally, or a character by its code"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<C-g>u"
+action = "undo_break"
+desc = "Start a new undo step"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<C-g>j"
+action = "line_down_at_insert_start"
+desc = "Move down to the column the insert started at"
+status = "implemented"
+vim_default = true
+
+[[insert.editing]]
+key = "<C-g>k"
+action = "line_up_at_insert_start"
+desc = "Move up to the column the insert started at"
 status = "implemented"
 vim_default = true
 
@@ -1959,7 +2078,7 @@ vim_default = true
 [[insert.editing]]
 key = "<C-o>"
 action = "insert_normal_once"
-desc = "Execute one normal mode command"
+desc = "Execute one Normal or Visual mode command"
 status = "implemented"
 vim_default = true
 
@@ -3763,6 +3882,20 @@ vim_default = true
 # ============================================================================
 # SEARCH PROMPT EDITING (while typing `/` or `?`)
 # ============================================================================
+
+[[search.editing]]
+key = "<C-v>"
+action = "search_prompt_literal"
+desc = "Insert the next key literally, or a character by its code"
+status = "implemented"
+vim_default = true
+
+[[search.editing]]
+key = "<C-q>"
+action = "search_prompt_literal"
+desc = "Insert the next key literally, or a character by its code"
+status = "implemented"
+vim_default = true
 
 [[search.editing]]
 key = "<C-b>"

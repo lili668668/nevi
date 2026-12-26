@@ -24,7 +24,7 @@ fn set_macro(editor: &mut Editor, register: char, keys: &str) {
 fn assert_interrupted(editor: &Editor) {
     assert!(!editor.should_quit);
     assert_eq!(editor.mode, Mode::Normal);
-    assert!(!editor.pending_insert_normal_once);
+    assert!(editor.insert_restart.is_none());
     assert!(!editor.input_state.has_pending_sequence());
     assert_eq!(editor.status_message.as_deref(), Some("Interrupted"));
 }

@@ -1,195 +1,165 @@
-use super::{Change, Editor, MarkEffect, Mode};
+use super::newline::LineBreak;
+use super::{Change, Cursor, Editor, MarkEffect, Mode};
 use crate::screen_column;
 
+/// What a position typed in `R` mode took the place of.
 #[derive(Debug)]
-enum ReplaceEdit {
-    Character {
-        line: usize,
-        col: usize,
-        original: Option<char>,
-        replacement: char,
-    },
-    Newline {
-        line: usize,
-        col: usize,
-    },
+enum Replaced {
+    /// The character that was there, or none where one was added.
+    Char(Option<char>),
+    /// A line break, with the blanks it dropped.
+    LineBreak(String),
 }
 
-/// Transient state for one interactive `R` session.
-#[derive(Debug)]
+/// What `<BS>` in `R` mode can still restore, the last first.
+#[derive(Debug, Default)]
 pub(super) struct ReplaceSession {
-    repeat_count: usize,
-    inserted_text: String,
-    edits: Vec<ReplaceEdit>,
-}
-
-impl Default for ReplaceSession {
-    fn default() -> Self {
-        Self {
-            repeat_count: 1,
-            inserted_text: String::new(),
-            edits: Vec::new(),
-        }
-    }
-}
-
-impl ReplaceSession {
-    fn with_count(count: usize) -> Self {
-        Self {
-            repeat_count: count.max(1),
-            ..Self::default()
-        }
-    }
+    replaced: Vec<Replaced>,
 }
 
 impl Editor {
-    /// Enter interactive replace mode, preserving the command coordinate for redo.
+    /// Enter `R` mode (:h R).
     pub fn enter_replace_mode(&mut self, count: usize) {
         let start = (self.cursor.line, self.cursor.col);
         self.begin_change();
         self.undo_stack.anchor_first_change_at(start.0, start.1);
-        self.replace_session = ReplaceSession::with_count(count);
+        self.replace_session = ReplaceSession::default();
+        self.begin_insert_session();
+        self.insert_session.count = count.max(1);
         self.mode = Mode::Replace;
     }
 
     /// Replace the character under the cursor while remaining in `R` mode.
-    pub fn replace_mode_char(&mut self, ch: char) {
-        self.apply_replace_mode_char(ch, true);
-    }
-
-    fn apply_replace_mode_char(&mut self, ch: char, track_session: bool) {
+    pub(super) fn replace_mode_char(&mut self, ch: char) {
         if ch == '\n' {
-            self.apply_replace_mode_newline(track_session);
+            self.replace_mode_newline(LineBreak::Replacing);
             return;
         }
-
         let line = self.cursor.line;
         let col = self.cursor.col;
-        let original = if col < self.buffers[self.current_buffer_idx].line_len(line) {
-            self.buffers[self.current_buffer_idx].char_at(line, col)
-        } else {
-            None
-        };
-
+        let original = self.text_chars(line).nth(col);
         if let Some(old_char) = original {
             self.record_change(Change::delete(line, col, old_char.to_string()));
             self.buffers[self.current_buffer_idx].delete_char(line, col);
         }
-
-        self.record_change(Change::insert(line, col, ch.to_string()));
-        self.buffers[self.current_buffer_idx].insert_char(line, col, ch);
-
-        if track_session {
-            self.replace_session.edits.push(ReplaceEdit::Character {
-                line,
-                col,
-                original,
-                replacement: ch,
-            });
-            self.replace_session.inserted_text.push(ch);
-        }
-
-        self.cursor.col += 1;
-        self.scroll_to_cursor();
+        self.insert_text_at_cursor(ch.encode_utf8(&mut [0; 4]));
+        self.replace_session.replaced.push(Replaced::Char(original));
     }
 
-    /// Insert a newline in `R` mode and continue replacing on the new line.
-    pub fn replace_mode_newline(&mut self) {
-        self.apply_replace_mode_newline(true);
+    /// Add a character without replacing one, which `<BS>` then takes away.
+    pub(super) fn replace_mode_insert(&mut self, ch: char) {
+        self.insert_text_at_cursor(ch.encode_utf8(&mut [0; 4]));
+        self.replace_session.replaced.push(Replaced::Char(None));
     }
 
-    fn apply_replace_mode_newline(&mut self, track_session: bool) {
-        let line = self.cursor.line;
-        let col = self.cursor.col;
-
-        self.record_change(
-            Change::insert(line, col, "\n".to_string()).with_mark_effect(MarkEffect::Charwise),
-        );
-        self.buffers[self.current_buffer_idx].insert_char(line, col, '\n');
-
-        if track_session {
-            self.replace_session
-                .edits
-                .push(ReplaceEdit::Newline { line, col });
-            self.replace_session.inserted_text.push('\n');
-        }
-
-        self.cursor.line += 1;
-        self.cursor.col = 0;
-        self.scroll_to_cursor();
+    /// Break the line in `R` mode, which replaces no character.
+    pub(super) fn replace_mode_newline(&mut self, kind: LineBreak) {
+        let broken = self.break_line(kind);
+        self.replace_session
+            .replaced
+            .push(Replaced::LineBreak(broken.dropped_blanks));
+        self.replace_session
+            .replaced
+            .extend(std::iter::repeat_with(|| Replaced::Char(None)).take(broken.indent_len));
     }
 
-    /// Backspace in `R` mode restores text overwritten during this session.
-    pub fn replace_mode_backspace(&mut self) {
-        let Some(edit) = self.replace_session.edits.pop() else {
-            let moved = if self.cursor.col > 0 {
-                self.cursor.col -= 1;
-                true
-            } else if self.cursor.line > 0 {
-                self.cursor.line -= 1;
-                self.cursor.col = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
-                true
-            } else {
-                false
+    /// `<BS>` in `R` mode gives back what was replaced, and only moves where
+    /// nothing was (:h Replace-mode).
+    pub(super) fn replace_mode_backspace(&mut self) {
+        let Cursor { line, col } = self.cursor;
+        if col == 0 {
+            if line == 0 {
+                return;
+            }
+            let dropped = match self.replace_session.replaced.last() {
+                Some(Replaced::LineBreak(_)) => self.replace_session.replaced.pop(),
+                _ => None,
             };
-            if moved {
-                self.replace_mode_cursor_moved();
-                self.scroll_to_cursor();
-            }
-            return;
-        };
-        self.replace_session.inserted_text.pop();
-
-        match edit {
-            ReplaceEdit::Character {
-                line,
-                col,
-                original,
-                replacement,
-            } => {
-                self.record_change(Change::delete(line, col, replacement.to_string()));
-                self.buffers[self.current_buffer_idx].delete_char(line, col);
-
-                if let Some(old_char) = original {
-                    self.record_change(Change::insert(line, col, old_char.to_string()));
-                    self.buffers[self.current_buffer_idx].insert_char(line, col, old_char);
-                }
-
-                self.cursor.line = line;
-                self.cursor.col = col;
-            }
-            ReplaceEdit::Newline { line, col } => {
+            self.cursor.line -= 1;
+            self.cursor.col = self.buffer().line_len(self.cursor.line);
+            if let Some(Replaced::LineBreak(blanks)) = dropped {
+                let Cursor { line, col } = self.cursor;
                 self.record_change(Change::delete(line, col, "\n".to_string()));
                 self.buffers[self.current_buffer_idx].delete_char(line, col);
-                self.cursor.line = line;
+                self.insert_text_at_cursor(&blanks);
                 self.cursor.col = col;
             }
-        }
-
-        self.scroll_to_cursor();
-    }
-
-    /// Cursor movement ends Vim's straight-line replacement history.
-    /// Subsequent Backspace must not restore text from before the move, and a
-    /// numeric prefix must not replay text entered after the move.
-    pub fn replace_mode_cursor_moved(&mut self) {
-        self.replace_session.repeat_count = 1;
-        self.replace_session.inserted_text.clear();
-        self.replace_session.edits.clear();
-    }
-
-    /// Apply the numeric prefix's extra copies before leaving `R` mode.
-    pub(super) fn finish_replace_session(&mut self) {
-        let repeat_count = self.replace_session.repeat_count;
-        let inserted_text = self.replace_session.inserted_text.clone();
-
-        for _ in 1..repeat_count {
-            for ch in inserted_text.chars() {
-                self.apply_replace_mode_char(ch, false);
+        } else if self.cursor_is_in_indent() {
+            let target = self.previous_indent_stop();
+            while self.cursor.col > 0 && self.cursor_screen_column() > target {
+                self.replace_mode_restore();
             }
+            while self.cursor_screen_column() < target {
+                self.replace_mode_insert(' ');
+            }
+        } else {
+            self.replace_mode_restore();
         }
+    }
 
-        self.replace_session = ReplaceSession::default();
+    /// Step back one character and undo what `R` did there.
+    pub(super) fn replace_mode_restore(&mut self) {
+        let line = self.cursor.line;
+        let Some(col) = self.cursor.col.checked_sub(1) else {
+            return;
+        };
+        self.cursor.col = col;
+        let (start_line, start_col) = self.replace_start();
+        let before_start = line == start_line && col < start_col;
+        let original = match self.replace_session.replaced.last() {
+            Some(Replaced::Char(None)) if before_start => None,
+            Some(Replaced::Char(_)) => self.replace_session.replaced.pop(),
+            _ => None,
+        };
+        let Some(Replaced::Char(original)) = original else {
+            return;
+        };
+        let typed = self.text_chars(line).nth(col);
+        if let Some(typed) = typed {
+            self.record_change(Change::delete(line, col, typed.to_string()));
+            self.buffers[self.current_buffer_idx].delete_char(line, col);
+        }
+        if let Some(old_char) = original {
+            self.record_change(Change::insert(line, col, old_char.to_string()));
+            self.buffers[self.current_buffer_idx].insert_char(line, col, old_char);
+        }
+    }
+
+    /// The cursor moved from `before` to `after` by a change of the indent.
+    /// Blanks added before anything was replaced can be taken away again.
+    pub(super) fn resize_replaced(&mut self, before: usize, after: usize) {
+        let replaced = &mut self.replace_session.replaced;
+        if !replaced
+            .iter()
+            .any(|replaced| matches!(replaced, Replaced::Char(Some(_))))
+        {
+            replaced.extend(
+                std::iter::repeat_with(|| Replaced::Char(None)).take(after.saturating_sub(before)),
+            );
+        }
+        for _ in after..before {
+            if !matches!(replaced.last(), Some(Replaced::Char(None))) {
+                break;
+            }
+            replaced.pop();
+        }
+    }
+
+    /// The last line break can no longer be joined: `<BS>` over it takes a
+    /// character away instead.
+    pub(super) fn forget_last_line_break(&mut self) {
+        let replaced = &mut self.replace_session.replaced;
+        if let Some(at) = replaced
+            .iter()
+            .rposition(|replaced| matches!(replaced, Replaced::LineBreak(_)))
+        {
+            replaced[at] = Replaced::Char(None);
+        }
+    }
+
+    /// A cursor movement ends what `<BS>` can restore.
+    pub(super) fn clear_replace_history(&mut self) {
+        self.replace_session.replaced.clear();
     }
 
     /// Replace one character under the cursor with the `r` command.
@@ -244,6 +214,10 @@ impl Editor {
             (line, start_col + count - 1)
         };
         self.overwrite_at_cursor(removed, &replacement, end);
+        if ch == '\n' {
+            self.last_insert_position = Some((line + 1, indent.chars().count()));
+            self.last_insert_buffer = Some(self.buffer_key());
+        }
     }
 
     /// `{count}r<C-E>` and `{count}r<C-Y>`: each character becomes the one

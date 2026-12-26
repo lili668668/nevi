@@ -60,6 +60,7 @@ impl Editor {
     /// `{Visual}>` and `{Visual}<`, `count` levels at once. Undoing a linewise selection returns to the first column, or
     /// to the cursor's when the cursor was the upper end.
     pub fn shift_visual_lines(&mut self, indent: bool, count: usize) {
+        self.dot_repeat.mark_operator();
         if self.mode == Mode::VisualBlock {
             self.shift_visual_block(indent, count);
             return;
@@ -86,6 +87,8 @@ impl Editor {
         self.cursor.col = col;
         self.clamp_cursor();
         self.begin_change();
+        self.undo_stack.keep_step();
+        self.undo_stack.note_saved_lines(block.top, block.bottom);
         if indent {
             self.indent_block(block, width);
         } else {
@@ -94,6 +97,9 @@ impl Editor {
         self.cursor.col = col;
         self.clamp_cursor();
         self.undo_stack.end_undo_group();
+        let end = self.buffer().line_len(block.bottom).saturating_sub(1);
+        self.undo_stack
+            .set_op_marks((block.top, col), (block.bottom, end));
         self.mark_buffer_modified(self.current_buffer_idx);
         self.expire_curswant();
         self.scroll_to_cursor();
@@ -114,14 +120,18 @@ impl Editor {
             }
             _ => self.curswant(),
         };
+        let col = self.cursor.col;
         self.shift_lines(region.start.line, region.end.line, shift, 1, column, None);
+        self.keep_start_column(col);
     }
 
     fn shift_counted_lines(&mut self, count: usize, shift: Shift) {
         let start_line = self.cursor.line;
         let column = self.curswant();
         let end_line = start_line + count.saturating_sub(1);
+        let col = self.cursor.col;
         self.shift_lines(start_line, end_line, shift, 1, column, None);
+        self.keep_start_column(col);
     }
 
     /// Shift the lines `count` 'shiftwidth's and put the cursor on the first one
@@ -151,6 +161,8 @@ impl Editor {
             self.clamp_cursor();
         }
         self.begin_change();
+        self.undo_stack.keep_step();
+        self.undo_stack.note_saved_lines(start_line, end_line);
         if let Some(col) = selection_col.filter(|&col| col >= self.buffer().line_len(start_line)) {
             self.undo_stack.anchor_first_change_at(start_line, col);
         }
@@ -175,12 +187,27 @@ impl Editor {
         if changed {
             self.mark_buffer_modified(self.current_buffer_idx);
         }
+        self.set_line_op_marks(start_line, end_line);
 
         self.cursor.line = start_line;
         self.cursor.col = self.col_at_screen_column(start_line, column);
         self.clamp_cursor();
         self.desired_col = None;
         self.scroll_to_cursor();
+    }
+
+    /// `'[` and `']` around whole lines, from the first column to the last
+    /// character.
+    fn set_line_op_marks(&mut self, first: usize, last: usize) {
+        let end = self.buffer().line_len(last).saturating_sub(1);
+        self.undo_stack.set_op_marks((first, 0), (last, end));
+    }
+
+    /// `>` and `<` leave `'[` in the column they were given in.
+    fn keep_start_column(&mut self, col: usize) {
+        if let Some(((line, _), end)) = self.undo_stack.op_marks() {
+            self.undo_stack.set_op_marks((line, col), end);
+        }
     }
 
     /// Replace the blanks starting `line`, leaving the ones both share.

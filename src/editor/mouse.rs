@@ -88,7 +88,7 @@ impl Editor {
                 self.dot_repeat
                     .end_session(version, self.current_buffer_idx);
             }
-            self.pending_insert_normal_once = false;
+            self.insert_restart = None;
             self.input_state.reset();
             self.pending_insert_register = false;
             self.pending_insert_literal = false;
@@ -120,16 +120,15 @@ impl Editor {
         match self.mode {
             Mode::Normal => {
                 self.mouse.resume_mode = None;
-                let start_key = if mode == Mode::Replace {
+                if mode == Mode::Replace {
                     self.enter_replace_mode(1);
-                    'R'
                 } else {
                     self.enter_insert_mode();
-                    'i'
-                };
+                }
                 // What follows is a change of its own, not part of the
                 // operator on the selection.
                 let version = self.buffer().version();
+                let start_key = if mode == Mode::Replace { 'R' } else { 'i' };
                 self.dot_repeat
                     .resume_session(version, self.current_buffer_idx, start_key);
             }
@@ -148,17 +147,22 @@ impl Editor {
         if self.mode == Mode::Search && self.selection_mode().is_visual() {
             return;
         }
-        if self.mode == Mode::Normal && self.pending_insert_normal_once {
-            self.pending_insert_normal_once = false;
-            self.enter_insert_mode();
+        if self.mode == Mode::Normal
+            && let Some(restart) = self.insert_restart.take()
+        {
+            if restart.start_key() == 'R' {
+                self.enter_replace_mode(1);
+            } else {
+                self.enter_insert_mode();
+            }
         }
         // Mouse positioning ends counted/block insertion at the current
         // edit. Replaying it later would insert text at the clicked location.
         if self.mode == Mode::Insert {
-            self.insert_session_repeat_count = 1;
+            self.insert_session.count = 1;
             self.pending_visual_block_edit = None;
         } else if self.mode == Mode::Replace {
-            self.replace_mode_cursor_moved();
+            self.restart_insert_after_move(self.cursor);
         }
         if matches!(
             self.mode,

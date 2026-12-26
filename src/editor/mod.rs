@@ -13,7 +13,10 @@ mod substitute;
 mod surround_lines;
 use block_insert::BlockInsert;
 pub use block_insert::VisualBlockEdit;
+pub use one_command::InsertRestart;
 use surround_lines::SurroundRange;
+pub use typing::Typed;
+pub(crate) use typing::TypingMove;
 mod buffer;
 mod case;
 mod comment;
@@ -37,6 +40,8 @@ mod mark_adjust;
 mod marks;
 mod mouse;
 mod mouse_operator;
+mod newline;
+mod one_command;
 mod operator_motion;
 mod paste_text;
 mod reference_rows;
@@ -51,6 +56,7 @@ mod shift;
 mod side_scroll;
 pub(crate) mod text_object;
 mod topline;
+mod typing;
 mod undo;
 mod visual_eol;
 mod visual_insert;
@@ -86,6 +92,7 @@ use crate::config::{KeymapLookup, LeaderAction, LeaderHint, Settings};
 use crate::explorer::FileExplorer;
 use crate::finder::{FinderInputMode, FuzzyFinder};
 use crate::frecency::FrecencyDb;
+use crate::input::literal_key::LiteralKey;
 use crate::input::{
     CaseOperator, InputState, Motion, Operator, apply_motion,
     motion::{MotionUse, last_addressable_line},
@@ -426,6 +433,8 @@ pub struct SearchState {
     pub saved_input: Option<String>,
     /// Waiting for a register name after search prompt Ctrl+r
     pub pending_register: bool,
+    /// The code typed after search prompt Ctrl+v/Ctrl+q so far.
+    pub(crate) pending_literal: Option<LiteralKey>,
     /// `[current/total]` counter for the statusline, recomputed on search
     /// jumps (/, ?, n, N, *, #) — never counted during render.
     pub match_stats: Option<(usize, usize)>,
@@ -476,6 +485,7 @@ impl SearchState {
         self.history_index = None;
         self.saved_input = None;
         self.pending_register = false;
+        self.pending_literal = None;
         self.match_stats = None;
         self.origin = None;
         self.step_start = None;
@@ -490,6 +500,7 @@ impl SearchState {
         self.history_index = None;
         self.saved_input = None;
         self.pending_register = false;
+        self.pending_literal = None;
         self.match_stats = None;
         self.origin = None;
         self.step_start = None;
@@ -1186,12 +1197,10 @@ pub struct Editor {
     insert_session_start: (usize, usize),
     /// Text inserted during the most recently completed insert session.
     pub last_inserted_text: Option<String>,
-    /// Text inserted during the active insert session.
-    current_inserted_text: String,
-    /// How much of that `o` or `O` put there before anything was typed.
-    opened_line_len: usize,
-    /// Number of times the active counted insertion is repeated on exit.
-    insert_session_repeat_count: usize,
+    /// The keys of the last insert, which `".p` and `CTRL-A` type again.
+    last_inserted: Vec<Typed>,
+    /// The insert or replace session in progress.
+    insert_session: typing::InsertSession,
     /// Indent added by the last new or changed line, until something is typed.
     unused_autoindent: Option<autoindent::UnusedAutoindent>,
     /// State needed to reproduce Vim's interactive `R` replace semantics.
@@ -1201,6 +1210,13 @@ pub struct Editor {
     /// Insert mode is waiting for the next key to insert literally after
     /// `<C-v>` / `<C-q>` (e.g. `<C-v><C-y>` inserts 0x19).
     pub pending_insert_literal: bool,
+    /// The code typed after `CTRL-V` so far.
+    pub(crate) insert_literal_key: LiteralKey,
+    /// `CTRL-R CTRL-O` or `CTRL-R CTRL-P` is waiting for its register; true
+    /// to fix the indent.
+    pub(crate) insert_register_put: Option<bool>,
+    /// `CTRL-G` is waiting for its second key.
+    pub(crate) pending_insert_ctrl_g: bool,
     /// Expression register input is active after `"=` or `<C-r>=`.
     pub pending_expression_register: Option<ExpressionRegisterTarget>,
     /// Expression being typed for the expression register.
@@ -1208,7 +1224,7 @@ pub struct Editor {
     /// Last evaluated expression register value.
     expression_register_value: Option<String>,
     /// Insert mode temporarily handed control to one normal-mode command after `<C-o>`.
-    pub pending_insert_normal_once: bool,
+    pub insert_restart: Option<InsertRestart>,
     /// Previous jump position for `''` command (path, line, col)
     /// This is the position from which the last jump was made
     pub previous_jump_position: Option<(Option<std::path::PathBuf>, usize, usize)>,
@@ -1486,19 +1502,6 @@ impl ThemePicker {
             self.selected = self.filtered.len().saturating_sub(1);
         }
     }
-}
-
-/// `".p` types the text again, so over several lines the cursor ends on its
-/// last character: that many lines down, at that column.
-fn typed_text_end(register: Option<char>, content: &RegisterContent) -> Option<(usize, usize)> {
-    let RegisterContent::Chars(text) = content else {
-        return None;
-    };
-    let (before, last) = text.rsplit_once('\n').filter(|_| register == Some('.'))?;
-    Some((
-        before.matches('\n').count() + 1,
-        last.chars().count().saturating_sub(1),
-    ))
 }
 
 fn evaluate_expression_register(input: &str) -> Result<String, String> {
@@ -1820,17 +1823,19 @@ impl Editor {
             kept_visual_selection: None,
             insert_session_start: (0, 0),
             last_inserted_text: None,
-            current_inserted_text: String::new(),
-            opened_line_len: 0,
-            insert_session_repeat_count: 1,
+            last_inserted: Vec::new(),
+            insert_session: typing::InsertSession::new((0, 0)),
             unused_autoindent: None,
             replace_session: ReplaceSession::default(),
             pending_insert_register: false,
             pending_insert_literal: false,
+            insert_literal_key: LiteralKey::default(),
+            insert_register_put: None,
+            pending_insert_ctrl_g: false,
             pending_expression_register: None,
             expression_register_input: String::new(),
             expression_register_value: None,
-            pending_insert_normal_once: false,
+            insert_restart: None,
             previous_jump_position: None,
             replaced_previous_context: None,
             previous_jump_deleted: false,
@@ -4486,8 +4491,11 @@ impl Editor {
 
         // Clamp column to line length
         let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
-        let max_col = if self.mode == Mode::Insert || self.selection_mode().is_visual() {
-            line_len // In insert and visual mode, can be at end of line
+        let max_col = if matches!(self.mode, Mode::Insert | Mode::Replace)
+            || self.selection_mode().is_visual()
+            || self.insert_restart.is_some()
+        {
+            line_len // While typing and in visual mode, can be at end of line
         } else {
             line_len.saturating_sub(1) // In normal mode, on last char
         };
@@ -4503,6 +4511,10 @@ impl Editor {
         if self.reject_read_only_edit() {
             return;
         }
+        if self.dot_repeat.is_replaying() {
+            self.insert_restart = None;
+        }
+        self.undo_stack.keep_step();
         self.mode = Mode::Insert;
         self.cursor.line = line.min(
             self.buffers[self.current_buffer_idx]
@@ -5148,6 +5160,9 @@ impl Editor {
 
     /// Delete count lines (dd operation)
     pub fn delete_line(&mut self, count: usize, register: Option<char>) {
+        if self.buffer().is_empty() {
+            return;
+        }
         let start_line = self.cursor.line;
         let end_line = (start_line + count - 1).min(
             self.buffers[self.current_buffer_idx]
@@ -5234,14 +5249,24 @@ impl Editor {
     }
 
     fn register_content_for_paste(&mut self, register: Option<char>) -> Option<RegisterContent> {
+        self.dot_repeat.mark_operator();
         let content = self.content_to_paste(register);
+        if !self.mode.is_visual()
+            && content
+                .as_ref()
+                .is_none_or(|content| content.as_str().is_empty())
+        {
+            let last = self.buffer().addressable_line_count().saturating_sub(1);
+            let below = (self.cursor.line + 1).min(last);
+            self.keep_undo_step_over(below, below);
+        }
         if content.is_none() && register != Some('_') {
             self.fail_command();
         }
         content
     }
 
-    fn content_to_paste(&mut self, register: Option<char>) -> Option<RegisterContent> {
+    pub(super) fn content_to_paste(&mut self, register: Option<char>) -> Option<RegisterContent> {
         match register {
             Some('%') => self
                 .buffer()
@@ -5301,6 +5326,7 @@ impl Editor {
         if let Some((line, col)) = preferred_redo_cursor {
             self.undo_stack.anchor_first_change_at(line, col);
         }
+        self.undo_stack.note_put(self.cursor.line);
 
         match content {
             RegisterContent::Lines(text) => {
@@ -5399,19 +5425,29 @@ impl Editor {
 
     /// Paste after cursor count times.
     pub fn paste_after_count(&mut self, register: Option<char>, count: usize) {
+        if register == Some('.') {
+            self.put_last_insert(false, count, false);
+            return;
+        }
+        if self.puts_behind_text(register) {
+            self.paste_after_move_count(register, count);
+            return;
+        }
         if let Some(content) = self.register_content_for_paste(register) {
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
             let content = self.repeat_register_content(content, count);
-            let typed_end = typed_text_end(register, &content);
             self.paste_content_after(content, false, redo_cursor);
-            self.move_to_typed_end(typed_end);
         }
         self.check_clipboard_error();
     }
 
     /// Paste after cursor count times and leave cursor after the pasted text.
     pub fn paste_after_move_count(&mut self, register: Option<char>, count: usize) {
+        if register == Some('.') {
+            self.put_last_insert(false, count, true);
+            return;
+        }
         if let Some(content) = self.register_content_for_paste(register) {
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
@@ -5440,29 +5476,47 @@ impl Editor {
             let tab_width = self.get_effective_tab_width();
             let current = self.buffer().get_line_indent(self.cursor.line);
             let target = crate::indent::indent_width(&current, tab_width);
-            let content = match content {
+            let count = count.max(1);
+            let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
+            let mut tail_blanks = 0;
+            let content = match self.repeat_register_content(content, count) {
                 RegisterContent::Lines(text) => {
                     RegisterContent::Lines(crate::indent::reindent_block(&text, target, tab_width))
                 }
-                // Vim merges the first line of a charwise register into the
-                // current line untouched and fixes the indent of the rest.
-                // (Its last line is assumed to carry text; see the oracle
-                // note for the empty-last-line edge.)
                 RegisterContent::Chars(text) if text.contains('\n') => {
-                    let (head, rest) = text.split_once('\n').unwrap_or((&text, ""));
-                    let rest = crate::indent::reindent_block(rest, target, tab_width);
-                    RegisterContent::Chars(format!("{head}\n{rest}"))
+                    let len = self.buffer().line_len(self.cursor.line);
+                    let at = (self.cursor.col + usize::from(after && len > 0)).min(len);
+                    let tail: String = self
+                        .buffer()
+                        .line(self.cursor.line)
+                        .into_iter()
+                        .flat_map(|line| line.chars().take(len).skip(at).collect::<Vec<_>>())
+                        .collect();
+                    let (text, blanks) = self.indent_charwise_put(&text, &tail, current);
+                    tail_blanks = blanks;
+                    RegisterContent::Chars(text)
                 }
                 content @ (RegisterContent::Chars(_) | RegisterContent::Block { .. }) => content,
             };
-            let count = count.max(1);
-            let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
-            let content = self.repeat_register_content(content, count);
+            let ends_at = match &content {
+                RegisterContent::Chars(text) => {
+                    let at = self.cursor.col
+                        + usize::from(after && self.buffer().line_len(self.cursor.line) > 0);
+                    Some(Self::text_position_after_insert(self.cursor.line, at, text))
+                }
+                _ => None,
+            };
+            self.undo_stack
+                .begin_compound_group(self.cursor.line, self.cursor.col);
             if after {
                 self.paste_content_after(content, false, redo_cursor);
             } else {
                 self.paste_content_before(content, false, redo_cursor);
             }
+            if let Some((line, col)) = ends_at {
+                self.delete_blanks_after_put(line, col, tail_blanks);
+            }
+            self.undo_stack.end_compound_group();
         }
         self.check_clipboard_error();
     }
@@ -5497,6 +5551,7 @@ impl Editor {
         if let Some((line, col)) = preferred_redo_cursor {
             self.undo_stack.anchor_first_change_at(line, col);
         }
+        self.undo_stack.note_put(self.cursor.line);
 
         match content {
             RegisterContent::Lines(text) => {
@@ -5572,19 +5627,29 @@ impl Editor {
 
     /// Paste before cursor count times.
     pub fn paste_before_count(&mut self, register: Option<char>, count: usize) {
+        if register == Some('.') {
+            self.put_last_insert(true, count, false);
+            return;
+        }
+        if self.puts_behind_text(register) {
+            self.paste_before_move_count(register, count);
+            return;
+        }
         if let Some(content) = self.register_content_for_paste(register) {
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
             let content = self.repeat_register_content(content, count);
-            let typed_end = typed_text_end(register, &content);
             self.paste_content_before(content, false, redo_cursor);
-            self.move_to_typed_end(typed_end);
         }
         self.check_clipboard_error();
     }
 
     /// Paste before cursor count times and leave cursor after the pasted text.
     pub fn paste_before_move_count(&mut self, register: Option<char>, count: usize) {
+        if register == Some('.') {
+            self.put_last_insert(true, count, true);
+            return;
+        }
         if let Some(content) = self.register_content_for_paste(register) {
             let count = count.max(1);
             let redo_cursor = (count > 1).then_some((self.cursor.line, self.cursor.col));
@@ -5595,12 +5660,6 @@ impl Editor {
             );
         }
         self.check_clipboard_error();
-    }
-
-    fn move_to_typed_end(&mut self, end: Option<(usize, usize)>) {
-        if let Some((lines, col)) = end {
-            self.move_to(self.cursor.line + lines, col);
-        }
     }
 
     fn repeat_register_content(&self, content: RegisterContent, count: usize) -> RegisterContent {
@@ -5679,14 +5738,8 @@ impl Editor {
     /// of them can drop the count; a no-op when entry was refused.
     pub fn set_insert_repeat_count(&mut self, count: usize) {
         if self.mode == Mode::Insert {
-            self.insert_session_repeat_count = count.max(1);
+            self.insert_session.count = count.max(1);
         }
-    }
-
-    /// Vim drops the count of `3i` once the cursor is moved with an arrow
-    /// key in Insert mode: text typed afterwards is inserted once.
-    pub fn drop_insert_repeat_count(&mut self) {
-        self.insert_session_repeat_count = 1;
     }
 
     /// Enter insert mode at start of line (first non-blank)
@@ -5719,66 +5772,20 @@ impl Editor {
             .anchor_first_change_at(self.cursor.line, self.cursor.col);
     }
 
-    /// Temporarily leave insert mode so the next normal command can run.
-    pub fn enter_insert_normal_once(&mut self) {
-        self.pending_insert_register = false;
-        self.pending_insert_normal_once = true;
-        let curswant = self.curswant();
-        self.enter_normal_mode();
-        self.set_curswant(curswant);
-    }
-
-    /// Return to insert mode after the one-shot normal command has completed.
-    pub fn finish_insert_normal_once(&mut self) {
-        self.pending_insert_normal_once = false;
-        self.remember_insert_position();
-        let curswant = self.curswant();
+    /// Go back to Insert mode where the cursor is, as after `i_CTRL-O`.
+    fn resume_insert_mode(&mut self) {
         self.mode = Mode::Insert;
         self.begin_insert_session();
         self.begin_change();
-        self.clamp_cursor();
-        self.set_curswant(curswant);
-        self.scroll_to_cursor();
-        let version = self.buffer().version();
-        self.dot_repeat
-            .resume_session(version, self.current_buffer_idx, 'i');
+        self.undo_stack
+            .anchor_first_change_at(self.cursor.line, self.cursor.col);
     }
 
     fn begin_insert_session(&mut self) {
         self.expire_curswant();
         self.insert_session_start = (self.cursor.line, self.cursor.col);
-        self.current_inserted_text.clear();
-        self.opened_line_len = 0;
-        self.insert_session_repeat_count = 1;
-    }
-
-    /// Type the session's text again for the count the insert began with.
-    fn repeat_counted_insert(&mut self) {
-        let repeat_count = std::mem::replace(&mut self.insert_session_repeat_count, 1);
-        if repeat_count > 1 && !self.current_inserted_text.is_empty() {
-            let repeated = self.current_inserted_text.repeat(repeat_count - 1);
-            self.insert_text_at_cursor(&repeated);
-        }
-    }
-
-    fn finish_insert_session(&mut self) {
-        let text = std::mem::take(&mut self.current_inserted_text);
-        let typed = text.get(self.opened_line_len..).unwrap_or_default();
-        if !typed.is_empty() {
-            self.last_inserted_text = Some(typed.to_string());
-        }
-    }
-
-    fn record_inserted_text(&mut self, text: &str) {
-        if self.mode == Mode::Insert {
-            self.current_inserted_text.push_str(text);
-        }
-    }
-
-    fn record_inserted_char(&mut self, ch: char) {
-        if self.mode == Mode::Insert {
-            self.current_inserted_text.push(ch);
-        }
+        self.insert_session = typing::InsertSession::new(self.insert_session_start);
+        self.clear_replace_history();
     }
 
     fn insert_text_at_cursor(&mut self, text: &str) {
@@ -5786,29 +5793,10 @@ impl Editor {
         let start_col = self.cursor.col;
         self.record_change(Change::insert(start_line, start_col, text.to_string()));
         self.buffers[self.current_buffer_idx].insert_str(start_line, start_col, text);
-        self.record_inserted_text(text);
         let (end_line, end_col) = Self::text_position_after_insert(start_line, start_col, text);
         self.cursor.line = end_line;
         self.cursor.col = end_col;
         self.scroll_to_cursor();
-    }
-
-    /// Insert text from a register at the cursor while in insert mode.
-    pub fn insert_register_text(&mut self, register: char) -> bool {
-        let Some(content) = self.content_to_paste(Some(register)) else {
-            return false;
-        };
-        let text = match content {
-            RegisterContent::Chars(text)
-            | RegisterContent::Lines(text)
-            | RegisterContent::Block { text, .. } => text,
-        };
-        if text.is_empty() {
-            return false;
-        }
-
-        self.insert_text_at_cursor(&text);
-        true
     }
 
     /// Insert text from a register at the command-line cursor.
@@ -5900,26 +5888,13 @@ impl Editor {
                 self.set_status(format!("={}", expression));
             }
             ExpressionRegisterTarget::Insert => {
-                self.insert_text_at_cursor(&result);
+                let typed = Typed::Register(result);
+                self.type_in_insert(typed.clone());
+                self.dot_repeat.record_register(vec![typed]);
                 self.clear_status();
             }
             ExpressionRegisterTarget::Play(_) => self.clear_status(),
         }
-        true
-    }
-
-    /// Insert the text from the previous completed insert session.
-    pub fn insert_last_inserted_text(&mut self) -> bool {
-        let Some(text) = self
-            .last_inserted_text
-            .as_ref()
-            .filter(|text| !text.is_empty())
-            .cloned()
-        else {
-            return false;
-        };
-
-        self.insert_text_at_cursor(&text);
         true
     }
 
@@ -5994,29 +5969,35 @@ impl Editor {
 
     /// Exit to normal mode
     pub fn enter_normal_mode(&mut self) {
+        // Block `I`/`A` return the cursor to the block's top-left corner (:h
+        // v_b_A). Other insert exits step back one column.
+        if let Some((line, col)) = self.end_typing() {
+            self.cursor.line = line;
+            self.cursor.col = col;
+        } else if self.cursor.col > 0 {
+            self.cursor.col -= 1;
+        }
+        self.clamp_cursor();
+    }
+
+    /// End an insert or replace session where the cursor is. Returns where
+    /// block `I` and `A` put the cursor.
+    fn end_typing(&mut self) -> Option<(usize, usize)> {
         let mut visual_block_exit_cursor = None;
         if matches!(self.mode, Mode::Insert | Mode::Replace) {
             self.expire_curswant();
-        }
-        if self.mode == Mode::Insert {
+            self.repeat_counted_insert();
             self.remove_unused_autoindent();
-            // Vim's `^` mark: where insert STOPPED, captured before the Esc
+            // Vim's `^` mark: where insert stopped, captured before the Esc
             // cursor shift so gi resumes typing at exactly that spot (the
             // column may be one past the last character).
             self.remember_insert_position();
-            // Block `I`/`A` copy the whole counted insert to the other lines.
-            self.repeat_counted_insert();
-            visual_block_exit_cursor = self.finish_block_insert();
-            self.finish_insert_session();
             // '[ and ']: from where the insert began to where typing
             // stopped, which may sit one past the last inserted character.
-            self.undo_stack.set_op_marks(
-                self.insert_session_start,
-                (self.cursor.line, self.cursor.col),
-            );
-        } else if self.mode == Mode::Replace {
-            self.remember_insert_position();
-            self.finish_replace_session();
+            self.finish_insert_session();
+            // Block `I`/`A` copy the whole counted insert to the other lines.
+            visual_block_exit_cursor = self.finish_block_insert();
+            self.clear_replace_history();
         }
 
         // End any current undo group
@@ -6030,24 +6011,15 @@ impl Editor {
         self.show_diagnostic_float = false;
 
         self.mode = Mode::Normal;
-        // Block `I`/`A` return the cursor to the block's top-left corner (:h
-        // v_b_A). Other insert exits step back one column.
-        if let Some((line, col)) = visual_block_exit_cursor {
-            self.cursor.line = line;
-            self.cursor.col = col;
-        } else if self.cursor.col > 0 {
-            self.cursor.col -= 1;
-        }
-        self.clamp_cursor();
+        visual_block_exit_cursor
     }
 
-    /// Vim's insert-mode `Ctrl+y` / `Ctrl+e`: insert the character that sits
-    /// in the cursor's screen column on the line above / below, and return
-    /// it. Matching by display width means the copied character is the one
-    /// the eye sees under the cursor even past tabs or wide characters.
-    /// Nothing happens when there is no such line or it ends before the
-    /// column (Vim beeps). Inserted like a literal, so no auto pair fires.
-    pub fn insert_char_from_adjacent_line(&mut self, above: bool) -> Option<char> {
+    /// Vim's insert-mode `Ctrl+y` / `Ctrl+e`: the character that sits in the
+    /// cursor's screen column on the line above / below. Matching by display
+    /// width means it is the one the eye sees there even past tabs or wide
+    /// characters. None when there is no such line or it ends before the
+    /// column.
+    pub(crate) fn char_from_adjacent_line(&self, above: bool) -> Option<char> {
         let source_line = if above {
             self.cursor.line.checked_sub(1)?
         } else {
@@ -6057,9 +6029,7 @@ impl Editor {
             return None;
         }
         let col = self.col_at_screen_column(source_line, self.cursor_screen_column());
-        let ch = self.text_chars(source_line).nth(col)?;
-        self.insert_char(ch);
-        Some(ch)
+        self.text_chars(source_line).nth(col)
     }
 
     /// Insert a character at cursor position
@@ -6068,12 +6038,7 @@ impl Editor {
             return;
         }
         if ch == '\n' && self.settings.editor.auto_indent {
-            let unused = self.has_unused_autoindent();
-            self.insert_newline_with_indent();
-            if unused {
-                self.empty_blank_line(self.cursor.line - 1);
-            }
-            self.note_autoindent();
+            self.break_line(newline::LineBreak::Typed);
         } else if matches!(ch, '}' | ']' | ')') && self.settings.editor.auto_indent {
             self.insert_closing_bracket(ch);
         } else {
@@ -6100,161 +6065,8 @@ impl Editor {
                 );
                 self.cursor.col += 1;
             }
-            self.record_inserted_char(ch);
         }
         self.scroll_to_cursor();
-    }
-
-    /// Insert newline with smart indentation using tree-sitter when available
-    fn insert_newline_with_indent(&mut self) {
-        let tab_width = self.get_effective_tab_width();
-        let language = self.syntax.language_name().map(|s| s.to_string());
-
-        // Check if cursor is between matching brackets like {|} or [|] or (|)
-        let between_brackets = self.is_cursor_between_brackets();
-
-        // Try tree-sitter based indentation for supported languages
-        if matches!(
-            language.as_deref(),
-            Some("javascript" | "typescript" | "tsx" | "css" | "json" | "toml" | "html")
-        ) {
-            if let Some((tree, source)) = self.syntax.get_tree_and_source() {
-                if let Some(cursor_byte) = self
-                    .syntax
-                    .position_to_byte(self.cursor.line, self.cursor.col)
-                {
-                    let indent_spaces =
-                        crate::indent::calculate_indent(tree, source, cursor_byte, tab_width);
-                    let indent = " ".repeat(indent_spaces);
-
-                    if between_brackets {
-                        // Bracket expansion: insert two newlines
-                        // First line: indented content line (where cursor goes)
-                        // Second line: closing bracket at base indent
-                        let base_indent =
-                            self.buffers[self.current_buffer_idx].get_line_indent(self.cursor.line);
-                        let insert_text = format!("\n{}\n{}", indent, base_indent);
-
-                        self.record_change(Change::insert(
-                            self.cursor.line,
-                            self.cursor.col,
-                            insert_text.clone(),
-                        ));
-
-                        self.buffers[self.current_buffer_idx].insert_str(
-                            self.cursor.line,
-                            self.cursor.col,
-                            &insert_text,
-                        );
-                        self.record_inserted_text(&insert_text);
-
-                        // Move cursor to the indented middle line
-                        self.cursor.line += 1;
-                        self.cursor.col = indent.len();
-                    } else {
-                        // Regular newline with indent
-                        let insert_text = format!("\n{}", indent);
-                        self.record_change(Change::insert(
-                            self.cursor.line,
-                            self.cursor.col,
-                            insert_text.clone(),
-                        ));
-
-                        self.buffers[self.current_buffer_idx].insert_str(
-                            self.cursor.line,
-                            self.cursor.col,
-                            &insert_text,
-                        );
-                        self.record_inserted_text(&insert_text);
-
-                        self.cursor.line += 1;
-                        self.cursor.col = indent.len();
-                    }
-                    return;
-                }
-            }
-        }
-
-        // Fallback to basic indentation
-        self.insert_newline_basic_indent_with_expansion(between_brackets);
-    }
-
-    /// Check if cursor is positioned between matching brackets like {|} or [|] or (|)
-    fn is_cursor_between_brackets(&self) -> bool {
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let Some(line) = buffer.line(self.cursor.line) else {
-            return false;
-        };
-
-        let chars: Vec<char> = line.chars().collect();
-        let col = self.cursor.col;
-
-        // Need at least one char before and one after cursor
-        if col == 0 || col >= chars.len() {
-            return false;
-        }
-
-        let char_before = chars[col - 1];
-        let char_after = chars[col];
-
-        matches!(
-            (char_before, char_after),
-            ('{', '}') | ('[', ']') | ('(', ')')
-        )
-    }
-
-    /// Basic indentation fallback for non-tree-sitter languages
-    fn insert_newline_basic_indent_with_expansion(&mut self, between_brackets: bool) {
-        let buffer = &self.buffers[self.current_buffer_idx];
-        let base_indent = buffer.get_line_indent(self.cursor.line);
-        let ends_with_brace = buffer.line_ends_with(self.cursor.line, '{');
-        let tab_width = self.get_effective_tab_width();
-
-        // Calculate the full indent for the new line
-        let mut indent = base_indent.clone();
-        if ends_with_brace || between_brackets {
-            // Add one level of indentation after { or between brackets
-            indent.push_str(&" ".repeat(tab_width));
-        }
-
-        if between_brackets {
-            // Bracket expansion: insert two newlines
-            let insert_text = format!("\n{}\n{}", indent, base_indent);
-            self.record_change(Change::insert(
-                self.cursor.line,
-                self.cursor.col,
-                insert_text.clone(),
-            ));
-
-            self.buffers[self.current_buffer_idx].insert_str(
-                self.cursor.line,
-                self.cursor.col,
-                &insert_text,
-            );
-            self.record_inserted_text(&insert_text);
-
-            // Move cursor to the indented middle line
-            self.cursor.line += 1;
-            self.cursor.col = indent.len();
-        } else {
-            // Regular newline with indent
-            let insert_text = format!("\n{}", indent);
-            self.record_change(Change::insert(
-                self.cursor.line,
-                self.cursor.col,
-                insert_text.clone(),
-            ));
-
-            self.buffers[self.current_buffer_idx].insert_str(
-                self.cursor.line,
-                self.cursor.col,
-                &insert_text,
-            );
-            self.record_inserted_text(&insert_text);
-
-            self.cursor.line += 1;
-            self.cursor.col = indent.len();
-        }
     }
 
     /// Insert closing bracket with smart auto-dedent
@@ -6296,7 +6108,6 @@ impl Editor {
                         bracket,
                     );
                     self.cursor.col += 1;
-                    self.record_inserted_char(bracket);
                     return;
                 }
             }
@@ -6324,7 +6135,6 @@ impl Editor {
             bracket,
         );
         self.cursor.col += 1;
-        self.record_inserted_char(bracket);
     }
 
     /// Check if cursor is preceded only by whitespace on current line
@@ -6383,6 +6193,7 @@ impl Editor {
         let count = count.max(1);
         let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
         if line_len == 0 || self.cursor.col >= line_len {
+            self.keep_undo_step();
             return;
         }
 
@@ -6439,6 +6250,7 @@ impl Editor {
     /// Delete count characters before cursor in normal mode (X with count)
     pub fn delete_chars_before_normal(&mut self, count: usize, register: Option<char>) {
         if self.cursor.col == 0 {
+            self.keep_undo_step();
             return;
         }
 
@@ -6599,8 +6411,7 @@ impl Editor {
         self.remember_insert_position();
         self.mode = Mode::Insert;
         self.begin_insert_session();
-        self.record_inserted_text(&insert_text);
-        self.opened_line_len = self.current_inserted_text.len();
+        self.insert_session.opened_line = true;
         self.note_autoindent();
         self.scroll_to_cursor();
     }
@@ -6629,9 +6440,7 @@ impl Editor {
         self.remember_insert_position();
         self.mode = Mode::Insert;
         self.begin_insert_session();
-        // A count repeats this line below the one typed, like `o`.
-        self.record_inserted_text(&format!("\n{indent}"));
-        self.opened_line_len = self.current_inserted_text.len();
+        self.insert_session.opened_line = true;
         self.note_autoindent();
         self.scroll_to_cursor();
     }
@@ -7245,6 +7054,7 @@ impl Editor {
 
         self.save_last_visual_selection();
         self.mode = Mode::Insert;
+        self.keep_restart_through_insert();
         self.render_damage.mark_full();
         self.begin_insert_session();
         self.cursor.line = top;
@@ -7361,7 +7171,7 @@ impl Editor {
 
     /// Delete visual selection
     pub fn visual_delete(&mut self, register: Option<char>) {
-        if self.reject_read_only_edit() {
+        if self.reject_read_only_edit() || self.buffer().is_empty() {
             self.exit_visual_mode();
             return;
         }
@@ -7427,6 +7237,10 @@ impl Editor {
             return;
         }
         self.dot_repeat.redo_linewise();
+        if self.buffer().is_empty() {
+            self.exit_visual_mode();
+            return;
+        }
         let (start_line, _, end_line, _) = self.get_visual_range();
         let count = end_line - start_line + 1;
         let text = self.get_lines_text(start_line, end_line);
@@ -7730,13 +7544,17 @@ impl Editor {
                 self.cursor.line = start_line;
                 self.cursor.col = lines_start_col;
                 self.begin_change();
-                // One replacement, so the insert never lands in a buffer the
-                // delete just emptied (see record_change, #294).
-                self.record_change(
-                    Change::new(start_line, 0, deleted.clone(), replacement.clone())
-                        .with_mark_effect(MarkEffect::Replaced),
-                );
-                self.delete_lines(start_line, count);
+                if self.buffer().is_empty() {
+                    self.record_change(Change::insert(0, 0, replacement.clone()));
+                } else {
+                    // One replacement, so the insert never lands in a buffer the
+                    // delete just emptied (see record_change, #294).
+                    self.record_change(
+                        Change::new(start_line, 0, deleted.clone(), replacement.clone())
+                            .with_mark_effect(MarkEffect::Replaced),
+                    );
+                    self.delete_lines(start_line, count);
+                }
                 self.buffers[self.current_buffer_idx].insert_str(start_line, 0, &replacement);
                 self.cursor.line = start_line.min(
                     self.buffers[self.current_buffer_idx]
@@ -7997,6 +7815,7 @@ impl Editor {
         if count <= 2 {
             self.fail_command();
         } else {
+            self.keep_undo_step();
             self.cursor.col = 0;
         }
         true
@@ -8247,6 +8066,8 @@ impl Editor {
         }
 
         self.begin_change();
+        self.undo_stack.keep_step();
+        self.undo_stack.note_saved_lines(start_line, end_line);
         let mut changed = false;
 
         for line_num in start_line..=end_line {
@@ -8298,6 +8119,7 @@ impl Editor {
 
         self.cursor.line = start_line;
         self.move_to_curswant(curswant);
+        self.undo_stack.set_op_marks((start_line, 0), (end_line, 0));
     }
 
     fn expected_auto_indent_for_line(&mut self, line_num: usize) -> usize {
@@ -8409,21 +8231,35 @@ impl Editor {
     pub fn auto_indent_motion(&mut self, motion: Motion, count: usize) {
         // Same range as > and <: the pure apply_motion has no viewport, so
         // =H, =M and =L would reindent from the top of the file.
+        let col = self.cursor.col;
         if let Some(region) = self.motion_region(motion, count) {
             self.dot_repeat.mark_operator();
             self.auto_indent_lines(region.start.line, region.end.line);
+            self.undo_stack
+                .set_op_marks((region.start.line, col), (region.end.line, col));
         }
     }
 
-    /// Auto-indent current line and count-1 lines below (== operation).
-    pub fn auto_indent_line(&mut self, count: usize) {
+    /// Auto-indent current line and count-1 lines below (== operation), typed
+    /// in column `given_col`, where `']` stays for a single line.
+    pub fn auto_indent_line(&mut self, count: usize, given_col: usize) {
         let start_line = self.cursor.line;
         let end_line = start_line + count.saturating_sub(1);
+        let col = self.cursor.col;
+        let end_line = end_line.min(self.buffer().addressable_line_count().saturating_sub(1));
+        let end_col = if count > 1 {
+            self.non_blank_or_last(end_line)
+        } else {
+            given_col
+        };
         self.auto_indent_lines(start_line, end_line);
+        self.undo_stack
+            .set_op_marks((start_line, col), (end_line, end_col));
     }
 
     /// `{Visual}r{char}`: every selected character becomes `ch`.
     pub fn replace_visual_selection(&mut self, ch: char) {
+        self.dot_repeat.mark_operator();
         if self.mode != Mode::VisualBlock {
             let linewise = self.mode == Mode::VisualLine;
             self.map_visual_selection_chars(|_| ch.to_string());
@@ -8438,6 +8274,8 @@ impl Editor {
         self.cursor.line = block.top;
         self.cursor.col = col;
         self.begin_change();
+        self.undo_stack.keep_step();
+        self.undo_stack.note_saved_lines(block.top, block.bottom);
         self.replace_block(block, ch);
         self.undo_stack.end_undo_group();
         self.clamp_cursor();
@@ -8505,17 +8343,28 @@ impl Editor {
     /// Vim's visual operators. Leaves visual mode itself, through the path
     /// that keeps the cursor put and remembers the selection for `gv`.
     pub(super) fn map_visual_selection_chars(&mut self, map: impl Fn(char) -> String) {
-        let (start_line, ..) = self.get_visual_range();
+        let (start_line, _, mut end_line, end_col) = self.get_visual_range();
+        if self.mode == Mode::Visual && end_col >= self.buffer().line_len(end_line) {
+            end_line = (end_line + 1).min(last_addressable_line(self.buffer()));
+        }
         let start_col = self.selection_start_col();
         let ranges = self.selected_line_ranges();
         let buffer_idx = self.current_buffer_idx;
         self.exit_visual_mode();
+        let marks = ranges.first().zip(ranges.last()).map(|(first, last)| {
+            (
+                (first.0, first.1.start),
+                (last.0, last.1.end.saturating_sub(1)),
+            )
+        });
 
         // Cursor first, so both the change and its undo land on the
         // selection start like Vim.
         self.cursor.line = start_line;
         self.cursor.col = start_col;
         self.begin_change();
+        self.undo_stack.keep_step();
+        self.undo_stack.note_saved_lines(start_line, end_line);
         let mut changed = false;
         for (line_idx, range) in ranges {
             let Some(line) = self.buffers[buffer_idx].line(line_idx) else {
@@ -8544,11 +8393,15 @@ impl Editor {
         if changed {
             self.mark_buffer_modified(buffer_idx);
         }
+        if let Some((start, end)) = marks {
+            self.undo_stack.set_op_marks(start, end);
+        }
         self.clamp_cursor();
     }
 
     /// `{Visual}J` / `{Visual}gJ`: join the selected lines, at least two.
     pub fn join_visual(&mut self, with_spaces: bool) {
+        self.dot_repeat.mark_operator();
         let (start_line, _, end_line, _) = self.get_visual_range();
         let count = (end_line - start_line + 1).max(2);
         let start_col = self.selection_start_col();
@@ -8564,6 +8417,7 @@ impl Editor {
 
     /// `{Visual}=`: re-indent the selected lines.
     pub fn auto_indent_visual(&mut self) {
+        self.dot_repeat.mark_operator();
         let (start_line, _, end_line, _) = self.get_visual_range();
         self.leave_visual_mode();
         self.auto_indent_lines(start_line, end_line);
@@ -12484,7 +12338,7 @@ six
         editor.enter_insert_mode_end();
         for ch in "\n    let y = \"h\u{e9}\";\n    if x > 0 {".chars() {
             if ch == '\n' {
-                editor.insert_newline_with_indent();
+                editor.insert_char('\n');
             } else {
                 editor.insert_char(ch);
             }

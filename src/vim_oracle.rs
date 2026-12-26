@@ -12,12 +12,14 @@ mod case_operator_cases;
 mod char_argument_cases;
 mod comment_cases;
 mod dot_count_cases;
+mod dot_undo_cases;
 mod editing_cases;
 mod ex_range_cases;
 mod filter_cases;
 mod increment_cases;
 mod indent_cases;
 mod insert_entry_cases;
+mod insert_key_cases;
 mod jump_cases;
 mod kept_column_cases;
 mod line_command_cases;
@@ -27,12 +29,14 @@ mod mark_cases;
 mod motion_boundary_cases;
 mod neovim_process;
 mod number_cases;
+mod one_command_cases;
 mod open_line_cases;
 mod playback_cases;
 mod read_only_register_cases;
 mod register_play_cases;
 mod replace_cases;
 mod replace_key_cases;
+mod replace_mode_cases;
 mod screen_column_cases;
 mod screen_line_operator_cases;
 mod search_cases;
@@ -60,12 +64,14 @@ use case_operator_cases::CASE_OPERATOR_CASES;
 use char_argument_cases::CHAR_ARGUMENT_CASES;
 use comment_cases::COMMENT_CASES;
 use dot_count_cases::DOT_COUNT_CASES;
+use dot_undo_cases::DOT_UNDO_CASES;
 use editing_cases::EDITING_CASES;
 use ex_range_cases::EX_RANGE_CASES;
 use filter_cases::FILTER_CASES;
 use increment_cases::INCREMENT_CASES;
 use indent_cases::INDENT_CASES;
 use insert_entry_cases::INSERT_ENTRY_CASES;
+use insert_key_cases::INSERT_KEY_CASES;
 use jump_cases::JUMP_CASES;
 use kept_column_cases::KEPT_COLUMN_CASES;
 use line_command_cases::LINE_COMMAND_CASES;
@@ -75,12 +81,14 @@ use mark_cases::MARK_CASES;
 use motion_boundary_cases::MOTION_BOUNDARY_CASES;
 pub(crate) use neovim_process::run_neovim;
 use number_cases::NUMBER_CASES;
+use one_command_cases::ONE_COMMAND_CASES;
 use open_line_cases::OPEN_LINE_CASES;
 use playback_cases::PLAYBACK_CASES;
 use read_only_register_cases::READ_ONLY_REGISTER_CASES;
 use register_play_cases::REGISTER_PLAY_CASES;
 use replace_cases::REPLACE_CASES;
 use replace_key_cases::REPLACE_KEY_CASES;
+use replace_mode_cases::REPLACE_MODE_CASES;
 use screen_column_cases::SCREEN_COLUMN_CASES;
 use screen_line_operator_cases::SCREEN_LINE_OPERATOR_CASES;
 use search_cases::SEARCH_CASES;
@@ -1554,6 +1562,22 @@ const UNDO_REDO_CASES: &[OracleCase] = &[
 ];
 
 const ORACLE_CATEGORIES: &[OracleCategory] = &[
+    OracleCategory {
+        name: "dot-and-undo",
+        cases: DOT_UNDO_CASES,
+    },
+    OracleCategory {
+        name: "replace-mode-keys",
+        cases: REPLACE_MODE_CASES,
+    },
+    OracleCategory {
+        name: "insert-keys",
+        cases: INSERT_KEY_CASES,
+    },
+    OracleCategory {
+        name: "one-command",
+        cases: ONE_COMMAND_CASES,
+    },
     OracleCategory {
         name: "ex-ranges",
         cases: EX_RANGE_CASES,

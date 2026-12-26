@@ -31,6 +31,30 @@ impl Editor {
         self.travel_history(false, 1);
     }
 
+    /// Vim saves for undo before an operator knows whether it changes
+    /// anything, so `u` still comes back here.
+    pub(super) fn keep_undo_step(&mut self) {
+        self.keep_undo_step_at(self.cursor.line, self.cursor.col);
+    }
+
+    /// [`Editor::keep_undo_step`] for an operator over the lines from `first`
+    /// to `last`, which `'[` and `']` then bracket after `u`.
+    pub(super) fn keep_undo_step_over(&mut self, first: usize, last: usize) {
+        self.undo_stack
+            .begin_undo_group(self.cursor.line, self.cursor.col);
+        self.undo_stack.keep_step();
+        self.undo_stack.note_saved_lines(first, last);
+        self.undo_stack.end_undo_group();
+    }
+
+    /// [`Editor::keep_undo_step`] for an operator that starts at another
+    /// place than the cursor.
+    pub(super) fn keep_undo_step_at(&mut self, line: usize, col: usize) {
+        self.undo_stack.begin_undo_group(line, col);
+        self.undo_stack.keep_step();
+        self.undo_stack.end_undo_group();
+    }
+
     /// `{count}u` and `{count}CTRL-R`. Running out of history part way takes
     /// the steps there are and fails.
     pub(crate) fn travel_history(&mut self, undo: bool, count: usize) {
@@ -54,6 +78,7 @@ impl Editor {
                 self.fail_command();
                 return;
             };
+            let last_line_before = self.buffer().addressable_line_count().saturating_sub(1);
             let cursor_line = self.apply_history_entry(&entry, undo);
             if let Some(saved) = &entry.positions {
                 self.restore_saved_positions(saved);
@@ -66,7 +91,8 @@ impl Editor {
 
             // '[ and '] bracket the restored lines at column zero, like Vim.
             let (first, last) = entry.touched_lines(undo);
-            self.undo_stack.set_op_marks((first, 0), (last, 0));
+            self.undo_stack
+                .set_op_marks((first.min(last_line_before), 0), (last, 0));
             self.place_cursor_after_history(&entry, cursor_line, curswant);
 
             if undo {

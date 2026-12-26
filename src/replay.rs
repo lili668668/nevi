@@ -200,6 +200,9 @@ pub(crate) fn repeat_last_change(editor: &mut Editor, count: Option<usize>) {
     // The `.` keystroke (and its count) is sitting in the capture candidate;
     // it must never become the recorded change itself.
     editor.dot_repeat.abandon_candidate();
+    if editor.insert_restart.is_some() {
+        editor.dot_repeat.repeat_change_before_one_command();
+    }
 
     let visual = editor.dot_repeat.visual_repeat();
     // Vim ignores a count when it redoes a Visual change.
@@ -265,8 +268,8 @@ pub(crate) fn play_macro(editor: &mut Editor, register: char, count: usize) {
         return;
     };
     let floor = editor.replay.queue.len();
-    if std::mem::take(&mut editor.pending_insert_normal_once) {
-        let insert = KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE);
+    if let Some(restart) = editor.insert_restart.take() {
+        let insert = KeyEvent::new(KeyCode::Char(restart.start_key()), KeyModifiers::NONE);
         enqueue(editor, Rc::new([insert]), 1);
     }
     if !enqueue(editor, keys, count.max(1)) {
@@ -287,6 +290,7 @@ pub(crate) fn play_macro_on_lines(editor: &mut Editor, register: char, first: us
     editor.cursor.line = first;
     editor.cursor.col = 0;
     let floor = editor.replay.queue.len();
+    let restart = editor.insert_restart.take();
     playback(editor, |editor| {
         for line in first..=last {
             if line >= editor.buffer().addressable_line_count()
@@ -305,6 +309,7 @@ pub(crate) fn play_macro_on_lines(editor: &mut Editor, register: char, first: us
             editor.replay.failed = editor.replay.interrupted;
         }
     });
+    editor.insert_restart = restart;
 }
 
 /// The keys that type `text` from a register, where a line break is NL and
@@ -378,6 +383,7 @@ pub(crate) fn play_normal(editor: &mut Editor, text: &str, lines: Option<(usize,
     let floor = editor.replay.queue.len();
     let (first, last) = lines.unwrap_or((editor.cursor.line, editor.cursor.line));
     editor.replay.nesting += 1;
+    let restart = editor.insert_restart.take();
     for line in first..=last {
         if editor.replay.interrupted || editor.should_quit {
             break;
@@ -407,6 +413,7 @@ pub(crate) fn play_normal(editor: &mut Editor, text: &str, lines: Option<(usize,
         let buffer = editor.current_buffer_index();
         editor.dot_repeat.finish_candidate(version, buffer);
     }
+    editor.insert_restart = restart;
     editor.replay.nesting -= 1;
     let interrupted = editor.replay.interrupted;
     if editor.replay.nesting == 0 {
@@ -500,6 +507,7 @@ fn playback(editor: &mut Editor, play: impl FnOnce(&mut Editor)) {
     let outermost = editor.replay.nesting == 0;
     let interrupted = outermost && std::mem::take(&mut editor.replay.interrupted);
     if interrupted {
+        editor.insert_restart = None;
         abandon_unfinished_command(editor);
         editor.dot_repeat.abandon_candidate();
     }
@@ -518,7 +526,6 @@ fn playback(editor: &mut Editor, play: impl FnOnce(&mut Editor)) {
 /// Back to Normal mode with no command half typed, as after `:normal`.
 fn abandon_unfinished_command(editor: &mut Editor) {
     editor.input_state.reset();
-    editor.pending_insert_normal_once = false;
     editor.leader_sequence = None;
     editor.leader_sequence_start = None;
     editor.leader_pending_action = None;

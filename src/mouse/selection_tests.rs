@@ -390,12 +390,12 @@ fn mouse_selection_finishes_insert_ctrl_o_before_resuming_typing() {
     );
     press(&mut editor, 1, 0);
     assert_eq!(editor.mode, Mode::Insert);
-    assert!(!editor.pending_insert_normal_once);
+    assert!(editor.insert_restart.is_none());
     drag(&mut editor, 4, 0);
     release(&mut editor, 4, 0);
     key(&mut editor, KeyCode::Char('d'));
     assert_eq!(editor.mode, Mode::Insert);
-    assert!(!editor.pending_insert_normal_once);
+    assert!(editor.insert_restart.is_none());
     key(&mut editor, KeyCode::Char('X'));
     assert_eq!(editor.buffer().content(), "aX beta\n");
 }

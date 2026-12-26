@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **548 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **88 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **391 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 339 verified against real Neovim (v0.11.3) by the Vim oracle
+- **567 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **80 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **413 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 361 verified against real Neovim (v0.11.3) by the Vim oracle
   - 51 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **4278 oracle cases**: ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), case-operators (90), char-argument (42), block-register (139), visual-put (50), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
+- **4440 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
 - **0 tracked coverage gaps**
-- **334 of 607 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **345 of 624 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -171,6 +171,28 @@ claim protection.
 | `<PageUp>` | Scroll a page up and keep inserting | `insert PageUp scrolls a page and keeps inserting` |
 | `<S-Up>` | Scroll a page up and keep inserting | `insert shift up scrolls a page and keeps inserting` |
 | `<C-o>` | Run one normal-mode command, then return to insert | `dot after ctrl-o redoes the restarted insert as i` |
+| `<C-u>` | Delete to the start of the line, stopping at the insert start | `Ctrl-U stops at the insert start` |
+| `<C-t>` | Indent the line while inserting | `Ctrl-T indents the line while typing` |
+| `<C-d>` | Unindent the line while inserting | `a count with o and Ctrl-D` |
+| `<CR>` | Break the line, with autoindent | `Enter drops the blanks behind the cursor` |
+| `<Tab>` | Insert to the next tab stop | `Tab goes to the next tab stop` |
+| `<C-h>` | Delete the character before the cursor, like Backspace | `Ctrl-H deletes like Backspace` |
+| `<C-j>` | Break the line, like Enter | `Ctrl-J breaks the line like Enter` |
+| `<Del>` | Delete the character under the cursor | `Del under the cursor with a count` |
+| `<Insert>` | Switch between Insert and Replace mode | `Insert switches to Replace mode and back` |
+| `<Home>` | Move to the start of the line | `Home and End move while typing` |
+| `<End>` | Move to the end of the line | `Home and End move while typing` |
+| `<C-Home>` | Move to the start of the buffer | `Ctrl-Home and Ctrl-End move while typing` |
+| `<C-End>` | Move to the end of the buffer | `Ctrl-Home and Ctrl-End move while typing` |
+| `<C-Left>` | Move a word left | `Ctrl-Left and Ctrl-Right move by words` |
+| `<C-Right>` | Move a word right | `Ctrl-Left and Ctrl-Right move by words` |
+| `<S-Left>` | Move a word left | `Shift-Left and Shift-Right move by words` |
+| `<S-Right>` | Move a word right | `Shift-Left and Shift-Right move by words` |
+| `<C-v>` | Insert the next key literally, or the character of a code | `Ctrl-V with a decimal code` |
+| `<C-q>` | Same as CTRL-V | `Ctrl-Q reads a code too` |
+| `<C-g>u` | Start a new undo step | `Ctrl-G u starts a new undo step` |
+| `<C-g>j` | Move down to the column the insert started at | `Ctrl-G j goes down to the insert column` |
+| `<C-g>k` | Move up to the column the insert started at | `Ctrl-G k goes up to the insert column` |
 | `<C-a>` | Add count to the number at or after the cursor | `increment number after cursor` |
 | `<C-x>` | Subtract count from the number at or after the cursor | `decrement number after cursor` |
 | `v` | Character-wise visual mode | `visual charwise delete` |
@@ -454,7 +476,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>273 untracked rows</summary>
+<summary>279 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -480,7 +502,8 @@ rows may already be covered compositionally.)
 | `Home` | Move to beginning of search input |
 | `End` | Move to end of search input |
 | `Del` | Delete the character under the cursor, or the one before it at the end of the pattern, where it acts like `Backspace` |
-| `Ctrl+t` | Step to the previous match, without leaving the prompt |
+| `Ctrl+v {key}` / `Ctrl+q {key}` | Insert the next key literally |
+| `Ctrl+v {code}` | Insert a character by its code: `065`, `x41`, `o101`, `u20ac`, `U0001f600` |
 | `Up` / `PageUp` / `Shift+Up` | Navigate to previous search history entry |
 | `Down` / `PageDown` / `Shift+Down` | Navigate to next search history entry |
 | `m{A-Z}` | Set global mark (works across files) |
@@ -489,13 +512,19 @@ rows may already be covered compositionally.)
 | `` `{A-Z} `` | Jump to exact position of global mark |
 | `:Macros` | Open all recorded macros as notation in a read-only `[macros]` buffer |
 | `:MacroEdit {a-z}` | Edit one register's notation in a `[macro-{register}]` scratch buffer; `:w` applies it back to the register (empty content clears it) |
+| `Home` / `End` | Move to the start / end of the line |
 | `PageDown` / `Shift+Down` | Scroll a page down and stay in Insert mode; with the completion popup open, move down a page in the popup instead |
 | `PageUp` / `Shift+Up` | Scroll a page up and stay in Insert mode; with the completion popup open, move up a page in the popup instead |
-| `Ctrl+t` | Increase indent of current line to the next multiple of the tab width |
+| `Del` | Delete the character under the cursor; at the end of a line, join the next one |
+| `Tab` | Insert to the next tab stop (accepts or moves through the popup or a snippet first) |
+| `Insert` | Switch between Insert and Replace mode |
 | `Ctrl+v {key}` or `Ctrl+q {key}` | Insert the next key literally (e.g. `Ctrl+v` `Ctrl+y` inserts the `0x19` control character, `Ctrl+v` `Tab` a real tab) |
+| `Ctrl+v {code}` | Insert a character by its code: `065`, `x41`, `o101`, `u20ac`, `U0001f600` |
 | `Ctrl+l` | Accept visible Copilot suggestion |
 | `Alt+]` | Next visible Copilot suggestion |
 | `Alt+[` | Previous visible Copilot suggestion |
+| `Tab` | Replace one character with a tab, or the spaces up to the next tab stop |
+| `Insert` | Switch to Insert mode |
 | `PageDown` / `Shift+Down` | Scroll a page down and continue replacing; a move starts a new undo step |
 | `PageUp` / `Shift+Up` | Scroll a page up and continue replacing; a move starts a new undo step |
 | `'{mark}` / `` `{mark} `` | Extend the selection to a mark; a mark in another file ends Visual mode first |
@@ -561,7 +590,6 @@ rows may already be covered compositionally.)
 | `Ctrl+w J` | Move current window to the bottom |
 | `Ctrl+w K` | Move current window to the top |
 | `Ctrl+w L` | Move current window to the far right |
-| `Ctrl+h` / `Ctrl+j` / `Ctrl+k` / `Ctrl+l` | Move directly to neighboring windows |
 | `<leader>w` | Save file |
 | `<leader>q` | Quit |
 | `<leader>e` | Toggle file explorer |
@@ -599,11 +627,9 @@ rows may already be covered compositionally.)
 | `<leader>2` | Jump to harpoon slot 2 |
 | `<leader>3` | Jump to harpoon slot 3 |
 | `<leader>4` | Jump to harpoon slot 4 |
-| `Ctrl+j` / `Ctrl+n` / `Down` | Move to next result |
 | `Ctrl+k` / `Ctrl+p` / `Up` | Move to previous result |
 | `PageUp` | Move up a page of results |
 | `PageDown` | Move down a page of results |
-| `Ctrl+t` | Toggle preview panel |
 | `g` | Go to first result |
 | `Tab` | Toggle expand/collapse |
 | `Ctrl+l` | Focus editor and keep explorer open |
@@ -613,6 +639,8 @@ rows may already be covered compositionally.)
 | `]h` | Go to next harpoon file |
 | `[h` | Go to previous harpoon file |
 | `1` - `9` | Open the numbered recent file |
+| `Ctrl+v {key}` / `Ctrl+q {key}` | Insert the next key literally |
+| `Ctrl+v {code}` | Insert a character by its code: `065`, `x41`, `o101`, `u20ac`, `U0001f600` |
 | `Ctrl+k {char1}{char2}` | Insert a Vim-compatible digraph, for example `a:` -> `ä` |
 | `Ctrl+l` | Complete longest common command prefix |
 | `PageUp` / `Shift+Up` | Recall the older command from history, whatever is typed; with the command history window open, move up a page |

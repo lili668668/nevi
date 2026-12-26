@@ -1,3 +1,4 @@
+use crate::input::literal_key::LiteralKey;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write as _;
@@ -1519,8 +1520,8 @@ pub struct CommandLine {
     pub history_popup_index: usize,
     /// Waiting for a register name after command-line Ctrl+r
     pub pending_register: bool,
-    /// Waiting to insert the next key literally after command-line Ctrl+v/Ctrl+q
-    pub pending_literal: bool,
+    /// The code typed after command-line Ctrl+v/Ctrl+q so far.
+    pub(crate) pending_literal: Option<LiteralKey>,
     /// `!{motion}` opened the prompt, so what is typed belongs to that change.
     pub filter_prompt: bool,
     /// Waiting for one or two digraph characters after command-line Ctrl+k
@@ -1568,7 +1569,7 @@ impl CommandLine {
         self.history_popup_items.clear();
         self.history_popup_index = 0;
         self.pending_register = false;
-        self.pending_literal = false;
+        self.pending_literal = None;
         self.filter_prompt = false;
         self.pending_digraph = PendingDigraph::None;
     }

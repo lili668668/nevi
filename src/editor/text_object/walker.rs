@@ -18,7 +18,7 @@ pub(crate) fn is_blank(c: char) -> bool {
 
 /// Neovim's `utf_class` with the default `iskeyword`: 0 is white space, 1 is
 /// punctuation, anything higher is one kind of word.
-fn char_class(c: char) -> u32 {
+pub(crate) fn char_class(c: char) -> u32 {
     match c {
         ' ' | '\t' | NUL | '\u{a0}' => 0,
         _ if (c as u32) < 0x100 => {

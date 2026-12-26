@@ -702,8 +702,9 @@ vim_default = true
             "Right" => Some("Right"),
             "PageUp" => Some("PageUp"),
             "PageDown" => Some("PageDown"),
-            // The named editing keys the search prompt honours; a
+            // The named editing keys the prompts and Insert mode honour; a
             // KEYBINDINGS.md row for them is spelled `Home`, not `<Home>`.
+            "Insert" => Some("Insert"),
             "Home" => Some("Home"),
             "End" => Some("End"),
             "Del" | "Delete" => Some("Del"),

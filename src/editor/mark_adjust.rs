@@ -236,6 +236,39 @@ fn edit_adjustments(change: &Change) -> Vec<Adjustment> {
     }
 }
 
+/// The block of lines Vim swaps to undo or redo `change`: its first line and
+/// how many lines it holds before and after.
+pub(super) fn replayed_block(change: &Change, undo: bool) -> (usize, usize, usize) {
+    let effect = resolved_effect(change, false);
+    let (mut first, mut removed, mut added) = match effect {
+        MarkEffect::Rewrite => rewritten_lines(change),
+        _ => (
+            change.start_line,
+            line_breaks(&change.old_text),
+            line_breaks(&change.new_text),
+        ),
+    };
+    if undo {
+        std::mem::swap(&mut removed, &mut added);
+    }
+    match effect {
+        MarkEffect::Linewise
+        | MarkEffect::Replaced
+        | MarkEffect::Rewrite
+        | MarkEffect::Moved { .. }
+        | MarkEffect::Placed => {}
+        MarkEffect::Appended => first += 1,
+        MarkEffect::Auto
+        | MarkEffect::Charwise
+        | MarkEffect::Joined { .. }
+        | MarkEffect::Substituted => {
+            removed += 1;
+            added += 1;
+        }
+    }
+    (first, removed, added)
+}
+
 /// What undoing or redoing `change` does. Vim swaps blocks of lines then, and
 /// every position in a block that changes size loses its line.
 fn replay_adjustment(change: &Change, undo: bool) -> Option<Adjustment> {
@@ -248,28 +281,23 @@ fn replay_adjustment(change: &Change, undo: bool) -> Option<Adjustment> {
         MarkEffect::Placed => return None,
         _ => {}
     }
-    let (mut first, mut removed, mut added) = match change.mark_effect {
-        MarkEffect::Rewrite => rewritten_lines(change),
-        _ => (
-            change.start_line,
-            line_breaks(&change.old_text),
-            line_breaks(&change.new_text),
-        ),
-    };
-    if undo {
-        std::mem::swap(&mut removed, &mut added);
+    if line_breaks(&change.old_text) == line_breaks(&change.new_text)
+        && change.mark_effect != MarkEffect::Rewrite
+    {
+        return None;
     }
+    let (mut first, removed, added) = replayed_block(change, undo);
     if removed == added {
         return None;
     }
-    match change.mark_effect {
-        MarkEffect::Linewise | MarkEffect::Replaced | MarkEffect::Rewrite => {}
-        MarkEffect::Appended | MarkEffect::Substituted => first += 1,
-        MarkEffect::Auto | MarkEffect::Charwise | MarkEffect::Joined { .. } => {
-            removed += 1;
-            added += 1;
-        }
-        MarkEffect::Moved { .. } | MarkEffect::Placed => {}
+    if change.mark_effect == MarkEffect::Substituted {
+        first += 1;
+        return Some(Adjustment::Lines {
+            first,
+            removed: removed - 1,
+            added: added - 1,
+            kept: 0,
+        });
     }
     Some(Adjustment::Lines {
         first,

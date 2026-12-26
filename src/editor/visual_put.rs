@@ -1,7 +1,10 @@
 //! `{Visual}p`, `P`, `gp`, `gP`, `]p` and `[p` (:h v_p): the selection is
 //! deleted and the register put in its place.
 
-use super::{Cursor, Editor, LastVisualSelection, Mode, RegisterContent, is_black_hole_register};
+use super::{
+    Change, Cursor, Editor, LastVisualSelection, MarkEffect, Mode, RegisterContent,
+    is_black_hole_register,
+};
 
 /// What sets the other commands apart from `p`.
 #[derive(Debug, Clone, Copy, Default)]
@@ -56,11 +59,23 @@ impl Editor {
             self.exit_visual_mode();
             return;
         }
+        let nothing_inserted = register == Some('.') && self.content_to_paste(register).is_none();
+        if nothing_inserted {
+            self.set_error("E29: No inserted text yet");
+            if self.mode != Mode::VisualLine {
+                if put.cursor_after {
+                    let len = self.buffer().line_len(self.cursor.line);
+                    self.cursor.col = (self.cursor.col + 1).min(len);
+                }
+                return;
+            }
+        }
         // `.` deletes as much as was selected, and `P` keeps the registers.
         let extent = self.visual_extent();
         self.dot_repeat
             .redo_as_delete(extent, put.keep_registers.then_some('_'));
         let content = match self.register_content_for_paste(register) {
+            _ if nothing_inserted => RegisterContent::Lines("\n".to_string()),
             Some(content) => content,
             // The black hole puts an empty text, which keeps a line.
             None if is_black_hole_register(register) => RegisterContent::Chars(String::new()),
@@ -73,6 +88,7 @@ impl Editor {
 
         let mode = self.mode;
         let curswant = self.curswant();
+        let was_empty = self.buffer().is_empty();
         // Over whole lines everything goes in as lines.
         let content = match content {
             RegisterContent::Chars(text) | RegisterContent::Block { text, .. }
@@ -87,12 +103,22 @@ impl Editor {
         } else {
             content
         };
+        if was_empty {
+            let (top, col, ..) = self.get_visual_range();
+            self.undo_stack.begin_compound_group(top, col);
+        }
         let outcome = match mode {
             Mode::Visual => self.put_over_characters(content, put),
             Mode::VisualLine => self.put_over_lines(content, put),
             Mode::VisualBlock => self.put_over_block(content, put),
             _ => None,
         };
+        if was_empty {
+            if outcome.is_some() {
+                self.delete_last_line_if_empty();
+            }
+            self.undo_stack.end_compound_group();
+        }
         let Some(outcome) = outcome else {
             return;
         };
@@ -104,7 +130,7 @@ impl Editor {
         self.mark_put(mode, outcome.start, outcome.end, curswant);
 
         // Nothing was replaced, so there is nothing to keep.
-        let nothing = mode == Mode::Visual && outcome.deleted.as_str().is_empty();
+        let nothing = was_empty || mode == Mode::Visual && outcome.deleted.as_str().is_empty();
         if !put.keep_registers && !nothing {
             self.registers
                 .delete(None, outcome.deleted, outcome.is_small);
@@ -112,6 +138,21 @@ impl Editor {
                 self.registers.keep_unnamed_charwise(None);
             }
         }
+    }
+
+    fn delete_last_line_if_empty(&mut self) {
+        let last = self.buffer().addressable_line_count().saturating_sub(1);
+        if last == 0 || self.buffer().line_len(last) > 0 {
+            return;
+        }
+        let col = self.buffer().line_len(last - 1);
+        self.begin_change();
+        self.record_change(
+            Change::delete(last - 1, col, "\n".to_string()).with_mark_effect(MarkEffect::Charwise),
+        );
+        let buffer_idx = self.current_buffer_idx;
+        self.buffers[buffer_idx].delete_char(last - 1, col);
+        self.undo_stack.end_undo_group();
     }
 
     /// `'[` `']` bracket the new text, and `gv` reselects it in the kind of the
@@ -138,10 +179,13 @@ impl Editor {
         }
         let mode = self.mode;
         let curswant = self.curswant();
+        let was_empty = self.buffer().is_empty();
         self.visual_delete(put.keep_registers.then_some('_'));
+        if !was_empty {
+            self.undo_stack.note_put_on_last_step(self.cursor.line);
+        }
         if mode == Mode::VisualLine {
-            self.cursor.col = self.non_blank_or_last(self.cursor.line);
-            self.clamp_cursor();
+            self.cursor.col = 0;
         }
         let Cursor { line, col } = self.cursor;
         self.mark_put(mode, (line, col), (line, col), curswant);
@@ -176,22 +220,22 @@ impl Editor {
                 })
             }
             RegisterContent::Chars(mut text) => {
-                // The first line joins the text before the selection as it is.
-                if put.adjust_indent
-                    && let Some((head, rest)) = text.split_once('\n')
-                {
-                    let mut around: String = self.line_chars(start_line).take(start_col).collect();
+                let mut tail_blanks = 0;
+                if put.adjust_indent && text.contains('\n') {
                     // A selected line break joins the next line on.
-                    if end_col < self.buffer().line_len(end_line) {
-                        around.extend(self.line_chars(end_line).skip(end_col + 1));
+                    let tail: String = if end_col < self.buffer().line_len(end_line) {
+                        self.line_chars(end_line).skip(end_col + 1).collect()
                     } else {
-                        around.extend(self.line_chars(end_line + 1));
-                    }
-                    text = format!("{head}\n{}", self.reindent_lines(rest, around));
+                        self.line_chars(end_line + 1).collect()
+                    };
+                    let mut around: String = self.line_chars(start_line).take(start_col).collect();
+                    around.push_str(&tail);
+                    (text, tail_blanks) = self.indent_charwise_put(&text, &tail, around);
                 }
                 let (deleted, is_small) = self.replace_visual_selection_with(text.clone())?;
                 let start = (start_line, start_col);
                 let after = Self::text_position_after_insert(start_line, start_col, &text);
+                self.delete_blanks_after_put(after.0, after.1, tail_blanks);
                 let end = if text.is_empty() {
                     start
                 } else if text.ends_with('\n') {
@@ -213,18 +257,15 @@ impl Editor {
                     end,
                 })
             }
-            RegisterContent::Block { .. } => self.put_after_delete(content, put.cursor_after),
+            RegisterContent::Block { .. } => self.put_after_delete(content, put),
         }
     }
 
     /// Delete the selection, then put at the cursor that leaves, as one change.
     /// As in Neovim the text goes after the cursor when the selection started
     /// past it, as one at the end of its line does.
-    fn put_after_delete(
-        &mut self,
-        content: RegisterContent,
-        cursor_after: bool,
-    ) -> Option<Outcome> {
+    fn put_after_delete(&mut self, content: RegisterContent, put: VisualPut) -> Option<Outcome> {
+        let cursor_after = put.cursor_after;
         let block = (self.mode == Mode::VisualBlock).then(|| self.visual_block());
         let (top, left) = match block {
             Some(block) => (block.top, self.col_at_screen_column(block.top, block.left)),
@@ -255,12 +296,24 @@ impl Editor {
         let after = col < left;
         let is_block = matches!(content, RegisterContent::Block { .. });
         let at = col + usize::from(after && self.buffer().line_len(line) > 0);
+        let mut tail_blanks = 0;
+        let content = match content {
+            RegisterContent::Chars(text) if put.adjust_indent => {
+                let around: String = self.line_chars(line).collect();
+                let tail: String = self.line_chars(line).skip(at).collect();
+                let (text, blanks) = self.indent_charwise_put(&text, &tail, around);
+                tail_blanks = blanks;
+                RegisterContent::Chars(text)
+            }
+            content => content,
+        };
         let past = Self::text_position_after_insert(line, at, content.as_str());
         if after {
             self.paste_content_after(content, cursor_after, None);
         } else {
             self.paste_content_before(content, cursor_after, None);
         }
+        self.delete_blanks_after_put(past.0, past.1, tail_blanks);
         let (start, end) = match self.undo_stack.op_marks() {
             Some(marks) if is_block => marks,
             _ => ((line, at), (past.0, past.1.saturating_sub(1))),
@@ -345,7 +398,7 @@ impl Editor {
                 })
             }
             RegisterContent::Chars(_) | RegisterContent::Block { .. } => {
-                self.put_after_delete(content, put.cursor_after)
+                self.put_after_delete(content, put)
             }
             // Lines go below the cursor line with `p` and above the block with
             // `P`. When the block ran to the end of the top line, `P` goes below
@@ -414,6 +467,46 @@ impl Editor {
 
     fn last_col(&self, line: usize) -> usize {
         self.buffer().line_len(line).saturating_sub(1)
+    }
+
+    /// `]p` of characterwise text: the lines after the first take the indent
+    /// `around` starts with. A blank last line is indented together with
+    /// `tail`, the text it is put in front of, so the blanks `tail` starts
+    /// with go too. Gives the text to put and how many blanks to delete behind
+    /// it.
+    pub(super) fn indent_charwise_put(
+        &self,
+        text: &str,
+        tail: &str,
+        around: String,
+    ) -> (String, usize) {
+        let Some((head, rest)) = text.split_once('\n') else {
+            return (text.to_string(), 0);
+        };
+        let last = rest.rsplit('\n').next().unwrap_or(rest);
+        if !last.chars().all(|c| matches!(c, ' ' | '\t')) {
+            return (format!("{head}\n{}", self.reindent_lines(rest, around)), 0);
+        }
+        let kept = tail.trim_start_matches([' ', '\t']);
+        let shifted = self.reindent_lines(&format!("{rest}{tail}"), around);
+        let shifted = shifted.strip_suffix(kept).unwrap_or(&shifted);
+        let blanks = tail.chars().count() - kept.chars().count();
+        (format!("{head}\n{shifted}"), blanks)
+    }
+
+    /// Delete the `count` blanks a `]p` left behind the text it put.
+    pub(super) fn delete_blanks_after_put(&mut self, line: usize, col: usize, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let blanks = self.get_range_text(line, col, line, col + count - 1);
+        self.begin_change();
+        self.record_change(
+            Change::delete(line, col, blanks).with_mark_effect(MarkEffect::Charwise),
+        );
+        let buffer_idx = self.current_buffer_idx;
+        self.buffers[buffer_idx].delete_range(line, col, line, col + count);
+        self.undo_stack.end_undo_group();
     }
 
     /// `text` shifted to the indent that `line` starts with.

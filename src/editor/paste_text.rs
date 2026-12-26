@@ -10,7 +10,7 @@
 //! last pasted character, or at the start of the line after the paste when
 //! the text ends in a newline.
 
-use super::{Change, Editor, MarkEffect, Mode};
+use super::{Change, Editor, MarkEffect, Mode, Typed};
 use crate::commands::PendingDigraph;
 use crate::explorer::ExplorerAction;
 
@@ -86,26 +86,25 @@ impl Editor {
                     return;
                 }
                 self.completion.hide();
-                self.insert_text_at_cursor(text);
+                self.type_in_insert(Typed::Paste(text.to_string()));
                 self.dot_repeat.record_paste(text);
             }
             Mode::Replace => {
                 if self.reject_read_only_edit() {
                     return;
                 }
-                for ch in text.chars() {
-                    self.replace_mode_char(ch);
-                }
+                self.type_in_insert(Typed::Paste(text.to_string()));
                 self.dot_repeat.record_paste(text);
             }
             Mode::Command => {
                 self.command_line.pending_register = false;
-                self.command_line.pending_literal = false;
+                self.command_line.pending_literal = None;
                 self.command_line.pending_digraph = PendingDigraph::None;
                 self.command_line.insert_text(&prompt_line(text));
             }
             Mode::Search => {
                 self.search.pending_register = false;
+                self.search.pending_literal = None;
                 self.search.insert_text(&prompt_line(text));
                 self.update_incremental_search();
             }
@@ -156,9 +155,7 @@ impl Editor {
         }
 
         // After insert-mode <C-o> the paste was the one Normal command.
-        if self.pending_insert_normal_once {
-            self.finish_insert_normal_once();
-        }
+        self.finish_one_command();
     }
 
     /// Neovim's cursor after a paste put at `line`, `col`: on the last pasted

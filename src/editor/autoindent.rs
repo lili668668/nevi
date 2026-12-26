@@ -56,6 +56,7 @@ impl Editor {
         self.begin_change();
         self.undo_stack
             .anchor_first_change_at(before.line, before.col);
+        let had_lines = !self.buffer().is_empty();
         self.record_change(Change::new(
             start_line,
             0,
@@ -63,8 +64,10 @@ impl Editor {
             replacement.clone(),
         ));
         self.buffers[self.current_buffer_idx].apply_change(start_line, 0, &text, &replacement);
-        self.registers
-            .delete(register, RegisterContent::Lines(text), false);
+        if had_lines {
+            self.registers
+                .delete(register, RegisterContent::Lines(text), false);
+        }
 
         self.enter_insert_mode_at_change(start_line, indent.chars().count());
         self.note_autoindent();
@@ -86,11 +89,6 @@ impl Editor {
     /// Nothing was typed since the last automatic indent.
     pub(super) fn has_unused_autoindent(&self) -> bool {
         self.unused_autoindent == Some(self.current_autoindent_state())
-    }
-
-    /// The cursor moved along the line, after which Vim keeps the indent.
-    pub(crate) fn keep_autoindent(&mut self) {
-        self.unused_autoindent = None;
     }
 
     /// Insert mode ends: an unused indent goes.
@@ -125,21 +123,6 @@ impl Editor {
         }
         self.record_change(Change::delete(line, 0, blanks.clone()));
         self.buffers[self.current_buffer_idx].apply_change(line, 0, &blanks, "");
-        self.forget_inserted_indent(&blanks, line < self.cursor.line);
         true
-    }
-
-    /// The indent was part of the text this insert repeats for a count: take
-    /// it out, from the end or from before the last line break.
-    fn forget_inserted_indent(&mut self, blanks: &str, before_line_break: bool) {
-        let text = &mut self.current_inserted_text;
-        let end = if before_line_break {
-            text.rfind('\n').unwrap_or(0)
-        } else {
-            text.len()
-        };
-        if text[..end].ends_with(blanks) {
-            text.replace_range(end - blanks.len()..end, "");
-        }
     }
 }

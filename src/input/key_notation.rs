@@ -7,6 +7,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+const CONTROL_SHIFT: KeyModifiers = KeyModifiers::CONTROL.union(KeyModifiers::SHIFT);
+
 /// Parse a vim-notation key string (`ciw<Esc><C-r>`) into key events.
 pub fn parse_key_sequence(input: &str) -> Result<Vec<KeyEvent>, String> {
     let mut keys = Vec::new();
@@ -50,6 +52,15 @@ fn parse_key_token(token: &str) -> Result<KeyEvent, String> {
         "down" => Ok(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
         "s-up" | "shift-up" => Ok(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
         "s-down" | "shift-down" => Ok(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT)),
+        "s-left" => Ok(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT)),
+        "s-right" => Ok(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT)),
+        "c-left" => Ok(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL)),
+        "c-right" => Ok(KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL)),
+        "c-s-left" => Ok(KeyEvent::new(KeyCode::Left, CONTROL_SHIFT)),
+        "c-s-right" => Ok(KeyEvent::new(KeyCode::Right, CONTROL_SHIFT)),
+        "c-home" => Ok(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL)),
+        "c-end" => Ok(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL)),
+        "c-space" => Ok(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL)),
         "del" | "delete" => Ok(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE)),
         "home" => Ok(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE)),
         "insert" => Ok(KeyEvent::new(KeyCode::Insert, KeyModifiers::NONE)),
@@ -94,6 +105,9 @@ fn encode_key_event(key: &KeyEvent) -> Result<String, String> {
     match key.code {
         KeyCode::Char(ch) => {
             if key.modifiers.contains(KeyModifiers::CONTROL) {
+                if ch == ' ' {
+                    return Ok("<C-Space>".to_string());
+                }
                 // Parsing lowercases the token, so normalize here for roundtrips.
                 return Ok(format!("<C-{}>", ch.to_ascii_lowercase()));
             }
@@ -112,6 +126,14 @@ fn encode_key_event(key: &KeyEvent) -> Result<String, String> {
         }
         KeyCode::Up if key.modifiers == KeyModifiers::SHIFT => Ok("<S-Up>".to_string()),
         KeyCode::Down if key.modifiers == KeyModifiers::SHIFT => Ok("<S-Down>".to_string()),
+        KeyCode::Left if key.modifiers == KeyModifiers::SHIFT => Ok("<S-Left>".to_string()),
+        KeyCode::Right if key.modifiers == KeyModifiers::SHIFT => Ok("<S-Right>".to_string()),
+        KeyCode::Left if key.modifiers == KeyModifiers::CONTROL => Ok("<C-Left>".to_string()),
+        KeyCode::Right if key.modifiers == KeyModifiers::CONTROL => Ok("<C-Right>".to_string()),
+        KeyCode::Left if key.modifiers == CONTROL_SHIFT => Ok("<C-S-Left>".to_string()),
+        KeyCode::Right if key.modifiers == CONTROL_SHIFT => Ok("<C-S-Right>".to_string()),
+        KeyCode::Home if key.modifiers == KeyModifiers::CONTROL => Ok("<C-Home>".to_string()),
+        KeyCode::End if key.modifiers == KeyModifiers::CONTROL => Ok("<C-End>".to_string()),
         code => {
             if key.modifiers != KeyModifiers::NONE {
                 return Err(format!(
@@ -155,7 +177,8 @@ mod tests {
             "<C-r><C-d>",
             "<CR><Tab><BS><Esc>",
             "<Left><Right><Up><Down>",
-            "<S-Up><S-Down>",
+            "<S-Up><S-Down><S-Left><S-Right>",
+            "<C-Left><C-Right><C-S-Left><C-S-Right><C-Home><C-End><C-Space>",
             "<Del><Home><End><PageUp><PageDown>",
             "i<lt>div><CR><Esc>",
             "f x",
