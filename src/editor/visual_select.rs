@@ -65,6 +65,7 @@ impl Editor {
         self.last_visual_selection = Some(selection);
         if self.mode.is_visual() {
             self.mode = Mode::Normal;
+            self.select_after_command = false;
             self.clamp_cursor();
         }
         self.render_damage.mark_full();

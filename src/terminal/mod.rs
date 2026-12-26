@@ -21,6 +21,7 @@ mod interrupt;
 mod lsp_pickers;
 mod mouse_press;
 mod save_commands;
+mod select_keys;
 mod session;
 mod typing_keys;
 mod visual_keys;
@@ -3829,6 +3830,7 @@ impl Terminal {
         // state — no git2, LSP, or filesystem calls on this path.
         let ctx = crate::statusline::StatusContext {
             mode: editor.mode,
+            select: editor.is_select_mode(),
             live_grep: editor.finder.mode == crate::finder::FinderMode::Grep,
             one_command: editor.insert_restart.map(|restart| restart.label()),
             pending: &pending,
@@ -7068,8 +7070,15 @@ impl ContentRowDamageCandidate {
 pub fn handle_key(editor: &mut Editor, key: KeyEvent) {
     let was_visual = editor.mode.is_visual();
     let one_command = editor.insert_restart.is_some();
+    let one_visual_command = editor.select_after_command;
     editor.cancel_mouse_drag();
     handle_key_inner(editor, key);
+    if one_visual_command
+        && !editor.input_state.has_pending_sequence()
+        && editor.pending_expression_register.is_none()
+    {
+        editor.resume_select_mode();
+    }
     if one_command {
         settle_one_command(editor);
     }
@@ -7248,7 +7257,9 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
         Mode::Replace => handle_replace_mode(editor, key),
         Mode::Command => handle_command_mode(editor, key),
         Mode::Search => handle_search_mode(editor, key),
-        Mode::Visual | Mode::VisualLine | Mode::VisualBlock => handle_visual_mode(editor, key),
+        Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
+            handle_visual_or_select_mode(editor, key);
+        }
         Mode::Finder => handle_finder_mode(editor, key),
         Mode::Explorer => handle_explorer_mode(editor, key),
         Mode::RenamePrompt => handle_rename_prompt_mode(editor, key),
@@ -7294,7 +7305,9 @@ fn settle_one_command(editor: &mut Editor) {
 /// for that very key (`fq`, `rq`) or Visual mode maps it.
 fn q_stops_recording(editor: &Editor, key: KeyEvent) -> bool {
     let command_mode = editor.mode == Mode::Normal
-        || editor.mode.is_visual() && editor.keymap.get_visual_mapping(key).is_none();
+        || editor.mode.is_visual()
+            && !editor.is_select_mode()
+            && editor.keymap.get_visual_mapping(key).is_none();
     command_mode
         && editor.substitute_confirm.is_none()
         && editor.leader_sequence.is_none()
@@ -7981,6 +7994,10 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
 
         KeyAction::EnterVisualBlock(Some(count)) => {
             editor.enter_counted_visual_mode(Mode::VisualBlock, count);
+        }
+
+        KeyAction::EnterSelect(mode, count) => {
+            editor.start_select_mode(mode, count);
         }
 
         KeyAction::EnterReplace(count) => {
@@ -9232,6 +9249,14 @@ fn handle_search_mode(editor: &mut Editor, key: KeyEvent) {
     }
 }
 
+fn handle_visual_or_select_mode(editor: &mut Editor, key: KeyEvent) {
+    if editor.visual.select {
+        select_keys::handle_select_key(editor, key);
+    } else {
+        handle_visual_mode(editor, key);
+    }
+}
+
 fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     use crate::input::Motion;
 
@@ -9343,6 +9368,10 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     let explicit_count = typed_count.map(|count| count.min(max_count));
     let count = explicit_count.unwrap_or(1);
 
+    if visual_keys::handle_cursor_key(editor, key, explicit_count) {
+        return;
+    }
+
     if let Some(area) = OperatedArea::of_key(key) {
         editor.remember_operated_area(area);
     }
@@ -9370,6 +9399,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
                 editor.leave_visual_mode();
             } else {
                 editor.mode = Mode::Visual;
+                editor.visual.select = false;
             }
         }
         (KeyModifiers::SHIFT, KeyCode::Char('V')) => {
@@ -9377,13 +9407,15 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
                 editor.leave_visual_mode();
             } else {
                 editor.mode = Mode::VisualLine;
+                editor.visual.select = false;
             }
         }
-        (KeyModifiers::CONTROL, KeyCode::Char('v')) => {
+        (KeyModifiers::CONTROL, KeyCode::Char('v' | 'q')) => {
             if editor.mode == Mode::VisualBlock {
                 editor.leave_visual_mode();
             } else {
                 editor.mode = Mode::VisualBlock;
+                editor.visual.select = false;
             }
         }
 
@@ -9621,7 +9653,7 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
             editor.scroll_pane_viewport(editor.active_pane_idx(), -(count as isize));
         }
 
-        (KeyModifiers::CONTROL, KeyCode::Char('g')) => {}
+        (KeyModifiers::CONTROL, KeyCode::Char('g')) => editor.toggle_select_mode(),
         (KeyModifiers::CONTROL, KeyCode::Char('a')) => {
             let amount = signed_count(typed_count.unwrap_or(1));
             editor.add_to_selected_numbers(amount, false);
@@ -9685,7 +9717,7 @@ fn execute_visual_keymap_action(editor: &mut Editor, action: &LeaderAction) {
                 }
                 match editor.mode {
                     Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
-                        handle_visual_mode(editor, *key);
+                        handle_visual_or_select_mode(editor, *key);
                     }
                     Mode::Search if editor.selection_mode().is_visual() => {
                         handle_search_mode(editor, *key);
@@ -11455,6 +11487,7 @@ mod tests {
     mod replay;
     mod screen_columns;
     mod search;
+    mod select_mode;
     mod set_options;
     mod shutdown;
     mod side_scroll;

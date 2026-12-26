@@ -1812,6 +1812,61 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
             test_id: "k_opens_the_page_in_a_read_only_split",
         },
     },
+    vim_oracle(
+        "gh",
+        "Start Select mode",
+        "gh starts characterwise select mode",
+    ),
+    vim_oracle(
+        "gH",
+        "Start linewise Select mode",
+        "gH starts linewise select mode",
+    ),
+    vim_oracle(
+        "g<C-h>",
+        "Start blockwise Select mode",
+        "g ctrl-h starts blockwise select mode",
+    ),
+    visual_oracle(
+        "<C-g>",
+        "Switch between Visual and Select mode",
+        "ctrl-g turns visual mode into select mode",
+    ),
+    visual_oracle(
+        "gh",
+        "Switch to Select mode, or end the selection",
+        "gh in characterwise visual mode ends it",
+    ),
+    visual_oracle(
+        "gH",
+        "Switch to linewise Select mode",
+        "gH in characterwise visual mode selects lines",
+    ),
+    visual_oracle(
+        "g<C-h>",
+        "Switch to blockwise Select mode",
+        "g ctrl-h in visual mode selects a block",
+    ),
+    visual_oracle(
+        "<C-n>",
+        "Extend the selection down, same as j",
+        "ctrl-n in visual mode moves down",
+    ),
+    visual_oracle(
+        "<C-p>",
+        "Extend the selection up, same as k",
+        "ctrl-p in visual mode moves up",
+    ),
+    visual_oracle(
+        "<C-m>",
+        "Extend the selection to the next line",
+        "ctrl-m in visual mode moves to the next line",
+    ),
+    visual_oracle(
+        "<C-q>",
+        "Same as CTRL-V",
+        "ctrl-q in visual mode turns the selection into a block",
+    ),
 ];
 
 const fn vim_oracle(

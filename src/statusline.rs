@@ -33,6 +33,8 @@ pub struct StatusLineContent {
 /// Render-reads-cache-only rule: callers must not compute git/LSP data here.
 pub struct StatusContext<'a> {
     pub mode: Mode,
+    /// The Visual mode is a Select mode (`:h Select-mode`).
+    pub select: bool,
     /// The finder is open in live-grep mode; the badge reads GREP, not FINDER.
     pub live_grep: bool,
     /// "(INSERT)" or "(REPLACE)" while the one command after `i_CTRL-O` runs.
@@ -118,6 +120,9 @@ fn mode_label(ctx: &StatusContext) -> Cow<'static, str> {
     let label = match ctx.mode {
         Mode::Command => "NORMAL",
         Mode::Finder if ctx.live_grep => "GREP",
+        Mode::Visual if ctx.select => "SELECT",
+        Mode::VisualLine if ctx.select => "S-LINE",
+        Mode::VisualBlock if ctx.select => "S-BLOCK",
         mode => mode.as_str(),
     };
     match ctx.one_command {
@@ -390,6 +395,7 @@ mod tests {
     fn ctx_base<'a>() -> StatusContext<'a> {
         StatusContext {
             mode: Mode::Normal,
+            select: false,
             live_grep: false,
             one_command: None,
             pending: "",
@@ -430,6 +436,23 @@ mod tests {
         assert_eq!(mode_label(&ctx), "(INSERT) VISUAL");
         ctx.mode = Mode::Insert;
         assert_eq!(mode_label(&ctx), "INSERT");
+    }
+
+    #[test]
+    fn select_mode_has_its_own_labels() {
+        let mut ctx = ctx_base();
+        ctx.select = true;
+        for (mode, label) in [
+            (Mode::Visual, "SELECT"),
+            (Mode::VisualLine, "S-LINE"),
+            (Mode::VisualBlock, "S-BLOCK"),
+        ] {
+            ctx.mode = mode;
+            assert_eq!(mode_label(&ctx), label);
+        }
+        ctx.mode = Mode::Visual;
+        ctx.one_command = Some("(INSERT)");
+        assert_eq!(mode_label(&ctx), "(INSERT) SELECT");
     }
 
     #[test]

@@ -135,6 +135,9 @@ here, including ex commands.
 The keys in `to` are the built-in ones: other `[[keymap.normal]]` and
 `[[keymap.visual]]` mappings are not applied to them, like Vim's `noremap`. So
 `from = "n"`, `to = "nzz"` is safe. Leader shortcuts still work inside `to`.
+In [Select mode](KEYBINDINGS.md#select-mode) a visual-mode mapping applies only
+to a key that types nothing: a character or `Enter` replaces the selection
+instead.
 
 ```toml
 [[keymap.normal]]

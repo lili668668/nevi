@@ -545,3 +545,32 @@ fn a_drag_keeps_the_text_typed_before_it_as_the_last_change() {
     assert_eq!(editor.mode, Mode::Normal);
     assert_eq!(editor.buffer().content(), "abalpha beta\nabsecond line\n");
 }
+
+#[test]
+fn a_click_ends_select_mode() {
+    let mut editor = editor("alpha beta gamma\nsecond line\n");
+    key(&mut editor, KeyCode::Char('g'));
+    key(&mut editor, KeyCode::Char('h'));
+    assert!(editor.is_select_mode());
+
+    press(&mut editor, 3, 1);
+    release(&mut editor, 3, 1);
+
+    assert_eq!(editor.mode, Mode::Normal);
+    assert!(!editor.is_select_mode());
+    assert_eq!((editor.cursor.line, editor.cursor.col), (1, 3));
+}
+
+#[test]
+fn a_drag_from_select_mode_selects_in_visual_mode() {
+    let mut editor = editor("alpha beta gamma\nsecond line\n");
+    key(&mut editor, KeyCode::Char('g'));
+    key(&mut editor, KeyCode::Char('h'));
+
+    press(&mut editor, 1, 0);
+    drag(&mut editor, 8, 0);
+    release(&mut editor, 8, 0);
+
+    assert!(!editor.is_select_mode());
+    assert_eq!(selected_text(&editor), "lpha bet");
+}

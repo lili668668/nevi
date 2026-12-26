@@ -184,6 +184,18 @@ impl DotRepeat {
         }
     }
 
+    /// What Select mode did to `extent` is redone as these keys, `c` and what
+    /// was typed or `x` (:h Select-mode).
+    pub(crate) fn redo_over_selection(&mut self, extent: VisualExtent, keys: &[KeyEvent]) {
+        if !self.replaying {
+            self.redo_as_typed(keys);
+            self.candidate_visual = Some(VisualRepeat {
+                extent,
+                redo: VisualRedo::Keys,
+            });
+        }
+    }
+
     /// The operator takes whole lines whatever was selected, and Vim redoes
     /// it on lines, which leaves the column alone.
     pub fn redo_linewise(&mut self) {

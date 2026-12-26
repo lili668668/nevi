@@ -43,6 +43,39 @@ pub(super) fn handle_replace_argument(editor: &mut Editor, key: KeyEvent) {
     }
 }
 
+/// The shifted and control cursor keys and `CTRL-N`, `CTRL-P` and `CTRL-M`,
+/// which are motions in Visual and Select mode (:h visual-index).
+pub(super) fn handle_cursor_key(editor: &mut Editor, key: KeyEvent, count: Option<usize>) -> bool {
+    if key.modifiers.contains(KeyModifiers::ALT) {
+        return false;
+    }
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+    let times = count.unwrap_or(1);
+    match key.code {
+        KeyCode::Right if shift || control => editor.apply_motion(Motion::BigWordForward, times),
+        KeyCode::Left if shift || control => editor.apply_motion(Motion::BigWordBackward, times),
+        KeyCode::Home if control => editor.apply_motion(Motion::GotoLine(times), 1),
+        KeyCode::End if control => {
+            editor.apply_motion(count.map_or(Motion::FileEnd, Motion::GotoLine), 1);
+            editor.apply_motion(Motion::LineEnd, 1);
+        }
+        KeyCode::Home if shift => editor.apply_motion(Motion::LineStart, 1),
+        KeyCode::End if shift => editor.apply_motion(Motion::LineEnd, times),
+        KeyCode::PageUp if shift => editor.apply_page_motion(Motion::PageUp, count),
+        KeyCode::PageDown if shift => editor.apply_page_motion(Motion::PageDown, count),
+        KeyCode::Char('n') if control => editor.apply_motion(Motion::Down, times),
+        KeyCode::Char('p') if control => editor.apply_motion(Motion::Up, times),
+        KeyCode::Char('m') if control => {
+            editor.input_state.count = count;
+            let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+            handle_parsed_key(editor, enter);
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// Keys Visual mode hands to Normal mode's parser.
 pub(super) fn is_parsed_key(key: KeyEvent) -> bool {
     match key.code {
@@ -126,6 +159,7 @@ pub(super) fn handle_parsed_key(editor: &mut Editor, key: KeyEvent) {
             editor.join_visual(false);
         }
         KeyAction::ReselectVisual => editor.swap_visual_selection(),
+        KeyAction::EnterSelect(mode, _) => editor.switch_to_select_mode(mode),
         KeyAction::PasteAfterMove(_)
         | KeyAction::PasteBeforeMove(_)
         | KeyAction::PasteAfterAdjustIndent(_)

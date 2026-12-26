@@ -7,6 +7,7 @@ pub(crate) mod replace_argument;
 
 pub use motion::{Motion, apply_motion};
 
+use crate::editor::Mode;
 use char_argument::{find_target, is_control_of};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use replace_argument::{ReplaceArgument, ReplaceReader};
@@ -106,6 +107,8 @@ pub struct InputState {
     pub pending_visual_surround: bool,
     /// Pending visual replace (r waiting for the replacement char)
     pub pending_visual_replace: bool,
+    /// `CTRL-R` in Select mode waiting for the register name
+    pub pending_select_register: bool,
     /// Pending set mark (m waiting for mark name)
     pub pending_set_mark: bool,
     /// Pending goto mark line (' waiting for mark name)
@@ -355,6 +358,8 @@ pub enum KeyAction {
     EnterVisualLine(Option<usize>),
     /// Enter visual block mode
     EnterVisualBlock(Option<usize>),
+    /// `gh`, `gH` and `g CTRL-H`: start Select mode, of this Visual kind.
+    EnterSelect(Mode, Option<usize>),
     /// Enter replace mode with the normal-mode numeric prefix.
     EnterReplace(usize),
     /// Cancel pending Normal-mode input, or show exit guidance when idle.
@@ -541,6 +546,7 @@ impl InputState {
             || self.surround_add_line
             || self.pending_visual_surround
             || self.pending_visual_replace
+            || self.pending_select_register
             || self.pending_set_mark
             || self.pending_goto_mark_line
             || self.pending_goto_mark_exact
@@ -573,6 +579,7 @@ impl InputState {
             || self.surround_add_line
             || self.pending_visual_surround
             || self.pending_visual_replace
+            || self.pending_select_register
     }
 
     /// Reset input state (preserves last_find_char for ; and , repeats)
@@ -596,6 +603,7 @@ impl InputState {
         self.surround_add_line = false;
         self.pending_visual_surround = false;
         self.pending_visual_replace = false;
+        self.pending_select_register = false;
         self.pending_set_mark = false;
         self.pending_goto_mark_line = false;
         self.pending_goto_mark_exact = false;
@@ -1585,6 +1593,18 @@ impl InputState {
         }
     }
 
+    /// Select mode, which an operator cannot be followed by.
+    fn enter_select(&mut self, mode: Mode) -> KeyAction {
+        let count = self.count;
+        let after_operator = self.pending_operator.is_some();
+        self.reset();
+        if after_operator {
+            KeyAction::Unknown
+        } else {
+            KeyAction::EnterSelect(mode, count)
+        }
+    }
+
     /// `g` and an operator key. The same one again, as in `gUgU`, takes lines.
     fn g_operator(&mut self, operator: Operator) -> KeyAction {
         match self.pending_operator {
@@ -1743,6 +1763,10 @@ impl InputState {
             ('g', KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('?')) => {
                 self.g_operator(Operator::Case(CaseOperator::Rot13))
             }
+            ('g', KeyModifiers::NONE, KeyCode::Char('h')) => self.enter_select(Mode::Visual),
+            ('g', KeyModifiers::SHIFT, KeyCode::Char('H')) => self.enter_select(Mode::VisualLine),
+            ('g', KeyModifiers::CONTROL, KeyCode::Char('h'))
+            | ('g', KeyModifiers::NONE, KeyCode::Backspace) => self.enter_select(Mode::VisualBlock),
             // gv - reselect last visual selection
             ('g', KeyModifiers::NONE, KeyCode::Char('v')) => {
                 self.reset();

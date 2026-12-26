@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **573 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **76 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **419 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 367 verified against real Neovim (v0.11.3) by the Vim oracle
+- **584 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **76 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **430 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 378 verified against real Neovim (v0.11.3) by the Vim oracle
   - 51 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **4597 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55)
+- **4734 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), comments (25), kept-column (42), jumps (45), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), side-scroll (36), indent (45), insert-entry (22), linewise-operators (67), marks (45), mark-adjust (89), motion-boundaries (183), numbers (41), open-line (20), playback (151), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137)
 - **0 tracked coverage gaps**
-- **351 of 630 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **370 of 649 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -403,6 +403,17 @@ claim protection.
 | `<End>` | Extend to the end of the line, same as $ | `End takes the line break` |
 | `<C-e>` | Scroll the view down, keeping the selection | `CTRL-E takes a count` |
 | `<C-y>` | Scroll the view up, keeping the selection | `CTRL-Y near the end pushes the cursor` |
+| `gh` | Start Select mode | `gh starts characterwise select mode` |
+| `gH` | Start linewise Select mode | `gH starts linewise select mode` |
+| `g<C-h>` | Start blockwise Select mode | `g ctrl-h starts blockwise select mode` |
+| `<C-g>` | Switch between Visual and Select mode | `ctrl-g turns visual mode into select mode` |
+| `gh` | Switch to Select mode, or end the selection | `gh in characterwise visual mode ends it` |
+| `gH` | Switch to linewise Select mode | `gH in characterwise visual mode selects lines` |
+| `g<C-h>` | Switch to blockwise Select mode | `g ctrl-h in visual mode selects a block` |
+| `<C-n>` | Extend the selection down, same as j | `ctrl-n in visual mode moves down` |
+| `<C-p>` | Extend the selection up, same as k | `ctrl-p in visual mode moves up` |
+| `<C-m>` | Extend the selection to the next line | `ctrl-m in visual mode moves to the next line` |
+| `<C-q>` | Same as CTRL-V | `ctrl-q in visual mode turns the selection into a block` |
 
 ## Protected by Nevi regression tests
 
@@ -535,6 +546,7 @@ rows may already be covered compositionally.)
 | `PageUp` / `Shift+Up` | Scroll a page up and continue replacing; a move starts a new undo step |
 | `'{mark}` / `` `{mark} `` | Extend the selection to a mark; a mark in another file ends Visual mode first |
 | `Home` / `End` | Same as `0` / `$` |
+| `Shift+Home` / `Shift+End` | Same as `Home` / `End` |
 | `"{register}` | Use that register for the next `d`, `x`, `c`, `s`, `y` or `p`, or their uppercase forms; any other command drops it |
 | `g Ctrl+a` / `g Ctrl+x` | The same, but each line with a number changes by one step more than the one before (1, 2, 3) |
 | `Del` | Delete selection; after a count it drops the last digit |
@@ -543,6 +555,7 @@ rows may already be covered compositionally.)
 | `gc` | Toggle comment on selection |
 | `S{char}` | Surround selection with character |
 | `Ctrl+w {key}` | Window commands. Moving to a window on the same buffer keeps the selection; splitting, closing, or reaching another buffer ends Visual mode |
+| `Ctrl+r {register}` | Put the text that typing or deleting removes into that register. The choice stays for later selections, as in Neovim |
 | `` i` `` / `` a` `` | Inner/around backticks |
 | `"+` | System clipboard |
 | `"*` | Selection clipboard (same as `+` on macOS) |
@@ -633,7 +646,6 @@ rows may already be covered compositionally.)
 | `<leader>2` | Jump to harpoon slot 2 |
 | `<leader>3` | Jump to harpoon slot 3 |
 | `<leader>4` | Jump to harpoon slot 4 |
-| `Ctrl+k` / `Ctrl+p` / `Up` | Move to previous result |
 | `PageUp` | Move up a page of results |
 | `PageDown` | Move down a page of results |
 | `g` | Go to first result |
@@ -654,7 +666,6 @@ rows may already be covered compositionally.)
 | `Alt+r` | Toggle command history window |
 | `Tab` | Accept the selected completion: a command name, or an option name after `:set` |
 | `Shift+Tab` | Accept previous completion |
-| `Ctrl+n` / `Ctrl+p` | Select next / previous popup item |
 | `:s/{pattern}/{replacement}/[flags] [count]` | Substitute in the current line, or in a range |
 | `:%s/{pattern}/{replacement}/[flags]` | Substitute in the entire file |
 | `:s [flags] [count]` / `:&` | Repeat the last substitute, without its flags |

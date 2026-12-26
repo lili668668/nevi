@@ -52,6 +52,7 @@ mod replace;
 #[cfg(test)]
 pub(crate) mod save_test_support;
 mod search;
+mod select;
 pub(crate) mod set_options;
 mod shift;
 mod side_scroll;
@@ -326,6 +327,8 @@ pub struct VisualSelection {
     /// Anchor position (where selection started)
     pub anchor_line: usize,
     pub anchor_col: usize,
+    /// Select mode: typed text replaces the selection.
+    pub select: bool,
 }
 
 /// Stores the last visual selection for gv command
@@ -363,6 +366,7 @@ impl VisualSelection {
         Self {
             anchor_line: line,
             anchor_col: col,
+            select: false,
         }
     }
 
@@ -1177,6 +1181,10 @@ pub struct Editor {
     redone_lines_col: Option<usize>,
     /// The size of the last Visual area an operator took, for `{count}v`.
     operated_area: Option<VisualExtent>,
+    /// `CTRL-O` in Select mode: it comes back after the command.
+    pub(crate) select_after_command: bool,
+    /// The register `CTRL-R` chose in Select mode.
+    select_register: Option<char>,
     /// What runs `man` for `{Visual}K`.
     pub(crate) man_program: crate::man_page::ManProgram,
     /// Macro recording and playback state
@@ -1814,6 +1822,8 @@ impl Editor {
             redone_block: None,
             redone_lines_col: None,
             operated_area: None,
+            select_after_command: false,
+            select_register: None,
             man_program: crate::man_page::run_man,
             macros: MacroState::new(),
             dot_repeat: crate::dot_repeat::DotRepeat::default(),
@@ -7085,6 +7095,7 @@ impl Editor {
         self.input_state.pending_find_char = None;
         self.input_state.forget_register();
         self.mode = Mode::Normal;
+        self.select_after_command = false;
         self.expire_curswant();
         self.redone_block = None;
         self.redone_lines_col = None;

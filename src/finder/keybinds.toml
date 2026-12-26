@@ -1632,6 +1632,27 @@ vim_default = true
 locked = true
 
 [[normal.mode]]
+key = "gh"
+action = "enter_select_mode"
+desc = "Start Select mode, where typed text replaces the selection"
+status = "implemented"
+vim_default = true
+
+[[normal.mode]]
+key = "gH"
+action = "enter_select_line"
+desc = "Start linewise Select mode"
+status = "implemented"
+vim_default = true
+
+[[normal.mode]]
+key = "g<C-h>"
+action = "enter_select_block"
+desc = "Start blockwise Select mode"
+status = "implemented"
+vim_default = true
+
+[[normal.mode]]
 key = "R"
 action = "enter_replace"
 desc = "Replace mode; a count repeats straight-line input"
@@ -2156,6 +2177,83 @@ vim_default = false
 # ============================================================================
 # VISUAL MODE
 # ============================================================================
+
+[[visual.movement]]
+key = "<C-n>"
+action = "move_down"
+desc = "Extend selection down, same as j"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-p>"
+action = "move_up"
+desc = "Extend selection up, same as k"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-m>"
+action = "next_line_first_non_blank"
+desc = "Extend selection to first non-blank of next line"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<S-Right>"
+action = "word_forward_big"
+desc = "Extend selection to the next WORD, same as W"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-Right>"
+action = "word_forward_big"
+desc = "Extend selection to the next WORD, same as W"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<S-Left>"
+action = "word_backward_big"
+desc = "Extend selection back a WORD, same as B"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-Left>"
+action = "word_backward_big"
+desc = "Extend selection back a WORD, same as B"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<S-Home>"
+action = "line_start"
+desc = "Extend selection to the start of the line, same as 0"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<S-End>"
+action = "line_end"
+desc = "Extend selection to the end of the line, same as $"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-Home>"
+action = "goto_first_line"
+desc = "Extend selection to the first line, same as gg"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
+key = "<C-End>"
+action = "goto_file_end"
+desc = "Extend selection to the end of the last line"
+status = "implemented"
+vim_default = true
 
 [[visual.movement]]
 key = "$"
@@ -2686,6 +2784,41 @@ vim_default = true
 key = "\"{reg}"
 action = "use_register"
 desc = "Use a register for the next Visual operator"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "<C-g>"
+action = "toggle_select_mode"
+desc = "Switch between Visual and Select mode"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "gh"
+action = "select_characterwise"
+desc = "Switch to Select mode, or end a characterwise selection"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "gH"
+action = "select_linewise"
+desc = "Switch to linewise Select mode"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "g<C-h>"
+action = "select_blockwise"
+desc = "Switch to blockwise Select mode"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
+key = "<C-q>"
+action = "visual_block"
+desc = "Same as CTRL-V: a block selection"
 status = "implemented"
 vim_default = true
 

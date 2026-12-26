@@ -35,6 +35,7 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 - [Insert Mode](#insert-mode)
 - [Replace Mode](#replace-mode)
 - [Visual Mode](#visual-mode)
+- [Select Mode](#select-mode)
 - [Text Objects](#text-objects)
 - [Registers](#registers)
 - [LSP](#lsp)
@@ -627,6 +628,7 @@ The Insert mode keys work here too; what they type replaces characters.
 | `V` | Enter line-wise visual mode |
 | `Ctrl+v` | Enter block visual mode |
 | `{n}v` / `{n}V` / `{n}Ctrl+v` | Select an area n times the size of the last one an operator took, of the same kind; with none yet, n characters or lines |
+| `gh` / `gH` / `g Ctrl+h` | Start characterwise / linewise / blockwise [Select mode](#select-mode) |
 
 **While in Visual Mode:**
 
@@ -666,6 +668,16 @@ The Insert mode keys work here too; what they type replaces characters.
 | `zh` / `zl` / `zH` / `zL` / `zs` / `ze` | Scroll the view sideways (wrap off) |
 | `Ctrl+e` / `Ctrl+y` | Scroll the view down / up by a count of lines; the selection end moves only when it would leave the view |
 | `Home` / `End` | Same as `0` / `$` |
+| `Ctrl+n` / `Ctrl+p` | Same as `j` / `k` |
+| `Ctrl+m` | Same as `Enter`; a terminal without enhanced keyboard support sends it as `Enter` |
+| `Shift+Right` / `Ctrl+Right` | Same as `W` |
+| `Shift+Left` / `Ctrl+Left` | Same as `B` |
+| `Shift+Home` / `Shift+End` | Same as `Home` / `End` |
+| `Ctrl+Home` | Same as `gg` |
+| `Ctrl+End` | Extend the selection to the end of the last line |
+| `Ctrl+q` | Same as `Ctrl+v` |
+| `Ctrl+g` | Switch to [Select mode](#select-mode) of the same kind, and back |
+| `gh` / `gH` / `g Ctrl+h` | Switch to characterwise / linewise / blockwise [Select mode](#select-mode); the one of the current kind ends the selection |
 | `"{register}` | Use that register for the next `d`, `x`, `c`, `s`, `y` or `p`, or their uppercase forms; any other command drops it |
 | `d` | Delete selection |
 | `D` | Delete selected lines (or from block left edge to line end in block mode) |
@@ -717,6 +729,31 @@ Any other key after `g`, `z`, `Z`, `[`, `]` or another two-key prefix does nothi
 `K` on a selection runs `man` for the selected text and shows the page in a read-only window below, as Neovim's default `keywordprg` (`:Man`) does. `printf`, `printf(3)` and, with a count, `3K` on `printf` are understood; blanks around the text are ignored, and blanks inside it become `_` if the text is no page name as it stands. Text on several lines, text starting with `-` and names holding `/`, `\`, `$`, a backtick or `"` are refused. Normal mode `K` stays [hover](#lsp).
 
 The window is named like `man://printf(1)`. `q` or `:q` closes it and the page goes with it; it cannot be edited or saved. A second `K`, also on a word in the page, shows the new page in the same window. Nevi waits up to 10 seconds for `man`, and `Ctrl+C` stops it. Where no `man` program is installed, such as on Windows, `K` says so.
+
+---
+
+## Select Mode
+
+A selection that typed text replaces, as in Vim (`:h Select-mode`). The status line shows `SELECT`, `S-LINE` or `S-BLOCK`.
+
+| Key | Action |
+|-----|--------|
+| `gh` / `gH` / `g Ctrl+h` | Start characterwise / linewise / blockwise Select mode from Normal mode; a count works as for `v`, `V` and `Ctrl+v` |
+| A character or `Enter` (also `Ctrl+j`, `Ctrl+m`) | Delete the selection, start Insert mode and type it. A block gets the text on every line, as with `c` |
+| `Backspace` / `Ctrl+h` / `Del` | Delete the selection and return to Normal mode |
+| Arrows, `Home`, `End`, `PageUp`, `PageDown`, with or without `Shift` and `Ctrl` | Extend the selection, as in Visual mode |
+| `Ctrl+n` / `Ctrl+p` | Extend the selection down / up |
+| `Ctrl+d` / `Ctrl+u` / `Ctrl+f` / `Ctrl+b` / `Ctrl+e` / `Ctrl+y` | As in Visual mode |
+| `Ctrl+g` | Switch to Visual mode |
+| `Ctrl+o` | Run one Visual mode command, then come back to Select mode |
+| `Ctrl+r {register}` | Put the text that typing or deleting removes into that register. The choice stays for later selections, as in Neovim |
+| `Esc` / `Ctrl+c` / `Ctrl+[` | Leave Select mode |
+
+Typing over a selection is one undo step, and `.` does it again on a selection of the same size. The replaced text goes where `c` would put it. `gv` brings the area back in Visual mode. `Tab` does not replace the selection.
+
+`gh` also works after `Ctrl+o` in Insert mode, where the status line shows `(INSERT) SELECT` and typing goes back to Insert mode. A click leaves Select mode and dragging selects in Visual mode.
+
+`[[keymap.visual]]` mappings apply here to the keys that type nothing, such as `Ctrl` combinations. A mapping on a character stays a Visual mode mapping, so that typing over a selection works.
 
 ---
 

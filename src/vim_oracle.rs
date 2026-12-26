@@ -43,6 +43,7 @@ mod screen_line_operator_cases;
 mod search_cases;
 mod search_command_cases;
 mod search_pattern_cases;
+mod select_mode_cases;
 mod side_scroll_cases;
 mod substitute_cases;
 mod text_object_cases;
@@ -96,6 +97,7 @@ use screen_line_operator_cases::SCREEN_LINE_OPERATOR_CASES;
 use search_cases::SEARCH_CASES;
 use search_command_cases::SEARCH_COMMAND_CASES;
 use search_pattern_cases::SEARCH_PATTERN_CASES;
+use select_mode_cases::SELECT_MODE_CASES;
 use side_scroll_cases::SIDE_SCROLL_CASES;
 use substitute_cases::SUBSTITUTE_CASES;
 use text_object_cases::TEXT_OBJECT_CASES;
@@ -1776,6 +1778,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
         name: "visual-final-line",
         cases: VISUAL_FINAL_LINE_CASES,
     },
+    OracleCategory {
+        name: "select-mode",
+        cases: SELECT_MODE_CASES,
+    },
 ];
 
 fn oracle_categories() -> &'static [OracleCategory] {
@@ -1868,12 +1874,15 @@ fn snapshot_nevi(editor: &Editor) -> EditorSnapshot {
         cursor_line: editor.cursor.line,
         cursor_col: editor.cursor.col,
         viewport_top: editor.viewport_offset,
-        mode: nevi_mode_name(editor.mode).to_string(),
+        mode: nevi_mode_name(editor).to_string(),
     }
 }
 
-fn nevi_mode_name(mode: Mode) -> &'static str {
-    match mode {
+fn nevi_mode_name(editor: &Editor) -> &'static str {
+    match editor.mode {
+        Mode::Visual if editor.is_select_mode() => "select",
+        Mode::VisualLine if editor.is_select_mode() => "select-line",
+        Mode::VisualBlock if editor.is_select_mode() => "select-block",
         Mode::Normal => "normal",
         Mode::Insert => "insert",
         Mode::Replace => "replace",
@@ -2158,6 +2167,9 @@ fn normalize_neovim_mode(mode: &str) -> &'static str {
         Some('v') => "visual",
         Some('V') => "visual-line",
         Some('\u{16}') => "visual-block",
+        Some('s') => "select",
+        Some('S') => "select-line",
+        Some('\u{13}') => "select-block",
         Some('c') => "command",
         _ => "unknown",
     }

@@ -269,6 +269,7 @@ pub(crate) fn play_macro(editor: &mut Editor, register: char, count: usize) {
     let Some(keys) = take_macro(editor, register) else {
         return;
     };
+    editor.resume_select_mode();
     let floor = editor.replay.queue.len();
     if let Some(restart) = editor.insert_restart.take() {
         let insert = KeyEvent::new(KeyCode::Char(restart.start_key()), KeyModifiers::NONE);
