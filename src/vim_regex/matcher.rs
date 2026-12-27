@@ -56,6 +56,8 @@ struct CachedLine<'a> {
 /// All lines with their line breaks.
 struct Joined {
     text: String,
+    /// The text may hold characters of several code points.
+    combined: bool,
     starts: Vec<usize>,
     /// The last offset searched from and what was found there.
     probe: Option<(usize, Option<Span>)>,
@@ -219,12 +221,13 @@ impl<'a> Matcher<'a> {
         let Some(line) = self.line.take() else {
             return Ok(None);
         };
-        let span = self.match_in(&line.text, index, col);
+        let span = self.match_in(&line, col);
         self.line = Some(line);
         span
     }
 
-    fn match_in(&self, hay: &str, index: usize, col: usize) -> Result<Option<Span>, PatternError> {
+    fn match_in(&self, cached: &CachedLine, col: usize) -> Result<Option<Span>, PatternError> {
+        let hay = cached.text.as_ref();
         let pattern = self.pattern;
         match &pattern.engine {
             Engine::Literal {
@@ -260,12 +263,12 @@ impl<'a> Matcher<'a> {
             }
             Engine::Regex { .. } => {
                 let line = Line {
-                    index,
+                    index: cached.index,
                     count: self.text.line_count(),
                     text: hay,
                 };
-                let combined = !hay.is_ascii();
-                let compiled = pattern.compiled(self.context, Some(line), combined, hay.len())?;
+                let compiled =
+                    pattern.compiled(self.context, Some(line), !cached.ascii, hay.len())?;
                 self.run(&compiled, hay, col)
             }
         }
@@ -324,6 +327,7 @@ impl<'a> Matcher<'a> {
                 })
                 .collect();
             Joined {
+                combined: !text.is_ascii(),
                 text,
                 starts,
                 probe: None,
@@ -362,10 +366,9 @@ impl<'a> Matcher<'a> {
             .get(line + 1)
             .copied()
             .unwrap_or(joined.text.len());
-        let combined = !joined.text.is_ascii();
-        let compiled = self
-            .pattern
-            .compiled(self.context, None, combined, joined.text.len())?;
+        let compiled =
+            self.pattern
+                .compiled(self.context, None, joined.combined, joined.text.len())?;
         let known = joined.probe.filter(|(searched, span)| {
             from >= *searched && span.is_none_or(|span| from <= span.raw)
         });
@@ -448,7 +451,7 @@ impl<'a> Matcher<'a> {
         if self.pattern.spans_lines() {
             let joined = self.joined();
             let from = joined.starts[line] + col;
-            let groups = self.groups_at(&joined.text, None, from, found);
+            let groups = self.groups_at(&joined.text, None, joined.combined, from, found);
             self.joined = Some(joined);
             return groups;
         }
@@ -456,7 +459,7 @@ impl<'a> Matcher<'a> {
         let Some(cached) = self.line.take() else {
             return Ok(Default::default());
         };
-        let groups = self.groups_at(&cached.text, Some(line), col, found);
+        let groups = self.groups_at(&cached.text, Some(line), !cached.ascii, col, found);
         self.line = Some(cached);
         groups
     }
@@ -466,6 +469,7 @@ impl<'a> Matcher<'a> {
         &self,
         hay: &str,
         line: Option<usize>,
+        combined: bool,
         from: usize,
         found: Found,
     ) -> Result<[Option<String>; 10], PatternError> {
@@ -480,7 +484,6 @@ impl<'a> Matcher<'a> {
                     count: self.text.line_count(),
                     text: hay,
                 });
-                let combined = !hay.is_ascii();
                 let compiled = self
                     .pattern
                     .compiled(self.context, context, combined, hay.len())?;

@@ -245,6 +245,32 @@ fn a_pattern_that_backtracks_too_much_gives_up() {
 }
 
 #[test]
+fn a_search_reads_a_large_text_only_a_few_times() {
+    let many_lines = format!(
+        "{}needle\nat end",
+        "some ordinary text here\n".repeat(300_000)
+    );
+    let long_line = format!("{}at end", "ab ".repeat(300_000));
+    for (source, text, matches) in [
+        ("needle\\nat", &many_lines, 1),
+        ("a[b]", &long_line, 300_000),
+    ] {
+        let pattern = compile(source);
+        let text = lines(text);
+        let context = MatchContext::default();
+        let mut matcher = Matcher::new(&pattern, &text, &context, Duration::from_secs(10));
+        let mut found = 0;
+        matcher
+            .matches_in(0..text.0.len(), |_, _| {
+                found += 1;
+                true
+            })
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert_eq!(found, matches, "{source}");
+    }
+}
+
+#[test]
 fn captures_give_the_groups() {
     let pattern = compile("\\(o\\+\\)\\(x\\)\\zsy");
     let text = lines("fooxy");
