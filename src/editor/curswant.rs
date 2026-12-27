@@ -197,7 +197,7 @@ impl Editor {
                 );
             }
         };
-        let last = self.buffer().line_len(line).saturating_sub(1);
+        let last = self.buffer().last_char_col(line);
         Some(MotionEnd {
             line,
             col: self.col_at_screen_column(line, column).min(last),

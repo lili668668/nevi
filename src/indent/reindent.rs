@@ -7,7 +7,7 @@ use super::dialect::{Dialect, Indenting};
 use super::indent_width;
 use super::lex::{Bracket, Kind, Lexed, Lexer, Start, Token};
 use super::tags::TagHints;
-use crate::screen_column::advance_column;
+use crate::screen_column::column_after;
 
 #[derive(Debug, Clone, Copy)]
 struct Statement {
@@ -567,11 +567,9 @@ impl Engine<'_> {
         }
         for frame in &mut self.frames {
             if frame.opened_on == line {
-                frame.hanging = frame.hanging.map(|at| {
-                    parsed.text[..at]
-                        .chars()
-                        .fold(0, |column, ch| advance_column(column, ch, self.tab_width))
-                });
+                frame.hanging = frame
+                    .hanging
+                    .map(|at| column_after(0, parsed.text[..at].chars(), self.tab_width));
             }
         }
         self.end_line(parsed, label.is_some(), header);

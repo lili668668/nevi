@@ -5,8 +5,9 @@
 use super::comments::{Comments, Leader};
 use super::is_blank;
 use crate::editor::text_object::{NUL, opens_block};
+use crate::grapheme;
 use crate::indent::indent_width;
-use crate::screen_column::{advance_column, char_width};
+use crate::screen_column;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Layout {
@@ -223,11 +224,7 @@ impl Formatter<'_> {
 
 /// White space, unless a combining character makes it part of a letter.
 fn is_white(line: &[char], at: usize) -> bool {
-    is_blank(line[at]) && line.get(at + 1).is_none_or(|&next| !is_combining(next))
-}
-
-fn is_combining(ch: char) -> bool {
-    char_width(ch, 1, 1) == 0
+    is_blank(line[at]) && grapheme::is_start(line, at + 1)
 }
 
 /// Where a line wider than `layout.width` breaks, as the end of what stays and
@@ -237,12 +234,13 @@ fn break_point(line: &[char], leader: usize, layout: Layout) -> Option<(usize, u
     let last = line
         .iter()
         .rposition(|&c| !matches!(c, ' ' | '\t'..='\r'))?;
+    let cells = screen_column::cells(line.iter().copied(), 0, layout.tab_width);
     let mut column = 0;
     let mut too_wide = false;
     let mut found = None;
-    for at in 0..=last {
+    for (at, cell) in cells.take(last + 1).enumerate() {
         let past_edge = too_wide;
-        column = advance_column(column, line[at], layout.tab_width);
+        column += cell.width;
         too_wide |= column > layout.width;
         if past_edge && found.is_some() {
             break;
@@ -250,10 +248,7 @@ fn break_point(line: &[char], leader: usize, layout: Layout) -> Option<(usize, u
         if at == 0 || !is_white(line, at) {
             continue;
         }
-        let mut before = at - 1;
-        while before > 0 && is_combining(line[before]) {
-            before -= 1;
-        }
+        let before = grapheme::start(line, at - 1);
         if before >= leader && !is_white(line, before) {
             found = Some(at);
         }

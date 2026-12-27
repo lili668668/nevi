@@ -74,7 +74,7 @@ impl Editor {
             return;
         };
         let end = match col.checked_sub(1) {
-            Some(col) => (line, col),
+            Some(_) => (line, self.buffer().col_backward(line, col, 1)),
             None if line > 0 => (line - 1, self.buffer().line_len(line - 1)),
             None => (line, col),
         };
@@ -223,7 +223,7 @@ impl Editor {
         let col = match op {
             Operator::Yank | Operator::Indent | Operator::Dedent => self
                 .col_at_screen_column(line, self.curswant())
-                .min(self.buffer().line_len(line).saturating_sub(1)),
+                .min(self.buffer().last_char_col(line)),
             _ => end.col,
         };
         let motion = Motion::Place {

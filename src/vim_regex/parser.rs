@@ -155,6 +155,8 @@ pub(super) struct Parsed {
     pub tree: Alternatives,
     /// `\c` or `\C` anywhere in the pattern.
     pub forced_case: Option<bool>,
+    /// `\Z` anywhere in the pattern.
+    pub ignore_composing: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -181,6 +183,7 @@ struct Parser<'a> {
     groups: usize,
     closed: [bool; MAX_GROUPS + 1],
     forced_case: Option<bool>,
+    ignore_composing: bool,
     last_substitute: Option<&'a str>,
 }
 
@@ -199,6 +202,7 @@ pub(super) fn parse(pattern: &str, last_substitute: Option<&str>) -> Result<Pars
         groups: 0,
         closed: [false; MAX_GROUPS + 1],
         forced_case: None,
+        ignore_composing: false,
         last_substitute,
     };
     if pattern.starts_with("\\%#=") {
@@ -219,6 +223,7 @@ pub(super) fn parse(pattern: &str, last_substitute: Option<&str>) -> Result<Pars
     Ok(Parsed {
         tree,
         forced_case: parser.forced_case,
+        ignore_composing: parser.ignore_composing,
     })
 }
 
@@ -349,6 +354,7 @@ impl Parser<'_> {
                         continue;
                     }
                     'Z' => {
+                        self.ignore_composing = true;
                         self.pos += token.len;
                         continue;
                     }

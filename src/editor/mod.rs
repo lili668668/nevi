@@ -20,6 +20,7 @@ pub use typing::Typed;
 pub(crate) use typing::TypingMove;
 mod buffer;
 mod case;
+mod characters;
 mod comment;
 mod cursor;
 pub(crate) mod file_format;
@@ -105,6 +106,7 @@ use crate::config::{KeymapLookup, LeaderAction, LeaderHint, Settings};
 use crate::explorer::FileExplorer;
 use crate::finder::{FinderInputMode, FuzzyFinder};
 use crate::frecency::FrecencyDb;
+use crate::grapheme;
 use crate::input::literal_key::LiteralKey;
 use crate::input::{
     CaseOperator, InputState, Motion, Operator, apply_motion,
@@ -547,10 +549,10 @@ impl SearchState {
     /// Delete character before cursor
     pub fn delete_char_before(&mut self) {
         if self.cursor > 0 {
-            self.cursor -= 1;
-            // Convert character index to byte index for String::remove
-            let byte_idx = self.char_to_byte_index(self.cursor);
-            self.input.remove(byte_idx);
+            let start = grapheme::around(&self.input, self.cursor).0;
+            let bytes = self.char_to_byte_index(start)..self.char_to_byte_index(self.cursor);
+            self.input.replace_range(bytes, "");
+            self.cursor = start;
             self.on_input_edited();
         }
     }
@@ -561,7 +563,7 @@ impl SearchState {
             return;
         }
 
-        let chars: Vec<char> = self.input.chars().collect();
+        let chars = grapheme::bases(&self.input.chars().collect::<Vec<_>>());
         let start_cursor = self.cursor.min(chars.len());
         let mut cursor = start_cursor;
 
@@ -611,16 +613,12 @@ impl SearchState {
 
     /// Move cursor left
     pub fn move_left(&mut self) {
-        if self.cursor > 0 {
-            self.cursor -= 1;
-        }
+        self.cursor = grapheme::around(&self.input, self.cursor).0;
     }
 
     /// Move cursor right
     pub fn move_right(&mut self) {
-        if self.cursor < self.input.chars().count() {
-            self.cursor += 1;
-        }
+        self.cursor = grapheme::around(&self.input, self.cursor).1;
     }
 
     /// Delete the character at the prompt cursor, Vim's `<Del>` in a `/`
@@ -636,8 +634,9 @@ impl SearchState {
             self.delete_char_before();
             return true;
         }
-        let byte_idx = self.char_to_byte_index(self.cursor);
-        self.input.remove(byte_idx);
+        let past = grapheme::around(&self.input, self.cursor).1;
+        let bytes = self.char_to_byte_index(self.cursor)..self.char_to_byte_index(past);
+        self.input.replace_range(bytes, "");
         self.on_input_edited();
         true
     }
@@ -4536,20 +4535,20 @@ impl Editor {
         self.cursor.line = self.line_within_buffer(self.cursor.line);
 
         // Clamp column to line length
-        let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
-        let max_col = if matches!(self.mode, Mode::Insert | Mode::Replace)
-            || self.selection_mode().is_visual()
-            || self.insert_restart.is_some()
-        {
+        let line = self.cursor.line;
+        let buffer = &self.buffers[self.current_buffer_idx];
+        let line_len = buffer.line_len(line);
+        let typing =
+            matches!(self.mode, Mode::Insert | Mode::Replace) || self.insert_restart.is_some();
+        let max_col = if typing || self.selection_mode().is_visual() {
             line_len // While typing and in visual mode, can be at end of line
         } else {
-            line_len.saturating_sub(1) // In normal mode, on last char
+            buffer.last_char_col(line) // In normal mode, on last char
         };
 
-        if self.cursor.col > max_col && line_len > 0 {
-            self.cursor.col = max_col;
-        } else if line_len == 0 {
-            self.cursor.col = 0;
+        self.cursor.col = self.cursor.col.min(max_col);
+        if !typing {
+            self.cursor.col = buffer.char_start(line, self.cursor.col);
         }
     }
 
@@ -4755,18 +4754,15 @@ impl Editor {
             indent_width += ch_width;
         }
 
-        let mut column = 0;
         let mut rows = 0;
         let mut row_width = 0;
         let mut row_has_content = false;
         let mut is_first = true;
 
-        let mut chars = line.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == '\n' {
-                break;
-            }
-
+        let mut characters = screen_column::cells(line.chars(), 0, tab_width)
+            .take_while(|cell| cell.ch != '\n')
+            .filter(|cell| cell.starts);
+        while let Some(character) = characters.next() {
             loop {
                 let available_width = if is_first {
                     max_width
@@ -4777,17 +4773,15 @@ impl Editor {
                 if available_width == 0 {
                     rows += 1;
                     if rows >= cap {
-                        return (cap, matches!(chars.peek(), Some(next) if *next != '\n'));
+                        return (cap, characters.next().is_some());
                     }
                     is_first = false;
                     row_width = 0;
                     row_has_content = false;
-                    column = screen_column::advance_column(column, ch, tab_width);
                     break;
                 }
 
-                let ch_width = screen_column::char_width(ch, column, tab_width);
-                if row_has_content && row_width + ch_width > available_width {
+                if row_has_content && row_width + character.width > available_width {
                     rows += 1;
                     if rows >= cap {
                         return (cap, true);
@@ -4798,8 +4792,7 @@ impl Editor {
                     continue;
                 }
 
-                row_width += ch_width;
-                column += ch_width;
+                row_width += character.width;
                 row_has_content = true;
                 break;
             }
@@ -4975,6 +4968,7 @@ impl Editor {
             indent_width += ch_width;
         }
 
+        let cells: Vec<_> = screen_column::cells(chars.iter().copied(), 0, tab_width).collect();
         let mut segments = Vec::new();
         let mut current_col = 0;
         let mut column = 0;
@@ -4987,40 +4981,17 @@ impl Editor {
             } else {
                 max_width.saturating_sub(indent_width)
             };
-
-            let mut take_count = 0;
-            let mut segment_width = 0;
-
-            if available_width == 0 {
-                take_count = 1;
-            } else {
-                while current_col + take_count < chars.len() {
-                    let ch = chars[current_col + take_count];
-                    let ch_width = screen_column::char_width(ch, column + segment_width, tab_width);
-                    if segment_width + ch_width > available_width {
-                        if take_count == 0 {
-                            take_count = 1;
-                        }
-                        break;
-                    }
-                    segment_width += ch_width;
-                    take_count += 1;
-                }
-            }
+            let (end_col, segment_width) =
+                screen_column::row_end(&cells, current_col, available_width);
 
             segments.push(DisplayLineSegment {
                 start_col: current_col,
-                end_col: (current_col + take_count).min(chars.len()),
+                end_col,
                 indent_width: segment_indent_width,
                 start_column: column,
             });
-            let end_col = (current_col + take_count).min(chars.len());
-            column = screen_column::column_after(
-                column,
-                chars[current_col..end_col].iter().copied(),
-                tab_width,
-            );
-            current_col += take_count;
+            column += segment_width;
+            current_col = end_col;
             is_first = false;
         }
 
@@ -5083,15 +5054,15 @@ impl Editor {
             .chars()
             .skip(segment.start_col)
             .take(segment.end_col - segment.start_col);
-        let mut column = segment.start_column;
-        for (idx, ch) in (segment.start_col..).zip(text) {
-            column = screen_column::advance_column(column, ch, tab_width);
-            if column - segment.start_column > desired {
+        let cells = screen_column::cells(text, segment.start_column, tab_width);
+        for (idx, cell) in (segment.start_col..).zip(cells) {
+            if cell.column + cell.width - segment.start_column > desired {
                 return idx;
             }
         }
 
-        segment.end_col.saturating_sub(1)
+        let chars: Vec<char> = line.chars().collect();
+        grapheme::start(chars.as_slice(), segment.end_col.saturating_sub(1))
     }
 
     /// Get the text in a range (for yank/delete operations)
@@ -5468,7 +5439,7 @@ impl Editor {
                 let insert_line = self.cursor.line;
                 let line_len = self.buffers[self.current_buffer_idx].line_len(insert_line);
                 let insert_col = if line_len > 0 {
-                    (self.cursor.col + 1).min(line_len)
+                    self.buffer().char_end(insert_line, self.cursor.col)
                 } else {
                     0
                 };
@@ -5572,7 +5543,7 @@ impl Editor {
                 }
                 RegisterContent::Chars(text) if text.contains('\n') => {
                     let len = self.buffer().line_len(self.cursor.line);
-                    let at = (self.cursor.col + usize::from(after && len > 0)).min(len);
+                    let at = self.put_column(after);
                     let tail: String = self
                         .buffer()
                         .line(self.cursor.line)
@@ -5587,8 +5558,7 @@ impl Editor {
             };
             let ends_at = match &content {
                 RegisterContent::Chars(text) => {
-                    let at = self.cursor.col
-                        + usize::from(after && self.buffer().line_len(self.cursor.line) > 0);
+                    let at = self.put_column(after);
                     Some(Self::text_position_after_insert(self.cursor.line, at, text))
                 }
                 _ => None,
@@ -5606,6 +5576,17 @@ impl Editor {
             self.undo_stack.end_compound_group();
         }
         self.check_clipboard_error();
+    }
+
+    /// Where characterwise text put at the cursor goes, `after` its character
+    /// or before it.
+    pub(super) fn put_column(&self, after: bool) -> usize {
+        let Cursor { line, col } = self.cursor;
+        if after && self.buffer().line_len(line) > 0 {
+            self.buffer().char_end(line, col)
+        } else {
+            col.min(self.buffer().line_len(line))
+        }
     }
 
     /// Paste before cursor from a register
@@ -5797,7 +5778,7 @@ impl Editor {
         }
         let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
         if line_len > 0 {
-            self.cursor.col = (self.cursor.col + 1).min(line_len);
+            self.cursor.col = self.buffer().char_end(self.cursor.line, self.cursor.col);
         }
         self.remember_insert_position();
         self.mode = Mode::Insert;
@@ -6064,8 +6045,9 @@ impl Editor {
         if let Some((line, col)) = self.end_typing() {
             self.cursor.line = line;
             self.cursor.col = col;
-        } else if self.cursor.col > 0 {
-            self.cursor.col -= 1;
+        } else {
+            let Cursor { line, col } = self.cursor;
+            self.cursor.col = self.buffer().col_backward(line, col, 1);
         }
         self.clamp_cursor();
     }
@@ -6249,12 +6231,17 @@ impl Editor {
     /// Delete character before cursor (backspace)
     pub fn delete_char_before(&mut self) {
         if self.cursor.col > 0 {
-            self.cursor.col -= 1;
+            let Cursor { line, col } = self.cursor;
+            let start = self.buffer().col_backward(line, col, 1);
+            let deleted: String = self
+                .text_chars(line)
+                .skip(start)
+                .take(col - start)
+                .collect();
+            self.cursor.col = start;
             // Record the deleted character for undo
-            let deleted = self.buffers[self.current_buffer_idx]
-                .get_char_str(self.cursor.line, self.cursor.col);
-            self.record_change(Change::delete(self.cursor.line, self.cursor.col, deleted));
-            self.buffers[self.current_buffer_idx].delete_char(self.cursor.line, self.cursor.col);
+            self.record_change(Change::delete(line, start, deleted.clone()));
+            self.buffers[self.current_buffer_idx].apply_change(line, start, &deleted, "");
         } else if self.cursor.line > 0 {
             // Join with previous line
             let prev_line_len =
@@ -6280,11 +6267,13 @@ impl Editor {
 
     /// Delete count characters at cursor (x with count)
     pub fn delete_chars_at(&mut self, count: usize, register: Option<char>) {
-        let takes_line_end = self.cursor.col + count >= self.buffer().line_len(self.cursor.line);
+        let Cursor { line, col } = self.cursor;
+        let buffer = self.buffer();
+        let takes_line_end = buffer.col_forward(line, col, count) >= buffer.line_len(line);
         self.note_characterwise(takes_line_end);
         let count = count.max(1);
         if self.closed_folds().containing(self.cursor.line).is_some()
-            && self.cursor.col + 1 < self.buffer().line_len(self.cursor.line)
+            && self.buffer().char_end(line, col) < self.buffer().line_len(line)
         {
             self.delete_motion(Motion::Right, count, register);
             return;
@@ -6296,7 +6285,7 @@ impl Editor {
         }
 
         let start_col = self.cursor.col;
-        let end_col = (start_col + count - 1).min(line_len.saturating_sub(1));
+        let end_col = self.buffer().col_forward(line, start_col, count) - 1;
         let deleted = self.get_range_text(self.cursor.line, start_col, self.cursor.line, end_col);
         if deleted.is_empty() {
             return;
@@ -6355,7 +6344,9 @@ impl Editor {
 
         let count = count.max(1);
         let end_col = self.cursor.col - 1;
-        let start_col = self.cursor.col.saturating_sub(count);
+        let start_col = self
+            .buffer()
+            .col_backward(self.cursor.line, self.cursor.col, count);
         let deleted = self.get_range_text(self.cursor.line, start_col, self.cursor.line, end_col);
         if deleted.is_empty() {
             return;
@@ -6904,22 +6895,23 @@ impl Editor {
 
         // Check if cursor is on a word character
         let chars: Vec<char> = line_str.chars().collect();
+        let bases = grapheme::bases(&chars);
         if col >= chars.len() {
             return None;
         }
-        if !Self::is_word_char(chars[col]) {
+        if !Self::is_word_char(bases[col]) {
             return None;
         }
 
         // Find word start (go backward)
         let mut start = col;
-        while start > 0 && Self::is_word_char(chars[start - 1]) {
+        while start > 0 && Self::is_word_char(bases[start - 1]) {
             start -= 1;
         }
 
         // Find word end (go forward)
         let mut end = col;
-        while end < chars.len() && Self::is_word_char(chars[end]) {
+        while end < chars.len() && Self::is_word_char(bases[end]) {
             end += 1;
         }
 
@@ -7246,7 +7238,10 @@ impl Editor {
                 if end_line == last_addressable_line(buffer) {
                     // Vim's final file newline is not an extra selectable
                     // character, even when the mouse rests past the last line.
-                    end_col = end_col.min(buffer.line_len(end_line).saturating_sub(1));
+                    end_col = end_col.min(buffer.last_char_col(end_line));
+                }
+                if end_col < buffer.line_len(end_line) {
+                    end_col = buffer.char_end(end_line, end_col) - 1;
                 }
                 (start_line, start_col, end_line, end_col)
             }
@@ -7905,7 +7900,7 @@ impl Editor {
                 self.begin_change();
 
                 // Insert closing char first (so start position doesn't shift if on same line)
-                let close_col = end_col + 1;
+                let close_col = self.buffer().char_end(end_line, end_col);
                 self.record_change(Change::insert(end_line, close_col, close.to_string()));
                 self.buffers[self.current_buffer_idx].insert_char(end_line, close_col, close);
 
@@ -8076,7 +8071,7 @@ impl Editor {
     /// One undo group, and the cursor ends on the selection start like
     /// Vim's visual operators. Leaves visual mode itself, through the path
     /// that keeps the cursor put and remembers the selection for `gv`.
-    pub(super) fn map_visual_selection_chars(&mut self, map: impl Fn(char) -> String) {
+    pub(super) fn map_visual_selection_chars(&mut self, map: impl Fn(&str) -> String) {
         let (start_line, _, mut end_line, end_col) = self.get_visual_range();
         if self.mode == Mode::Visual && end_col >= self.buffer().line_len(end_line) {
             end_line = (end_line + 1).min(last_addressable_line(self.buffer()));
@@ -8105,17 +8100,19 @@ impl Editor {
                 continue;
             };
             let line_str: String = line.chars().collect();
-            let new_line: String = line_str
-                .chars()
-                .enumerate()
-                .map(|(col, c)| {
-                    if range.contains(&col) {
-                        map(c)
-                    } else {
-                        c.to_string()
-                    }
-                })
-                .collect();
+            let chars: Vec<char> = line_str.chars().collect();
+            let mut new_line = String::new();
+            let mut col = 0;
+            while col < chars.len() {
+                let next = grapheme::next(chars.as_slice(), col);
+                let character: String = chars[col..next].iter().collect();
+                if range.contains(&col) {
+                    new_line.push_str(&map(&character));
+                } else {
+                    new_line.push_str(&character);
+                }
+                col = next;
+            }
             if new_line != line_str {
                 self.record_change(Change::replace_line(line_idx, line_str, new_line.clone()));
                 self.buffers[buffer_idx].replace_line(line_idx, &new_line);
@@ -8419,7 +8416,7 @@ impl Editor {
                 if self.mode.is_visual() {
                     col >= len
                 } else {
-                    col + 1 >= len
+                    self.buffer().char_end(line, col) >= len
                 }
             }
             Motion::Up | Motion::PrevLineFirstNonBlank => line == 0,
@@ -8847,7 +8844,7 @@ impl Editor {
             self.finish_page_scroll();
         } else {
             let line = clamped(self.panes[pane_idx].cursor.line);
-            let max_col = self.buffers[buffer_idx].line_len(line).saturating_sub(1);
+            let max_col = self.buffers[buffer_idx].last_char_col(line);
             let pane = &mut self.panes[pane_idx];
             pane.viewport_offset = offset;
             pane.cursor.line = line;
@@ -9078,22 +9075,12 @@ impl Editor {
             return segment.start_col;
         }
 
-        line.chars()
+        screen_column::cells(line.chars(), 0, tab_width)
             .enumerate()
             .skip(segment.start_col)
             .take(segment.end_col - segment.start_col)
-            .find_map(|(idx, ch)| {
-                if ch == '\n' {
-                    None
-                } else if screen_column::char_width(ch, 1, tab_width) > 0
-                    && !text_object::is_blank(ch)
-                {
-                    Some(idx)
-                } else {
-                    None
-                }
-            })
-            .unwrap_or(segment.start_col)
+            .find(|(_, cell)| cell.starts && cell.ch != '\n' && !text_object::is_blank(cell.ch))
+            .map_or(segment.start_col, |(idx, _)| idx)
     }
 
     /// Find first non-blank character on a line
@@ -9114,9 +9101,10 @@ impl Editor {
     pub(super) fn non_blank_or_last(&self, line: usize) -> usize {
         let buffer = self.buffer();
         let len = buffer.line_len(line);
-        (0..len)
+        let col = (0..len)
             .find(|&col| !matches!(buffer.char_at(line, col), Some(' ' | '\t')))
-            .unwrap_or(len.saturating_sub(1))
+            .unwrap_or(len.saturating_sub(1));
+        buffer.char_start(line, col)
     }
 
     // ============================================

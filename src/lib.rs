@@ -17,6 +17,7 @@ pub mod frecency;
 #[cfg(test)]
 mod fuzz;
 pub mod git;
+mod grapheme;
 pub mod harpoon;
 pub mod health;
 pub mod hover;

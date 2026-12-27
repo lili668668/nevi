@@ -322,7 +322,7 @@ impl BlockShade {
         let Block { left, right, .. } = self.block;
         if width == 0 || column > right || column + width <= left {
             0..0
-        } else if ch != '\t' && screen_column::shown_form(ch, column).is_none() {
+        } else if ch != '\t' && screen_column::shown_form(ch).is_none() {
             0..width
         } else {
             left.saturating_sub(column)..width.min((right - column).saturating_add(1))
@@ -467,6 +467,14 @@ impl RenderLineContext<'_> {
         } else {
             self.colors.editor_fade_bg
         }
+    }
+
+    /// The char of the character of `len` chars at `source_col` whose search
+    /// match or jump target colors the whole of it, else the first one.
+    fn highlighted_col(&self, source_col: usize, len: usize) -> usize {
+        (source_col..source_col + len)
+            .find(|&col| self.jump_match_at(col).is_some() || self.is_search_match(col))
+            .unwrap_or(source_col)
     }
 
     fn source_col_for_position(&self, visual_idx: usize) -> Option<usize> {
@@ -907,12 +915,9 @@ fn take_cells(
     max_width: usize,
     tab_width: usize,
 ) -> String {
-    let mut end = column;
-    chars
-        .take_while(|&ch| {
-            end = screen_column::advance_column(end, ch, tab_width);
-            ch != '\n' && end - column <= max_width
-        })
+    screen_column::cells(chars, column, tab_width)
+        .take_while(|cell| cell.ch != '\n' && cell.column + cell.width - column <= max_width)
+        .map(|cell| cell.ch)
         .collect()
 }
 
@@ -973,21 +978,15 @@ fn explorer_action_input_view(input: &str, cursor: usize, field_width: usize) ->
     (visible, cursor_x)
 }
 
-/// Draw `ch` as it looks when it starts in `column`, and return its cells.
-fn write_editor_char<W: Write>(
-    writer: &mut W,
-    ch: char,
-    column: usize,
-    tab_width: usize,
-) -> io::Result<usize> {
-    let width = screen_column::char_width(ch, column, tab_width);
+/// Draw the char a character starts with as it looks in its `width` cells.
+fn write_editor_char<W: Write>(writer: &mut W, ch: char, width: usize) -> io::Result<usize> {
     if ch == '\t' {
         write!(writer, "{:width$}", "")?;
-    } else if let Some(form) = screen_column::shown_form(ch, column) {
+    } else if let Some(form) = screen_column::shown_form(ch) {
         write!(writer, "{form}")?;
     } else if ch.is_control() {
         write!(writer, " ")?;
-    } else if column == 0 && ch.width() == Some(0) {
+    } else if ch.width() == Some(0) {
         write!(writer, " {ch}")?;
     } else {
         write!(writer, "{ch}")?;
@@ -996,21 +995,84 @@ fn write_editor_char<W: Write>(
     Ok(width)
 }
 
+/// Draw one char of a file preview: the one a character starts with as it
+/// looks, the rest after it as they are.
+fn write_preview_char<W: Write>(writer: &mut W, cell: screen_column::Cell) -> io::Result<usize> {
+    if cell.starts {
+        write_editor_char(writer, cell.ch, cell.width)
+    } else {
+        write!(writer, "{}", cell.ch)?;
+        Ok(0)
+    }
+}
+
+/// The most chars written after the first of a character. Neovim too keeps a
+/// screen cell short; an endless character would run over the screen.
+const MAX_WRITTEN_AFTER_LEAD: usize = 31;
+
+/// Draw a whole character, `lead` and the chars that combine with it, into its
+/// cells. A terminal may not draw an emoji sequence or a conjunct as wide as
+/// Neovim counts it, so what follows starts from the counted column.
+fn write_editor_character<W: Write>(
+    writer: &mut W,
+    lead: screen_column::Cell,
+    rest: &[screen_column::Cell],
+) -> io::Result<usize> {
+    let width = lead.width;
+    let rest = &rest[..rest.len().min(MAX_WRITTEN_AFTER_LEAD)];
+    let ligature = rest
+        .first()
+        .and_then(|next| lam_alef_ligature(lead.ch, next.ch));
+    let lead_ch = ligature.unwrap_or(lead.ch);
+    let rest = &rest[usize::from(ligature.is_some())..];
+    let measured_apart = ligature.is_none()
+        && (lead_ch
+            .width()
+            .is_some_and(|cells| cells > 0 && cells != width)
+            || rest
+                .iter()
+                .any(|cell| cell.ch.width() != Some(0) || cell.ch == '\u{200d}'));
+
+    if measured_apart {
+        write!(writer, "{:width$}", "")?;
+        queue!(writer, cursor::MoveLeft(width as u16), cursor::SavePosition)?;
+    }
+    write_editor_char(writer, lead_ch, width)?;
+    for cell in rest {
+        write!(writer, "{}", cell.ch)?;
+    }
+    if measured_apart {
+        queue!(
+            writer,
+            cursor::RestorePosition,
+            cursor::MoveRight(width as u16)
+        )?;
+    }
+    Ok(width)
+}
+
+/// The one glyph for a lam and the alef that joins it in one cell, since a
+/// terminal that does not shape Arabic would give each its own.
+fn lam_alef_ligature(lam: char, alef: char) -> Option<char> {
+    match (lam, alef) {
+        ('\u{644}', '\u{622}') => Some('\u{fef5}'),
+        ('\u{644}', '\u{623}') => Some('\u{fef7}'),
+        ('\u{644}', '\u{625}') => Some('\u{fef9}'),
+        ('\u{644}', '\u{627}') => Some('\u{fefb}'),
+        _ => None,
+    }
+}
+
 /// The `cells` of a tab or of a shown form, for a highlight that splits it.
 fn write_editor_cells<W: Write>(
     writer: &mut W,
     ch: char,
-    column: usize,
-    tab_width: usize,
     cells: Range<usize>,
 ) -> io::Result<usize> {
     let width = cells.len();
-    match screen_column::shown_form(ch, column) {
+    match screen_column::shown_form(ch) {
         Some(form) => write!(writer, "{}", &form[cells])?,
-        None => {
-            debug_assert!(cells.end <= screen_column::char_width(ch, column, tab_width));
-            write!(writer, "{:width$}", "")?
-        }
+        None => write!(writer, "{:width$}", "")?,
     }
     Ok(width)
 }
@@ -1212,6 +1274,7 @@ pub(crate) fn calculate_wrap_segments(
     };
     let indent_width = text_display_width(&indent, tab_width);
 
+    let cells: Vec<_> = screen_column::cells(chars.iter().copied(), 0, tab_width).collect();
     let mut segments = Vec::new();
     let mut current_col = 0;
     let mut column = 0;
@@ -1224,58 +1287,18 @@ pub(crate) fn calculate_wrap_segments(
         } else {
             max_width.saturating_sub(indent_width)
         };
+        let (end_col, segment_width) = screen_column::row_end(&cells, current_col, available_width);
+        let text: String = chars[current_col..end_col].iter().collect();
 
-        if available_width == 0 {
-            // Can't fit anything, just take one char to avoid infinite loop
-            let text: String = std::iter::once(chars[current_col]).collect();
-            segments.push(WrapSegment {
-                start_col: current_col,
-                virtual_prefix_chars: segment_indent.chars().count(),
-                text: format!("{}{}", segment_indent, text),
-                is_first,
-                start_column: column,
-            });
-            column = screen_column::advance_column(column, chars[current_col], tab_width);
-            current_col += 1;
-        } else {
-            let mut take_count = 0;
-            let mut segment_width = 0;
-
-            while current_col + take_count < chars.len() {
-                let ch = chars[current_col + take_count];
-                let ch_width = screen_column::char_width(ch, column + segment_width, tab_width);
-                if segment_width + ch_width > available_width {
-                    if take_count == 0 {
-                        take_count = 1;
-                    }
-                    break;
-                }
-
-                segment_width += ch_width;
-                take_count += 1;
-            }
-
-            let text: String = chars[current_col..current_col + take_count]
-                .iter()
-                .collect();
-
-            segments.push(WrapSegment {
-                start_col: current_col,
-                virtual_prefix_chars: segment_indent.chars().count(),
-                text: format!("{}{}", segment_indent, text),
-                is_first,
-                start_column: column,
-            });
-            column += segment_width;
-            if segment_width == 0 {
-                column = screen_column::column_after(
-                    column,
-                    chars[current_col..current_col + take_count].iter().copied(),
-                    tab_width,
-                );
-            }
-            current_col += take_count;
-        }
+        segments.push(WrapSegment {
+            start_col: current_col,
+            virtual_prefix_chars: segment_indent.chars().count(),
+            text: format!("{}{}", segment_indent, text),
+            is_first,
+            start_column: column,
+        });
+        column += segment_width;
+        current_col = end_col;
         is_first = false;
     }
 
@@ -1333,19 +1356,33 @@ fn render_line_text_with_context<W: Write>(
     let mut rendered_cols = 0;
     let tab_width = context.tab_width;
     let mut column = 0;
-    let mut in_block = false;
+    let prefix = context.virtual_prefix_chars.min(chars.len());
+    let cells: Vec<screen_column::Cell> =
+        screen_column::cells(chars[..prefix].iter().copied(), 0, tab_width)
+            .chain(screen_column::cells(
+                chars[prefix..].iter().copied(),
+                context.start_column,
+                tab_width,
+            ))
+            .collect();
 
-    for (visual_idx, &ch) in chars.iter().enumerate() {
-        if visual_idx == context.virtual_prefix_chars {
-            column = context.start_column;
-        }
-        let width = screen_column::char_width(ch, column, tab_width);
+    let mut visual_idx = 0;
+    while let Some(&cell) = cells.get(visual_idx) {
+        let len = 1 + cells[visual_idx + 1..]
+            .iter()
+            .take_while(|cell| !cell.starts)
+            .count();
+        let rest = &cells[visual_idx + 1..visual_idx + len];
+        let position = visual_idx;
+        visual_idx += len;
+        let screen_column::Cell { ch, width, .. } = cell;
+        column = cell.column;
         // The cells of a character cut by an edge of the window.
-        let first = visual_idx == context.virtual_prefix_chars;
+        let first = position == context.virtual_prefix_chars;
         let hidden = if first { context.hidden_cells } else { 0 };
         let shown = hidden..width.min(context.end_column.saturating_sub(column));
         let whole = shown == (0..width);
-        let Some(source_col) = context.source_col_for_position(visual_idx) else {
+        let Some(source_col) = context.source_col_for_position(position) else {
             pen.apply(
                 writer,
                 RenderLineCellStyle {
@@ -1359,10 +1396,11 @@ fn render_line_text_with_context<W: Write>(
                     jump_label: None,
                 },
             )?;
-            rendered_cols += write_editor_char(writer, ch, column, tab_width)?;
+            rendered_cols += write_editor_character(writer, cell, rest)?;
             column += width;
             continue;
         };
+        let source_col = context.highlighted_col(source_col, len);
 
         let syntax_style =
             Terminal::get_syntax_style_at(context.highlights, source_col, &mut highlight_idx);
@@ -1374,8 +1412,8 @@ fn render_line_text_with_context<W: Write>(
                 context.colors.jump_label_bg,
                 context.colors.jump_label_fg,
             )?;
-            let label_width = write_editor_char(writer, label, column, tab_width)?;
-            rendered_cols += label_width;
+            let label_width = screen_column::char_width(label, column, tab_width);
+            rendered_cols += write_editor_char(writer, label, label_width)?;
             restore_after_labeled_jump(writer, base_bg, context.colors.editor_fg)?;
             pen = Pen {
                 fg: Some(context.colors.editor_fg),
@@ -1395,27 +1433,20 @@ fn render_line_text_with_context<W: Write>(
 
         let selected = context
             .block
-            .filter(|shade| (shade.block.top..=shade.block.bottom).contains(&context.line_idx));
-        let selected = match selected {
-            Some(_) if width == 0 => 0..0,
-            Some(shade) => shade.cells(ch, column, width),
-            None => 0..0,
-        };
-        if width > 0 {
-            in_block = !selected.is_empty();
-        }
-        if selected.is_empty() && !(width == 0 && in_block) {
+            .filter(|shade| (shade.block.top..=shade.block.bottom).contains(&context.line_idx))
+            .map_or(0..0, |shade| shade.cells(ch, column, width));
+        if selected.is_empty() {
             pen.apply(writer, style)?;
             rendered_cols += if whole {
-                write_editor_char(writer, ch, column, tab_width)?
+                write_editor_character(writer, cell, rest)?
             } else {
-                write_editor_cells(writer, ch, column, tab_width, shown)?
+                write_editor_cells(writer, ch, shown)?
             };
         } else {
             let marked = context.cell_style(source_col, syntax_style, true);
-            if whole && (width == 0 || selected == (0..width)) {
+            if whole && selected == (0..width) {
                 pen.apply(writer, marked)?;
-                rendered_cols += write_editor_char(writer, ch, column, tab_width)?;
+                rendered_cols += write_editor_character(writer, cell, rest)?;
             } else {
                 for (cells, style) in [
                     (0..selected.start, style),
@@ -1425,7 +1456,7 @@ fn render_line_text_with_context<W: Write>(
                     let cells = cells.start.max(shown.start)..cells.end.min(shown.end);
                     if !cells.is_empty() {
                         pen.apply(writer, style)?;
-                        rendered_cols += write_editor_cells(writer, ch, column, tab_width, cells)?;
+                        rendered_cols += write_editor_cells(writer, ch, cells)?;
                     }
                 }
             }
@@ -3720,7 +3751,8 @@ impl Terminal {
             }
             Mode::Search => {
                 // Cursor in search line
-                let search_cursor_col = 1 + editor.search.cursor; // +1 for '/' or '?'
+                let typed = editor.search.input.chars().take(editor.search.cursor);
+                let search_cursor_col = screen_column::column_after(1, typed, 8);
                 execute!(
                     self.stdout,
                     cursor::MoveTo(search_cursor_col as u16, editor.term_height - 1),
@@ -6338,15 +6370,16 @@ impl Terminal {
             let mut used_width = 0;
             if highlights.is_empty() && grep_match_ranges.is_empty() {
                 // No highlighting, just render the text
-                for ch in visible.chars() {
-                    used_width += write_editor_char(&mut self.stdout, ch, used_width, tab_width)?;
+                for cell in screen_column::cells(visible.chars(), 0, tab_width) {
+                    used_width += write_preview_char(&mut self.stdout, cell)?;
                 }
             } else {
                 // Render with syntax highlighting, with grep matches overlaid.
                 let mut highlight_idx = 0;
                 let mut current_fg: Option<Color> = Some(finder_fg);
                 let mut current_bg: Option<Color> = Some(finder_bg);
-                for (col, ch) in visible.chars().enumerate() {
+                let cells = screen_column::cells(visible.chars(), 0, tab_width);
+                for (col, cell) in cells.enumerate() {
                     let syntax_color =
                         Self::get_syntax_color_at(&highlights, col, &mut highlight_idx);
                     let is_grep_match = grep_match_ranges
@@ -6367,7 +6400,7 @@ impl Terminal {
                         queue!(self.stdout, SetForegroundColor(desired_fg))?;
                         current_fg = Some(desired_fg);
                     }
-                    used_width += write_editor_char(&mut self.stdout, ch, used_width, tab_width)?;
+                    used_width += write_preview_char(&mut self.stdout, cell)?;
                 }
             }
 
@@ -8515,14 +8548,19 @@ fn completion_word_suffix_len(editor: &Editor) -> usize {
 }
 
 fn replace_completion_text(editor: &mut Editor, trigger_col: usize, text: &str) {
-    let chars_after_cursor = completion_word_suffix_len(editor);
-    for _ in 0..chars_after_cursor {
+    let mut chars_after_cursor = completion_word_suffix_len(editor);
+    while chars_after_cursor > 0 {
+        let len = editor.buffer().line_len(editor.cursor.line);
         editor.delete_char_at();
         editor.note_typed(Typed::Delete);
+        let deleted = len - editor.buffer().line_len(editor.cursor.line);
+        if deleted == 0 {
+            break;
+        }
+        chars_after_cursor = chars_after_cursor.saturating_sub(deleted);
     }
 
-    let chars_before_cursor = editor.cursor.col.saturating_sub(trigger_col);
-    for _ in 0..chars_before_cursor {
+    while editor.cursor.col > trigger_col {
         editor.delete_char_before();
         editor.note_typed(Typed::Backspace);
     }
@@ -11551,6 +11589,7 @@ pub fn execute_timed_out_leader_action(editor: &mut Editor, action: &LeaderActio
 #[cfg(test)]
 mod tests {
     mod char_argument;
+    mod clusters;
     mod control_chars;
     mod ex_commands;
     mod file_format;

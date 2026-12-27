@@ -574,3 +574,35 @@ fn a_drag_from_select_mode_selects_in_visual_mode() {
     assert!(!editor.is_select_mode());
     assert_eq!(selected_text(&editor), "lpha bet");
 }
+
+#[test]
+fn a_click_on_either_cell_of_a_wide_character_lands_on_its_start() {
+    let mut editor = editor("a\u{1f468}\u{200d}\u{1f469}b\ncde\u{301}\n");
+    for (cell, col) in [(1, 1), (2, 1), (3, 4)] {
+        press(&mut editor, cell, 0);
+        release(&mut editor, cell, 0);
+        assert_eq!((editor.cursor.line, editor.cursor.col), (0, col), "{cell}");
+    }
+
+    press(&mut editor, 20, 1);
+    release(&mut editor, 20, 1);
+    assert_eq!((editor.cursor.line, editor.cursor.col), (1, 2));
+}
+
+#[test]
+fn a_drag_selects_whole_characters_at_both_ends() {
+    let mut editor = editor("ae\u{301}\u{1f468}\u{200d}\u{1f469}b\n");
+    press(&mut editor, 1, 0);
+    drag(&mut editor, 3, 0);
+    release(&mut editor, 3, 0);
+    assert_eq!(selected_text(&editor), "e\u{301}\u{1f468}\u{200d}\u{1f469}");
+
+    key(&mut editor, KeyCode::Esc);
+    press(&mut editor, 4, 0);
+    drag(&mut editor, 1, 0);
+    release(&mut editor, 1, 0);
+    assert_eq!(
+        selected_text(&editor),
+        "e\u{301}\u{1f468}\u{200d}\u{1f469}b"
+    );
+}

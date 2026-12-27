@@ -1,6 +1,7 @@
 //! Incremental labeled jump: type any text, then press the letter drawn over
 //! the match to move there.
 
+use crate::grapheme;
 use std::collections::{HashMap, HashSet};
 
 use ropey::RopeSlice;
@@ -109,7 +110,8 @@ pub(crate) fn find_targets(
             }
             taken_until = (row.line, col + len);
             let first = row.chars[idx];
-            if first != '\t' && UnicodeWidthChar::width(first) == Some(0) {
+            let inside_character = !grapheme::is_start(row.chars.as_slice(), idx);
+            if inside_character || (first != '\t' && UnicodeWidthChar::width(first) == Some(0)) {
                 unlabelable.insert((row.line, col));
             }
             targets.push(LabeledJumpTarget {
@@ -292,7 +294,7 @@ impl Editor {
         };
         let text_width = pane_width.saturating_sub(self.gutter_width(pane.buffer_idx));
         let tab_width = self.tab_width_for_buffer(pane.buffer_idx);
-        let covered = usize::from(self.separator_covers_text(pane));
+        let covered = self.separator_covers_text(pane);
         let line_count = buffer.addressable_line_count();
         let wrap = self.settings.editor.wrap;
         let wrap_width = self.settings.editor.wrap_width.resolve(text_width);
@@ -324,16 +326,17 @@ impl Editor {
                 for segment in segments.iter().skip(skip).take(room) {
                     let len = segment.text.trim_end_matches('\n').chars().count()
                         - segment.virtual_prefix_chars;
-                    let covered = if segment.virtual_prefix_chars == 0 {
-                        covered
+                    let end = segment.start_col + len;
+                    let from = if segment.virtual_prefix_chars == 0 && covered {
+                        buffer.char_end(line_idx, segment.start_col)
                     } else {
-                        0
+                        segment.start_col
                     };
                     visible.push(VisibleRow::new(
                         line,
                         line_idx,
-                        segment.start_col + covered,
-                        len.saturating_sub(covered),
+                        from,
+                        end.saturating_sub(from),
                         query_len,
                     ));
                 }
@@ -341,17 +344,20 @@ impl Editor {
                 let view =
                     crate::screen_column::line_view(line, self.h_offset, text_width, tab_width);
                 // A character cut by either edge cannot show a label.
-                let covered = if view.hidden > 0 { 1 } else { covered };
-                let len = view
-                    .text
-                    .chars()
-                    .count()
-                    .saturating_sub(usize::from(view.clipped));
+                let mut end = view.start + view.text.chars().count();
+                if view.clipped {
+                    end = buffer.col_backward(line_idx, end, 1);
+                }
+                let from = if view.hidden > 0 || covered {
+                    buffer.char_end(line_idx, view.start)
+                } else {
+                    view.start
+                };
                 visible.push(VisibleRow::new(
                     line,
                     line_idx,
-                    view.start + covered,
-                    len.saturating_sub(covered),
+                    from,
+                    end.saturating_sub(from),
                     query_len,
                 ));
             }

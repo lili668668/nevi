@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::characters::FlagRuns;
 use super::file_format::FileFormat;
 use super::folds::FoldStore;
 use super::jumps::LoadedContext;
@@ -71,6 +72,7 @@ pub struct Buffer {
     edits_base_version: u64,
     /// The manual folds of the windows showing it
     pub(crate) folds: FoldStore,
+    pub(super) flag_runs: FlagRuns,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +96,7 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             folds: FoldStore::default(),
+            flag_runs: FlagRuns::default(),
             loaded_context: LoadedContext::default(),
             text: Rope::new(),
             file_format: FileFormat::Unix,
@@ -132,6 +135,7 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             folds: FoldStore::default(),
+            flag_runs: FlagRuns::default(),
             file_format,
             reformatted: None,
             loaded_context: LoadedContext::default(),
@@ -155,6 +159,7 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             folds: FoldStore::default(),
+            flag_runs: FlagRuns::default(),
             loaded_context: LoadedContext::default(),
             text: Rope::from_str(content),
             file_format: FileFormat::Unix,
@@ -182,6 +187,7 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             folds: FoldStore::default(),
+            flag_runs: FlagRuns::default(),
             loaded_context: LoadedContext::default(),
             text: Rope::from_str(content),
             file_format: FileFormat::Unix,

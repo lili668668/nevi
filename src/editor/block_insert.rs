@@ -214,7 +214,7 @@ impl Editor {
             if append {
                 kept_len += covered as isize - text_len as isize;
                 if part.after > 0 {
-                    covered = covered.saturating_sub(1);
+                    covered = covered.saturating_sub(part.end - part.last);
                 }
             }
             (text_col, text_len) = (part.start, covered);

@@ -134,13 +134,12 @@ impl Terminal {
 fn filled(text: &str, width: usize) -> String {
     let mut shown = String::new();
     let mut column = 0;
-    for ch in text.chars() {
-        let cells = screen_column::char_width(ch, column, 1);
-        if column + cells > width {
+    for cell in screen_column::cells(text.chars(), 0, 1) {
+        if cell.column + cell.width > width {
             break;
         }
-        shown.push(ch);
-        column += cells;
+        shown.push(cell.ch);
+        column = cell.column + cell.width;
     }
     shown.extend(std::iter::repeat_n(FILL, width - column));
     shown

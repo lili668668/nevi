@@ -60,8 +60,9 @@ impl Editor {
                 true
             }
             Motion::Right => {
-                let line_len = self.buffer().line_len(self.cursor.line);
-                let col = self.cursor.col.saturating_add(count.max(1)).min(line_len);
+                let col =
+                    self.buffer()
+                        .col_forward(self.cursor.line, self.cursor.col, count.max(1));
                 // A motion that cannot move leaves `$` in effect.
                 if col != self.cursor.col {
                     self.cursor.col = col;

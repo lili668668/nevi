@@ -160,12 +160,12 @@ impl<'a> Walker<'a> {
         self.gchar(self.cursor)
     }
 
-    /// Vim's `inc`: -1 at the end of the buffer, 1 on reaching the next line,
+    /// Vim's `inc`, a character at a time: -1 at the end of the buffer, 1 on reaching the next line,
     /// 2 on reaching the end of the line, else 0.
     pub fn inc(&self, pos: &mut Pos) -> i32 {
         let len = self.len(pos.line);
         if pos.col < len {
-            pos.col += 1;
+            pos.col = self.buf.char_end(pos.line, pos.col);
             if pos.col < len { 0 } else { 2 }
         } else if pos.line + 1 < self.line_count() {
             pos.line += 1;
@@ -187,7 +187,7 @@ impl<'a> Walker<'a> {
 
     pub fn dec(&self, pos: &mut Pos) -> i32 {
         if pos.col > 0 {
-            pos.col -= 1;
+            pos.col = self.buf.col_backward(pos.line, pos.col, 1);
             0
         } else if pos.line > 0 {
             pos.line -= 1;
@@ -233,7 +233,7 @@ impl<'a> Walker<'a> {
         if self.cursor.col == 0 {
             return false;
         }
-        self.cursor.col -= 1;
+        self.cursor.col = self.buf.col_backward(self.cursor.line, self.cursor.col, 1);
         true
     }
 
@@ -438,7 +438,7 @@ impl<'a> Walker<'a> {
         if let Some((_, last)) = self.folds.containing(self.cursor.line) {
             self.cursor = Pos {
                 line: last,
-                col: self.len(last).saturating_sub(1),
+                col: self.buf.last_char_col(last),
             };
         }
     }

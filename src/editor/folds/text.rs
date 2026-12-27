@@ -86,11 +86,11 @@ fn fold_text(
     let dashes = "-".repeat(level.min(MAX_DASHES));
     let lines = if count == 1 { "line" } else { "lines" };
     let mut shown = format!("+-{dashes}{count:3} {lines}: ");
-    for ch in clean(text, comment).chars() {
-        match screen_column::shown_form(ch, shown.len()) {
+    for cell in screen_column::cells(clean(text, comment).chars(), 0, 1) {
+        match screen_column::shown_form(cell.ch).filter(|_| cell.starts) {
             Some(form) => shown.push_str(&form),
-            None if ch == '\t' => shown.push(' '),
-            None => shown.push(ch),
+            None if cell.ch == '\t' => shown.push(' '),
+            None => shown.push(cell.ch),
         }
     }
     shown

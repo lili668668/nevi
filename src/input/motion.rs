@@ -300,8 +300,8 @@ pub(crate) fn motion_end(
             let also_close = operate && motion == Motion::SectionForward;
             let mut end = find_paragraph(&walker, line, forward, count, brace, also_close)?;
             if !operate {
-                let last = walker.len(end.line).saturating_sub(1);
-                end.col = walker.indent(end.line).min(last);
+                let indent = walker.indent(end.line);
+                end.col = buffer.char_start(end.line, indent.min(buffer.last_char_col(end.line)));
             }
             return Some(end);
         }
@@ -309,7 +309,7 @@ pub(crate) fn motion_end(
         Motion::Right if operate => {
             return Some(MotionEnd {
                 line,
-                col: col.saturating_add(count).min(walker.len(line)),
+                col: buffer.col_forward(line, col, count),
                 inclusive: false,
                 fails: false,
             });
@@ -318,6 +318,16 @@ pub(crate) fn motion_end(
             let (line, col) = match motion {
                 Motion::MatchingBracket => find_matching_bracket(buffer, line, col, pairs)?,
                 _ => fixed_target(buffer, motion, line, col, count, text_rows, folds)?,
+            };
+            let inside = operate
+                && matches!(
+                    motion,
+                    Motion::TillCharBack(_) | Motion::RepeatTillCharBack(_)
+                );
+            let col = if inside {
+                col
+            } else {
+                buffer.char_start(line, col)
             };
             return Some(MotionEnd {
                 line,
@@ -336,7 +346,7 @@ pub(crate) fn motion_end(
     };
     // Neovim's `adjust_cursor`: only a selection stays on the line break.
     if motion_use != MotionUse::Select && end.col > 0 && end.col >= walker.len(end.line) {
-        end.col -= 1;
+        end.col = buffer.last_char_col(end.line);
         end.inclusive = true;
     }
     Some(end)
@@ -390,9 +400,14 @@ fn find_paragraph(
     // Forward motions that reach the last line take all of it.
     let len = walker.len(current.min(last_line));
     let takes_last_line = forward && boundary != '}' && current == last_line && len > 0;
+    let col = if takes_last_line {
+        walker.buf.last_char_col(last_line)
+    } else {
+        0
+    };
     Some(MotionEnd {
         line: current.min(last_line),
-        col: if takes_last_line { len - 1 } else { 0 },
+        col,
         inclusive: takes_last_line,
         fails: false,
     })
@@ -445,12 +460,11 @@ fn fixed_target(
     folds: &ClosedFolds,
 ) -> Option<(usize, usize)> {
     match motion {
-        Motion::Left => Some((line, col.saturating_sub(count))),
+        Motion::Left => Some((line, buffer.col_backward(line, col, count))),
 
         Motion::Right => {
-            let line_len = buffer.line_len(line);
-            let new_col = (col + count).min(line_len.saturating_sub(1));
-            Some((line, new_col))
+            let new_col = buffer.col_forward(line, col, count);
+            Some((line, new_col.min(buffer.last_char_col(line))))
         }
 
         Motion::Up => Some((folds.up(line, count), col)),
@@ -465,10 +479,7 @@ fn fixed_target(
 
         Motion::DisplayLineStart => Some((line, 0)),
 
-        Motion::DisplayLineEnd => {
-            let line_len = buffer.line_len(line);
-            Some((line, line_len.saturating_sub(1)))
-        }
+        Motion::DisplayLineEnd => Some((line, buffer.last_char_col(line))),
 
         Motion::DisplayLineFirstNonBlank => {
             let first_non_blank = find_first_non_blank(buffer, line);
@@ -503,8 +514,7 @@ fn fixed_target(
 
         Motion::LineEnd => {
             let target_line = line_of_count(buffer, line, count, folds)?;
-            let line_len = buffer.line_len(target_line);
-            Some((target_line, line_len.saturating_sub(1)))
+            Some((target_line, buffer.last_char_col(target_line)))
         }
 
         Motion::LastNonBlank => {
@@ -904,11 +914,12 @@ fn find_first_non_blank(buffer: &Buffer, line: usize) -> usize {
     0
 }
 
+/// Vim g_: a character is blank when its first code point is.
 fn find_last_non_blank(buffer: &Buffer, line: usize) -> usize {
     let line_len = buffer.line_len(line);
     for c in (0..line_len).rev() {
         if let Some(ch) = buffer.char_at(line, c) {
-            if !is_blank(ch) {
+            if !is_blank(ch) && buffer.starts_character(line, c) {
                 return c;
             }
         }
@@ -925,6 +936,10 @@ pub(crate) fn last_addressable_line(buffer: &Buffer) -> usize {
 ///
 /// `repeat` marks `;` and `,`: a till with a count of 1 then skips the
 /// adjacent character, or it could never move again (:h cpo-;).
+///
+/// The target is a whole character: `f` does not find a base that has
+/// combining characters. `T` stops one code point past the target, which under
+/// an operator is still inside a target of several.
 fn find_char(
     buffer: &Buffer,
     line: usize,
@@ -936,18 +951,27 @@ fn find_char(
 ) -> Option<(usize, usize)> {
     let till = matches!(find, FindCharType::TillForward | FindCharType::TillBackward);
     let skip = usize::from(repeat && till && count == 1);
-    let is_target = |c: &usize| buffer.char_at(line, *c) == Some(target);
+    let is_target =
+        |c: &usize| buffer.char_at(line, *c) == Some(target) && buffer.starts_character(line, *c);
     let nth = count.checked_sub(1)?;
 
     let len = buffer.line_len(line);
 
     let found = match find {
-        FindCharType::Forward | FindCharType::TillForward => (col + 1 + skip..len)
-            .filter(is_target)
-            .nth(nth)
-            .map(|found| if till { found - 1 } else { found }),
+        FindCharType::Forward | FindCharType::TillForward => {
+            (buffer.col_forward(line, col, 1 + skip)..len)
+                .filter(is_target)
+                .nth(nth)
+                .map(|found| {
+                    if till {
+                        buffer.col_backward(line, found, 1)
+                    } else {
+                        found
+                    }
+                })
+        }
         FindCharType::Backward | FindCharType::TillBackward => {
-            (0..col.saturating_sub(skip).min(len))
+            (0..buffer.col_backward(line, col.min(len), skip))
                 .rev()
                 .filter(is_target)
                 .nth(nth)

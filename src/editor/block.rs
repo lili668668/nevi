@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use super::{Change, Cursor, Editor, MarkEffect, RegisterContent};
+use crate::grapheme;
 use crate::screen_column;
 
 /// Lines `top..=bottom` between the screen columns `left` and `right`, both
@@ -128,8 +129,9 @@ impl Editor {
         let mut last = (0, 0);
         let (mut column, mut len, mut end) = (0, 0, 0);
         let mut in_block = false;
-        for (index, ch) in self.block_chars(line).enumerate() {
-            let width = screen_column::char_width(ch, column, tab_width);
+        let cells = screen_column::cells(self.block_chars(line), 0, tab_width);
+        for (index, cell) in cells.enumerate() {
+            let width = cell.width;
             if width > 0 {
                 if column >= past {
                     break;
@@ -399,8 +401,10 @@ impl Editor {
             let mut text = part.start;
             let mut text_column = column;
             if part.before > 0 {
-                text_column = screen_column::advance_column(column, chars[text], tab_width);
-                text += 1;
+                let next = grapheme::end(chars.as_slice(), text);
+                let cut = chars[text..next].iter().copied();
+                text_column = screen_column::column_after(column, cut, tab_width);
+                text = next;
             }
             while let Some(&ch) = chars.get(text).filter(|ch| matches!(ch, ' ' | '\t')) {
                 text_column = screen_column::advance_column(text_column, ch, tab_width);
@@ -408,13 +412,15 @@ impl Editor {
             }
             let destination = text_column - (text_column - block.left).min(columns);
             let mut kept = part.start;
-            while let Some(&ch) = chars.get(kept) {
-                let next = screen_column::advance_column(column, ch, tab_width);
+            while kept < chars.len() {
+                let past = grapheme::end(chars.as_slice(), kept);
+                let character = chars[kept..past].iter().copied();
+                let next = screen_column::column_after(column, character, tab_width);
                 if next > destination {
                     break;
                 }
                 column = next;
-                kept += 1;
+                kept = past;
             }
             if kept < text {
                 self.splice_line(line, kept..text, &" ".repeat(destination - column));

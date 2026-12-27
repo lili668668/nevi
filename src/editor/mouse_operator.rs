@@ -174,7 +174,7 @@ impl Editor {
         } else {
             col >= len
         };
-        Some(((line, col.min(len.saturating_sub(1))), past_end))
+        Some(((line, col.min(self.buffer().last_char_col(line))), past_end))
     }
 
     /// The text between two positions, with Vim's `:h exclusive` adjustments.
@@ -185,6 +185,9 @@ impl Editor {
                 _ if start == end && len(start.0) == 0 => Span::Empty,
                 (line, _) if line > start.0 && len(line) == 0 => {
                     Span::Chars(start, (line - 1, len(line - 1)))
+                }
+                (line, col) if col < len(line) => {
+                    Span::Chars(start, (line, self.buffer().char_end(line, col) - 1))
                 }
                 _ => Span::Chars(start, end),
             };

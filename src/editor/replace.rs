@@ -1,12 +1,13 @@
 use super::newline::LineBreak;
 use super::{Change, Cursor, Editor, MarkEffect, Mode};
+use crate::grapheme;
 use crate::screen_column;
 
 /// What a position typed in `R` mode took the place of.
 #[derive(Debug)]
 enum Replaced {
     /// The character that was there, or none where one was added.
-    Char(Option<char>),
+    Char(Option<String>),
     /// A line break, with the blanks it dropped.
     LineBreak(String),
 }
@@ -30,20 +31,33 @@ impl Editor {
     }
 
     /// Replace the character under the cursor while remaining in `R` mode.
+    /// Every code point typed takes one, a combining one too.
     pub(super) fn replace_mode_char(&mut self, ch: char) {
         if ch == '\n' {
             self.replace_mode_newline(LineBreak::Replacing);
             return;
         }
-        let line = self.cursor.line;
-        let col = self.cursor.col;
-        let original = self.text_chars(line).nth(col);
-        if let Some(old_char) = original {
-            self.record_change(Change::delete(line, col, old_char.to_string()));
-            self.buffers[self.current_buffer_idx].delete_char(line, col);
-        }
+        let Cursor { line, col } = self.cursor;
+        let original = self.take_char_at(line, col);
         self.insert_text_at_cursor(ch.encode_utf8(&mut [0; 4]));
         self.replace_session.replaced.push(Replaced::Char(original));
+    }
+
+    /// Delete the character starting at `col` and return it, or none at the
+    /// end of the line.
+    fn take_char_at(&mut self, line: usize, col: usize) -> Option<String> {
+        let past = self.buffer().char_end(line, col);
+        let taken: String = self
+            .text_chars(line)
+            .skip(col)
+            .take(past.saturating_sub(col))
+            .collect();
+        if taken.is_empty() {
+            return None;
+        }
+        self.record_change(Change::delete(line, col, taken.clone()));
+        self.buffers[self.current_buffer_idx].apply_change(line, col, &taken, "");
+        Some(taken)
     }
 
     /// Add a character without replacing one, which `<BS>` then takes away.
@@ -99,10 +113,11 @@ impl Editor {
 
     /// Step back one character and undo what `R` did there.
     pub(super) fn replace_mode_restore(&mut self) {
-        let line = self.cursor.line;
-        let Some(col) = self.cursor.col.checked_sub(1) else {
+        let Cursor { line, col: after } = self.cursor;
+        if after == 0 {
             return;
-        };
+        }
+        let col = self.buffer().col_backward(line, after, 1);
         self.cursor.col = col;
         let (start_line, start_col) = self.replace_start();
         let before_start = line == start_line && col < start_col;
@@ -114,14 +129,10 @@ impl Editor {
         let Some(Replaced::Char(original)) = original else {
             return;
         };
-        let typed = self.text_chars(line).nth(col);
-        if let Some(typed) = typed {
-            self.record_change(Change::delete(line, col, typed.to_string()));
-            self.buffers[self.current_buffer_idx].delete_char(line, col);
-        }
-        if let Some(old_char) = original {
-            self.record_change(Change::insert(line, col, old_char.to_string()));
-            self.buffers[self.current_buffer_idx].insert_char(line, col, old_char);
+        self.take_char_at(line, col);
+        if let Some(original) = original {
+            self.record_change(Change::insert(line, col, original.clone()));
+            self.buffers[self.current_buffer_idx].insert_str(line, col, &original);
         }
     }
 
@@ -173,16 +184,13 @@ impl Editor {
         let line = self.cursor.line;
         let start_col = self.cursor.col;
         let line_len = self.buffer().line_len(line);
-        if line_len.saturating_sub(start_col) < count {
+        let Some(past) = self.past_counted_chars(count) else {
             self.fail_command();
             return;
-        }
+        };
 
-        let end_col = start_col + count - 1;
+        let end_col = past - 1;
         let old_text = self.get_range_text(line, start_col, line, end_col);
-        if old_text.chars().count() != count {
-            return;
-        }
 
         // `r<CR>` is Vim's `i<CR><Esc>`, so 'autoindent' applies to it: the new
         // line copies the indent, unless nothing but blanks would follow it.
@@ -227,10 +235,10 @@ impl Editor {
         let count = count.max(1);
         let line = self.cursor.line;
         let start_col = self.cursor.col;
-        if self.buffer().line_len(line).saturating_sub(start_col) < count {
+        let Some(past) = self.past_counted_chars(count) else {
             self.fail_command();
             return;
-        }
+        };
         let source = if above {
             line.checked_sub(1)
         } else {
@@ -238,9 +246,11 @@ impl Editor {
         };
         let tab_width = self.get_effective_tab_width();
         let mut chars: Vec<char> = self.text_chars(line).collect();
-        let removed: String = chars[start_col..start_col + count].iter().collect();
+        let removed: String = chars[start_col..past].iter().collect();
         let mut column = self.cursor_screen_column();
-        for col in start_col..start_col + count {
+        let mut col = start_col;
+        for _ in 0..count {
+            let next = grapheme::next(chars.as_slice(), col);
             if col > start_col {
                 column = screen_column::cells_of(chars.iter().copied(), col, tab_width).0;
             }
@@ -250,12 +260,31 @@ impl Editor {
                     .char_at(source, source_col)
                     .filter(|_| source_col < self.buffer().line_len(source))
             });
-            if let Some(ch) = shown {
-                chars[col] = ch;
+            match shown {
+                Some(ch) => {
+                    chars.splice(col..next, [ch]);
+                    col += 1;
+                }
+                None => col = next,
             }
         }
-        let replacement: String = chars[start_col..start_col + count].iter().collect();
-        self.overwrite_at_cursor(removed, &replacement, (line, start_col + count - 1));
+        let replacement: String = chars[start_col..col].iter().collect();
+        self.overwrite_at_cursor(removed, &replacement, (line, col - 1));
+    }
+
+    /// Where the `count` characters from the cursor end, when the line has
+    /// that many.
+    fn past_counted_chars(&self, count: usize) -> Option<usize> {
+        let Cursor { line, col } = self.cursor;
+        let len = self.buffer().line_len(line);
+        let mut past = col;
+        for _ in 0..count {
+            if past >= len {
+                return None;
+            }
+            past = self.buffer().char_end(line, past);
+        }
+        Some(past)
     }
 
     fn overwrite_at_cursor(&mut self, removed: String, replacement: &str, end: (usize, usize)) {

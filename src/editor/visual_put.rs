@@ -64,8 +64,8 @@ impl Editor {
             self.set_error("E29: No inserted text yet");
             if self.mode != Mode::VisualLine {
                 if put.cursor_after {
-                    let len = self.buffer().line_len(self.cursor.line);
-                    self.cursor.col = (self.cursor.col + 1).min(len);
+                    let Cursor { line, col } = self.cursor;
+                    self.cursor.col = self.buffer().char_end(line, col);
                 }
                 return;
             }
@@ -295,7 +295,7 @@ impl Editor {
         let Cursor { line, col } = self.cursor;
         let after = col < left;
         let is_block = matches!(content, RegisterContent::Block { .. });
-        let at = col + usize::from(after && self.buffer().line_len(line) > 0);
+        let at = self.put_column(after);
         let mut tail_blanks = 0;
         let content = match content {
             RegisterContent::Chars(text) if put.adjust_indent => {

@@ -76,26 +76,37 @@ impl Editor {
             let (mut cursor_byte_col, mut cursor_vcol) = (None, None);
             // Characters before the line break.
             let line_end = buffer.line_len(line_idx);
-            for (col, ch) in line.chars().enumerate() {
+            let mut start = 0;
+            let cells = screen_column::cells(line.chars(), 0, tab_width);
+            for (col, cell) in cells.enumerate() {
+                let ch = cell.ch;
                 let in_line = col < line_end;
-                let is_blank = is_vim_space(ch);
-                if !is_blank && !in_word {
-                    words += 1;
+                if cell.starts {
+                    start = col;
+                    let is_blank = is_vim_space(ch);
+                    if !is_blank && !in_word {
+                        words += 1;
+                    }
+                    in_word = !is_blank;
+                    chars += 1;
                 }
-                in_word = !is_blank;
-                chars += 1;
                 bytes += ch.len_utf8();
-                let width = screen_column::char_width(ch, vcol, tab_width);
-                if line_idx == cursor_line && col <= cursor_col && in_line {
+                if line_idx == cursor_line && start <= cursor_col && in_line {
                     cursor_words = words;
                     cursor_chars = chars;
                     cursor_bytes = bytes;
-                    cursor_byte_col = Some(byte_col);
-                    cursor_vcol = Some(if ch == '\t' { vcol + width - 1 } else { vcol });
+                    if cell.starts {
+                        cursor_byte_col = Some(byte_col);
+                        cursor_vcol = Some(if ch == '\t' {
+                            vcol + cell.width - 1
+                        } else {
+                            vcol
+                        });
+                    }
                 }
                 if in_line {
                     byte_col += ch.len_utf8();
-                    vcol += width;
+                    vcol += cell.width;
                 }
             }
             if line_end < line.len_chars() {

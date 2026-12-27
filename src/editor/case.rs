@@ -88,7 +88,9 @@ impl Editor {
         }
 
         let start_col = self.cursor.col;
-        let end_col = (start_col + count.max(1) - 1).min(line_len.saturating_sub(1));
+        let line = self.cursor.line;
+        let past = self.buffer().col_forward(line, start_col, count.max(1));
+        let end_col = past - 1;
         self.transform_case(
             self.cursor.line,
             start_col,
@@ -98,7 +100,7 @@ impl Editor {
         );
         // Vim advances the cursor one past the last toggled char, clamped
         // to the line's last character (:h ~).
-        self.cursor.col = (end_col + 1).min(line_len.saturating_sub(1));
+        self.cursor.col = past.min(line_len.saturating_sub(1));
         self.clamp_cursor();
         self.expire_curswant();
     }
@@ -134,6 +136,8 @@ impl Editor {
     /// Case transformation on visual selection
     pub fn case_visual(&mut self, op: CaseOperator) {
         self.dot_repeat.mark_operator();
-        self.map_visual_selection_chars(|c| op.apply(c).to_string());
+        self.map_visual_selection_chars(|character| {
+            character.chars().map(|c| op.apply(c)).collect()
+        });
     }
 }

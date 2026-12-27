@@ -3,6 +3,7 @@
 //! [`Pattern::compile`] reads the pattern, and a [`Matcher`] looks for it in
 //! any [`SearchText`]. Positions are lines and byte columns.
 
+mod composing;
 mod matcher;
 mod parser;
 #[cfg(test)]
@@ -147,7 +148,8 @@ enum Engine {
         multiline: bool,
         positional: bool,
         ignore_case: bool,
-        compiled: RefCell<HashMap<String, std::rc::Rc<matcher::Compiled>>>,
+        ignore_composing: bool,
+        compiled: RefCell<HashMap<(bool, String), std::rc::Rc<matcher::Compiled>>>,
     },
 }
 
@@ -163,7 +165,9 @@ impl Pattern {
         let ignore_case = parsed
             .forced_case
             .unwrap_or_else(|| case.ignore && !(case.smart && has_uppercase(source)));
-        let engine = match plain_text(&parsed.tree) {
+        let plain = plain_text(&parsed.tree)
+            .filter(|(text, ..)| !parsed.ignore_composing && !text.chars().any(composing::is_mark));
+        let engine = match plain {
             Some((text, word_start, word_end)) => {
                 Engine::literal(text, word_start, word_end, ignore_case)?
             }
@@ -175,6 +179,7 @@ impl Pattern {
                     multiline,
                     positional,
                     ignore_case,
+                    ignore_composing: parsed.ignore_composing,
                     compiled: RefCell::new(HashMap::new()),
                 }
             }

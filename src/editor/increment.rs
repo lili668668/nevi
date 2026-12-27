@@ -10,6 +10,7 @@
 //! the first digit at or after the cursor and extend backwards. In Visual mode
 //! only the characters inside the selection are read, a `-` included.
 
+use crate::grapheme;
 use std::ops::Range;
 
 use super::{Change, Editor, Mode};
@@ -157,7 +158,7 @@ fn change_number(
 
     Some(NumberChange {
         start,
-        len: digits_end - start,
+        len: grapheme::end(chars, digits_end - 1) - start,
         text,
     })
 }

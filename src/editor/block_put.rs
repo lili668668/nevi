@@ -19,11 +19,14 @@ struct PutPoint {
 /// The cells a row of a block takes. Vim counts every tab in it in full when it
 /// pads the row.
 fn row_width(row: &str, tab_width: usize) -> usize {
-    row.chars()
-        .enumerate()
-        .map(|(index, ch)| {
-            let column = if index == 0 { 0 } else { tab_width };
-            screen_column::char_width(ch, column, tab_width)
+    screen_column::cells(row.chars(), 0, tab_width)
+        .filter(|cell| cell.starts)
+        .map(|cell| {
+            if cell.ch == '\t' {
+                tab_width
+            } else {
+                cell.width
+            }
         })
         .sum()
 }
@@ -63,7 +66,7 @@ impl Editor {
         let (start, end) = self.screen_cells(top, col);
         let column = if after { end } else { start };
 
-        let mut first = (top, col + usize::from(after));
+        let mut first = (top, self.put_column(after));
         let mut last = first;
         for (index, row) in text.split('\n').enumerate() {
             let line = top + index;
@@ -101,20 +104,18 @@ impl Editor {
 
     fn put_point(&self, line: usize, column: usize) -> PutPoint {
         let tab_width = self.get_effective_tab_width();
-        let mut chars = self.block_chars(line);
         let (mut reached, mut at) = (0, 0);
         let mut last = (0, 0, '\0');
         let mut followed = false;
-        for ch in chars.by_ref() {
-            let width = screen_column::char_width(ch, reached, tab_width);
-            if reached >= column && width > 0 {
-                followed = true;
-                break;
+        for cell in screen_column::cells(self.block_chars(line), 0, tab_width) {
+            if cell.starts {
+                if reached >= column {
+                    followed = true;
+                    break;
+                }
+                last = (at, cell.width, cell.ch);
+                reached += cell.width;
             }
-            if width > 0 {
-                last = (at, width, ch);
-            }
-            reached += width;
             at += 1;
         }
         let mut point = PutPoint {

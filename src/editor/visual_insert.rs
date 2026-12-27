@@ -64,11 +64,12 @@ impl Editor {
                 .unwrap_or_default()
         };
         let byte = Self::char_to_byte_idx(&text(line), col);
-        text(target)
+        let col = text(target)
             .char_indices()
             .take_while(|&(start, _)| start <= byte)
             .count()
-            .saturating_sub(1)
+            .saturating_sub(1);
+        self.buffer().char_start(target, col)
     }
 
     /// Start typing beside the selection from `start` to `end`. After `$`,
@@ -81,10 +82,17 @@ impl Editor {
         to_line_end: bool,
     ) {
         let (line, col) = if insert.append {
-            let len = self.buffer().line_len(end.0);
-            let last = end.1.min(len.saturating_sub(1));
+            let buffer = self.buffer();
+            let last = buffer.char_start(end.0, end.1.min(buffer.last_char_col(end.0)));
             let past = insert.past_last_char && !to_line_end;
-            (end.0, if past { (last + 1).min(len) } else { last })
+            (
+                end.0,
+                if past {
+                    buffer.char_end(end.0, last)
+                } else {
+                    last
+                },
+            )
         } else {
             (start.0, start.1.min(self.buffer().line_len(start.0)))
         };

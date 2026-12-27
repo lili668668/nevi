@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use fancy_regex::{Error, RegexBuilder, RuntimeError};
 
 use super::translate::{Line, Translation, Translator};
-use super::{Engine, MatchContext, Pattern, PatternError, SearchText};
+use super::{Engine, MatchContext, Pattern, PatternError, SearchText, composing};
 use crate::editor::Editor;
+use crate::grapheme;
 
 /// How often a backtracking match may backtrack on a short text; a longer one
 /// is allowed a few times its length.
@@ -163,11 +164,20 @@ impl<'a> Matcher<'a> {
     /// The column after the character at `byte`.
     pub fn next_col(&mut self, index: usize, byte: usize) -> usize {
         let line = self.cached(index);
-        byte + line
-            .text
-            .get(byte..)
-            .and_then(|rest| rest.chars().next())
-            .map_or(1, char::len_utf8)
+        let mut chars = line.text.get(byte..).unwrap_or_default().chars();
+        let Some(first) = chars.next() else {
+            return byte + 1;
+        };
+        if line.ascii {
+            return byte + 1;
+        }
+        let mut character = String::from(first);
+        for ch in chars {
+            if !grapheme::join(&mut character, ch) {
+                break;
+            }
+        }
+        byte + character.len()
     }
 
     fn check_time(&self) -> Result<(), PatternError> {
@@ -254,7 +264,8 @@ impl<'a> Matcher<'a> {
                     count: self.text.line_count(),
                     text: hay,
                 };
-                let compiled = pattern.compiled(self.context, Some(line), hay.len())?;
+                let combined = !hay.is_ascii();
+                let compiled = pattern.compiled(self.context, Some(line), combined, hay.len())?;
                 self.run(&compiled, hay, col)
             }
         }
@@ -351,9 +362,10 @@ impl<'a> Matcher<'a> {
             .get(line + 1)
             .copied()
             .unwrap_or(joined.text.len());
+        let combined = !joined.text.is_ascii();
         let compiled = self
             .pattern
-            .compiled(self.context, None, joined.text.len())?;
+            .compiled(self.context, None, combined, joined.text.len())?;
         let known = joined.probe.filter(|(searched, span)| {
             from >= *searched && span.is_none_or(|span| from <= span.raw)
         });
@@ -468,7 +480,10 @@ impl<'a> Matcher<'a> {
                     count: self.text.line_count(),
                     text: hay,
                 });
-                let compiled = self.pattern.compiled(self.context, context, hay.len())?;
+                let combined = !hay.is_ascii();
+                let compiled = self
+                    .pattern
+                    .compiled(self.context, context, combined, hay.len())?;
                 let captures = compiled
                     .regex
                     .captures_from_pos(hay, from)
@@ -491,11 +506,11 @@ impl<'a> Matcher<'a> {
 /// before it; `\>` needs one at its end and none after it.
 fn bounded(hay: &str, start: usize, end: usize, word_start: bool, word_end: bool) -> bool {
     let word = |ch: Option<char>| ch.is_some_and(Editor::is_word_char);
-    let starts = !word_start
-        || (word(hay[start..].chars().next()) && !word(hay[..start].chars().next_back()));
-    let ends =
-        !word_end || (word(hay[..end].chars().next_back()) && !word(hay[end..].chars().next()));
-    starts && ends
+    let before = |at: usize| hay[..at].chars().rev().find(|&ch| !composing::is_mark(ch));
+    let starts = !word_start || (word(hay[start..].chars().next()) && !word(before(start)));
+    let ends = !word_end || (word(before(end)) && !word(hay[end..].chars().next()));
+    let whole = !hay[end..].chars().next().is_some_and(composing::is_mark);
+    starts && ends && whole
 }
 
 impl Pattern {
@@ -507,7 +522,7 @@ impl Pattern {
                 count: 1,
                 text: "",
             });
-            self.compiled(&MatchContext::default(), line, 0)?;
+            self.compiled(&MatchContext::default(), line, false, 0)?;
         }
         Ok(())
     }
@@ -516,6 +531,7 @@ impl Pattern {
         &self,
         context: &MatchContext,
         line: Option<Line<'_>>,
+        combined: bool,
         length: usize,
     ) -> Result<Rc<Compiled>, PatternError> {
         let Engine::Regex {
@@ -523,6 +539,7 @@ impl Pattern {
             multiline,
             positional,
             ignore_case,
+            ignore_composing,
             compiled,
         } = &self.engine
         else {
@@ -532,13 +549,22 @@ impl Pattern {
             .saturating_add(length.saturating_mul(4))
             .next_power_of_two()
             .min(MAX_BACKTRACK_LIMIT);
-        let translate =
-            |line| Translator::new(*ignore_case, *multiline, context, line).translate(tree);
+        let translate = |line| {
+            Translator::new(
+                *ignore_case,
+                *multiline,
+                combined,
+                *ignore_composing,
+                context,
+                line,
+            )
+            .translate(tree)
+        };
         let (key, translation) = if *positional {
             let translation = translate(line)?;
-            (translation.source.clone(), Some(translation))
+            ((combined, translation.source.clone()), Some(translation))
         } else {
-            (String::new(), None)
+            ((combined, String::new()), None)
         };
         if let Some(found) = compiled.borrow().get(&key)
             && found.limit >= limit

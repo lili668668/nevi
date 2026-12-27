@@ -1,7 +1,7 @@
 //! `CTRL-O` in Insert and Replace mode (`:h i_CTRL-O`): one Normal mode
 //! command runs where the cursor is, then typing goes on.
 
-use super::{Editor, Mode, RegisterContent};
+use super::{Cursor, Editor, Mode, RegisterContent};
 use crate::input::Motion;
 
 /// What is needed to go back to typing once the command is done.
@@ -55,8 +55,9 @@ impl Editor {
             self.cursor.line = line;
             self.cursor.col = col;
         }
-        let len = self.buffer().line_len(self.cursor.line);
-        self.cursor.col = self.cursor.col.min(len.saturating_sub(1));
+        let Cursor { line, col } = self.cursor;
+        let last = self.buffer().last_char_col(line);
+        self.cursor.col = self.buffer().char_start(line, col.min(last));
         self.set_curswant(curswant);
         let version = self.buffer().version();
         let buffer_idx = self.current_buffer_idx;
@@ -72,7 +73,7 @@ impl Editor {
         let curswant = self.curswant();
         let line = self.cursor.line;
         let len = self.buffer().line_len(line);
-        if len > 0 && self.cursor.col + 1 == len {
+        if len > 0 && self.buffer().char_end(line, self.cursor.col) == len {
             let (start, end) = self.screen_cells(line, self.cursor.col);
             let shown_at = if self.buffer().char_at(line, self.cursor.col) == Some('\t') {
                 end - 1

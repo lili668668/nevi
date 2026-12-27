@@ -1,8 +1,8 @@
 //! The tree of a Vim pattern written out in `fancy-regex` syntax.
 
 use super::parser::{Alternatives, Class, Collection, Item, Look, Node, Position, Posix, Relation};
-use super::{MatchContext, PatternError, VisualKind};
-use crate::screen_column::advance_column;
+use super::{MatchContext, PatternError, VisualKind, composing};
+use crate::screen_column::{cells, column_after};
 
 /// The characters `\k`, `\<` and `\>` take as part of a word, as
 /// `Editor::is_word_char` does.
@@ -36,6 +36,10 @@ pub(super) struct Translator<'a> {
     ignore_case: bool,
     /// The text searched is all lines joined, not a single one.
     multiline: bool,
+    /// The text searched may hold characters of several code points.
+    combined: bool,
+    /// `\Z`: combining characters are not compared.
+    ignore_composing: bool,
     context: &'a MatchContext,
     line: Option<Line<'a>>,
     next_group: usize,
@@ -306,12 +310,16 @@ impl<'a> Translator<'a> {
     pub(super) fn new(
         ignore_case: bool,
         multiline: bool,
+        combined: bool,
+        ignore_composing: bool,
         context: &'a MatchContext,
         line: Option<Line<'a>>,
     ) -> Self {
         Translator {
             ignore_case,
             multiline,
+            combined,
+            ignore_composing,
             context,
             line,
             next_group: 0,
@@ -326,7 +334,17 @@ impl<'a> Translator<'a> {
 
     pub(super) fn translate(mut self, tree: &Alternatives) -> Result<Translation, PatternError> {
         let mut out = String::new();
-        self.alternatives(&mut out, tree)?;
+        if self.combined {
+            out.push_str(composing::MATCH_START);
+            out.push_str("(?:");
+            self.alternatives(&mut out, tree)?;
+            out.push(')');
+            if !self.ignore_composing {
+                out.push_str(&format!("(?![{}])", composing::MARKS));
+            }
+        } else {
+            self.alternatives(&mut out, tree)?;
+        }
         self.result.source = out;
         Ok(self.result)
     }
@@ -344,6 +362,17 @@ impl<'a> Translator<'a> {
                 let required = position + 1 < concats.len();
                 if required {
                     out.push_str("(?=");
+                }
+                let leads = |node: &Node| match node {
+                    Node::Literal(ch) => composing::is_mark(*ch),
+                    _ => false,
+                };
+                if self.combined && nodes.first().is_some_and(leads) {
+                    out.push_str(&format!(
+                        "[^{}\\n][{}]*?",
+                        composing::MARKS,
+                        composing::MARKS
+                    ));
                 }
                 for node in nodes {
                     self.node(out, node)?;
@@ -365,7 +394,10 @@ impl<'a> Translator<'a> {
     fn node(&mut self, out: &mut String, node: &Node) -> Result<(), PatternError> {
         match node {
             Node::Literal(ch) => self.literal(out, *ch),
-            Node::AnyChar { newline } => out.push_str(if *newline { "(?s:.)" } else { "[^\\n]" }),
+            Node::AnyChar { newline } => {
+                let any = if *newline { "(?s:.)" } else { "[^\\n]" };
+                self.character(out, any);
+            }
             Node::Class {
                 class,
                 negated,
@@ -381,9 +413,13 @@ impl<'a> Translator<'a> {
                     let added = if *newline { "\\n" } else { "" };
                     format!("[{set}{added}]")
                 };
-                out.push_str(&brackets);
+                self.character(out, &brackets);
             }
-            Node::Collection(collection) => self.collection(out, collection),
+            Node::Collection(collection) => {
+                let mut set = String::new();
+                self.collection(&mut set, collection);
+                self.character(out, &set);
+            }
             Node::LineStart => out.push_str(if self.multiline { "(?m:^)" } else { "\\A" }),
             Node::LineEnd => out.push_str(if self.multiline { "(?m:$)" } else { "\\z" }),
             Node::FileStart => match &self.line {
@@ -395,9 +431,11 @@ impl<'a> Translator<'a> {
                 Some(_) => out.push_str("\\z"),
                 None => out.push_str("(?=\\n?\\z)"),
             },
+            Node::WordStart if self.combined => out.push_str(&composing::word_start(KEYWORD)),
             Node::WordStart => {
                 out.push_str(&format!("(?<![{KEYWORD}])(?=[{KEYWORD}])"));
             }
+            Node::WordEnd if self.combined => out.push_str(&composing::word_end(KEYWORD)),
             Node::WordEnd => {
                 out.push_str(&format!("(?<=[{KEYWORD}])(?![{KEYWORD}])"));
             }
@@ -475,7 +513,30 @@ impl<'a> Translator<'a> {
         Ok(())
     }
 
+    /// An atom that takes any one of many characters.
+    fn character(&self, out: &mut String, atom: &str) {
+        if self.combined {
+            out.push_str(&composing::whole_character(atom));
+        } else {
+            out.push_str(atom);
+        }
+    }
+
     fn literal(&self, out: &mut String, ch: char) {
+        if self.combined && composing::is_mark(ch) {
+            let marks = composing::MARKS;
+            out.push_str(&format!("(?:[{marks}]*?"));
+            push_literal(out, ch);
+            out.push_str(&format!("[{marks}]*)"));
+            return;
+        }
+        self.plain_literal(out, ch);
+        if self.combined && self.ignore_composing {
+            out.push_str(composing::REST);
+        }
+    }
+
+    fn plain_literal(&self, out: &mut String, ch: char) {
         let folds = self.ignore_case && (ch.to_lowercase().ne([ch]) || ch.to_uppercase().ne([ch]));
         if folds {
             out.push_str("(?i:");
@@ -651,17 +712,15 @@ impl<'a> Translator<'a> {
             Position::ScreenColumn(relation, number) => {
                 let number = number.unwrap_or_else(|| {
                     let cursor = context.cursor_line.chars().take(context.cursor.1);
-                    cursor.fold(0, |column, ch| {
-                        advance_column(column, ch, context.tab_width)
-                    }) + 1
+                    column_after(0, cursor, context.tab_width) + 1
                 });
                 let (mut column, mut before, mut starts_there) = (0, 0, false);
-                for ch in text.chars().chain([' ']) {
-                    if column + 1 >= number {
+                for cell in cells(text.chars().chain([' ']), 0, context.tab_width) {
+                    if cell.starts && column + 1 >= number {
                         starts_there = column + 1 == number;
                         break;
                     }
-                    column = advance_column(column, ch, context.tab_width);
+                    column += cell.width;
                     before += 1;
                 }
                 match relation {
@@ -704,13 +763,19 @@ impl<'a> Translator<'a> {
                         ),
                         VisualKind::Block { left, right } => {
                             let (mut column, mut low, mut high) = (0, None, 0);
-                            for (offset, ch) in text.chars().enumerate() {
-                                let next = advance_column(column, ch, context.tab_width);
-                                if next > left && column <= right {
+                            let mut inside = false;
+                            for (offset, cell) in
+                                cells(text.chars(), 0, context.tab_width).enumerate()
+                            {
+                                if cell.starts {
+                                    let next = column + cell.width;
+                                    inside = next > left && column <= right;
+                                    column = next;
+                                }
+                                if inside {
                                     low.get_or_insert(offset);
                                     high = offset;
                                 }
-                                column = next;
                             }
                             low.map_or(nothing, |low| (low, high))
                         }

@@ -23,7 +23,7 @@ fn left_showing(left: usize, (start, end): (usize, usize), width: usize) -> usiz
 fn col_covering(buffer: &Buffer, line: usize, column: usize, tab_width: usize) -> usize {
     line_slice(buffer, line).map_or(0, |text| {
         let view = screen_column::line_view(text, column, 1, tab_width);
-        view.start.min(text.len_chars().saturating_sub(1))
+        buffer.char_start(line, view.start.min(buffer.last_char_col(line)))
     })
 }
 

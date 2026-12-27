@@ -74,7 +74,7 @@ impl Editor {
 
         // Vim's `adjust_cursor_col` after a text object.
         if walker.cursor.col > 0 && walker.gchar_cursor() == NUL {
-            walker.cursor.col -= 1;
+            walker.oneleft();
         }
         let (linewise, keep_end) = (walker.linewise, walker.keep_end);
         let mut inclusive = walker.inclusive;
@@ -84,9 +84,7 @@ impl Editor {
         );
         if self.forced_motion == Some(ForcedMotion::Blockwise) && (linewise || start < end) {
             (start, end, inclusive) = self.cover_folds(start, end, inclusive, linewise);
-            end.col = end
-                .col
-                .min(self.buffer().line_len(end.line).saturating_sub(1));
+            end.col = end.col.min(self.buffer().last_char_col(end.line));
         }
         Some(MotionEnds {
             from: start,

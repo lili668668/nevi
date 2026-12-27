@@ -10,6 +10,7 @@ mod block_insert_cases;
 mod block_register_cases;
 mod case_operator_cases;
 mod char_argument_cases;
+mod cluster_cases;
 mod comment_cases;
 mod dot_count_cases;
 mod dot_undo_cases;
@@ -76,6 +77,7 @@ use block_insert_cases::BLOCK_INSERT_CASES;
 use block_register_cases::BLOCK_REGISTER_CASES;
 use case_operator_cases::CASE_OPERATOR_CASES;
 use char_argument_cases::CHAR_ARGUMENT_CASES;
+use cluster_cases::CLUSTER_CASES;
 use comment_cases::COMMENT_CASES;
 use dot_count_cases::DOT_COUNT_CASES;
 use dot_undo_cases::DOT_UNDO_CASES;
@@ -1699,6 +1701,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
         cases: SCREEN_COLUMN_CASES,
     },
     OracleCategory {
+        name: "clusters",
+        cases: CLUSTER_CASES,
+    },
+    OracleCategory {
         name: "side-scroll",
         cases: SIDE_SCROLL_CASES,
     },
@@ -2260,9 +2266,9 @@ vim.api.nvim_win_set_height(0, {})
 -- Neovim opens a file on the first nonblank, Nevi on the first column.
 vim.api.nvim_win_set_cursor(0, {{1, 0}})
 vim.api.nvim_feedkeys(keys, "xt", false)
--- nvim_win_get_cursor reports a byte column; Nevi columns count characters,
--- so use charcol() or any case whose cursor ends after a multibyte character
--- diverges on the column alone.
+-- nvim_win_get_cursor reports a byte column and Nevi columns count Unicode
+-- scalar values. charcol() counts a base and its combining characters as one,
+-- so count the scalar values before the cursor with strchars().
 local pos = vim.api.nvim_win_get_cursor(0)
 local levels, closed = {{}}, {{}}
 local folded = false
@@ -2278,7 +2284,7 @@ local snapshot = {{
   folds = folded and (table.concat(levels) .. " [" .. table.concat(closed, " ") .. "]") or "",
   lines = vim.api.nvim_buf_get_lines(0, 0, -1, false),
   cursor_line = pos[1] - 1,
-  cursor_col = vim.fn.charcol(".") - 1,
+  cursor_col = vim.fn.strchars(vim.api.nvim_get_current_line():sub(1, pos[2])),
   viewport_top = vim.fn.line("w0") - 1,
   mode = vim.api.nvim_get_mode().mode,
 }}

@@ -1,4 +1,6 @@
+use crate::grapheme;
 use crate::input::literal_key::LiteralKey;
+use crate::screen_column;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write as _;
@@ -1641,9 +1643,10 @@ impl CommandLine {
     /// Delete character before cursor (backspace)
     pub fn delete_char_before(&mut self) {
         if self.cursor > 0 {
-            self.cursor -= 1;
-            let byte_idx = self.char_to_byte_index(self.cursor);
-            self.input.remove(byte_idx);
+            let start = grapheme::around(&self.input, self.cursor).0;
+            let bytes = self.char_to_byte_index(start)..self.char_to_byte_index(self.cursor);
+            self.input.replace_range(bytes, "");
+            self.cursor = start;
             self.on_input_edited();
         }
     }
@@ -1651,8 +1654,9 @@ impl CommandLine {
     /// Delete character at cursor (delete key)
     pub fn delete_char_at(&mut self) {
         if self.cursor < self.char_count() {
-            let byte_idx = self.char_to_byte_index(self.cursor);
-            self.input.remove(byte_idx);
+            let past = grapheme::around(&self.input, self.cursor).1;
+            let bytes = self.char_to_byte_index(self.cursor)..self.char_to_byte_index(past);
+            self.input.replace_range(bytes, "");
             self.on_input_edited();
         }
     }
@@ -1663,7 +1667,7 @@ impl CommandLine {
             return;
         }
 
-        let chars: Vec<char> = self.input.chars().collect();
+        let chars = grapheme::bases(&self.input.chars().collect::<Vec<_>>());
         let start_cursor = self.cursor.min(chars.len());
         let mut cursor = start_cursor;
 
@@ -1713,16 +1717,12 @@ impl CommandLine {
 
     /// Move cursor left
     pub fn move_left(&mut self) {
-        if self.cursor > 0 {
-            self.cursor -= 1;
-        }
+        self.cursor = grapheme::around(&self.input, self.cursor).0;
     }
 
     /// Move cursor right
     pub fn move_right(&mut self) {
-        if self.cursor < self.char_count() {
-            self.cursor += 1;
-        }
+        self.cursor = grapheme::around(&self.input, self.cursor).1;
     }
 
     /// Move cursor to start
@@ -2045,7 +2045,7 @@ impl CommandLine {
             .chars()
             .take(self.cursor.min(self.char_count()))
             .collect::<String>();
-        1 + display_command_text(&prefix).chars().count()
+        screen_column::column_after(1, display_command_text(&prefix).chars(), 8)
     }
 
     fn on_input_edited(&mut self) {

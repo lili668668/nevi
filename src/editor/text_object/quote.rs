@@ -61,7 +61,8 @@ impl Walker<'_> {
 
         if let Some(other) = other {
             let (from, to) = (other.min(cursor), other.max(cursor));
-            inside_quotes = from > 0 && line.at(from - 1) == quote && line.at(to + 1) == quote;
+            let after = self.buf.char_end(self.cursor.line, to);
+            inside_quotes = from > 0 && line.at(from - 1) == quote && line.at(after) == quote;
             selected_quote = (from..=to).any(|col| line.at(col) == quote);
         }
 

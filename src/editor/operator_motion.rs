@@ -54,13 +54,13 @@ impl Walker<'_> {
             } else {
                 end.col = self.len(end.line);
                 if end.col > 0 {
-                    end.col -= 1;
+                    end.col = self.buf.last_char_col(end.line);
                     inclusive = true;
                 }
             }
         }
         if inclusive && end.col < self.len(end.line) {
-            end.col += 1;
+            end.col = self.buf.char_end(end.line, end.col);
         }
         Region {
             start,
@@ -160,8 +160,9 @@ impl Editor {
                 (Pos { line, col }, false)
             }
             Motion::DisplayLineMiddle => {
-                let last = buffer.line_len(cursor.line).saturating_sub(1);
-                let col = self.display_middle_col().min(last);
+                let col = self
+                    .display_middle_col()
+                    .min(buffer.last_char_col(cursor.line));
                 (Pos { col, ..cursor }, false)
             }
             // Nor has it a viewport, so dH, yM and cL are resolved here.
@@ -195,7 +196,7 @@ impl Editor {
         }
         let len = buffer.line_len(target.line);
         if self.forced_motion.is_some() && motion == Motion::Right && target.col >= len {
-            target.col = len.saturating_sub(1);
+            target.col = buffer.last_char_col(target.line);
             inclusive = len > 0;
         }
 
@@ -223,7 +224,7 @@ impl Editor {
                 | Motion::Place { .. } => target.col,
                 _ => self
                     .col_at_screen_column(target.line, self.curswant())
-                    .min(buffer.line_len(target.line).saturating_sub(1)),
+                    .min(buffer.last_char_col(target.line)),
             };
         }
 
@@ -584,11 +585,12 @@ impl Editor {
         let line = line.min(last_addressable_line(self.buffer()));
         let col = if exact {
             let len = self.buffer().line_len(line);
-            col.min(if matches!(name, '[' | ']' | '<' | '>') {
+            let col = col.min(if matches!(name, '[' | ']' | '<' | '>') {
                 len.saturating_sub(1)
             } else {
                 len
-            })
+            });
+            self.buffer().char_start(line, col)
         } else {
             self.find_first_non_blank(line)
         };

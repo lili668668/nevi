@@ -1,6 +1,7 @@
 //! `/`, `?`, `n`, `N`, `*`, `#`, `gn` and what they highlight
 //! (`:h search-commands`), on the pattern engine in [`crate::vim_regex`].
 
+use crate::grapheme;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -687,6 +688,8 @@ impl Editor {
         // Visual mode can rest on the line break.
         if !self.mode.is_visual() || position.1 > len {
             self.clamp_cursor();
+        } else {
+            self.cursor.col = self.buffer().char_start(position.0, position.1);
         }
         self.scroll_to_cursor();
     }
@@ -696,7 +699,7 @@ impl Editor {
         let (line, col) = found.position;
         let motion = Motion::SearchMatch {
             line,
-            col: col.min(self.buffer().line_len(line).saturating_sub(1)),
+            col: col.min(self.buffer().last_char_col(line)),
             linewise: found.linewise,
             inclusive: found.inclusive,
         };
@@ -1061,13 +1064,13 @@ impl Editor {
     }
 
     fn clamped(&self, (line, col): Position) -> Position {
-        let len = self.buffer().line_len(line);
+        let buffer = self.buffer();
         let most = if self.mode.is_visual() {
-            len
+            buffer.line_len(line)
         } else {
-            len.saturating_sub(1)
+            buffer.last_char_col(line)
         };
-        (line, col.min(most))
+        (line, buffer.char_start(line, col.min(most)))
     }
 
     /// Recompute the `[current/total]` statusline counter after a search jump.
@@ -1195,19 +1198,20 @@ impl Editor {
             ch if Self::is_word_char(ch) => 2,
             _ => 1,
         };
+        let bases = grapheme::bases(&chars);
         for keyword in [true, false] {
             let wanted = |ch: char| class(ch) == 2 || (!keyword && class(ch) == 1);
             let col = self.cursor.col.min(chars.len());
-            let Some(mut start) = (col..chars.len()).find(|&col| wanted(chars[col])) else {
+            let Some(mut start) = (col..chars.len()).find(|&col| wanted(bases[col])) else {
                 continue;
             };
-            let kind = class(chars[start]);
-            while start > 0 && class(chars[start - 1]) == kind {
+            let kind = class(bases[start]);
+            while start > 0 && class(bases[start - 1]) == kind {
                 start -= 1;
             }
             let end = (start..chars.len())
                 .find(|&col| {
-                    let here = class(chars[col]);
+                    let here = class(bases[col]);
                     if keyword { here != kind } else { here == 0 }
                 })
                 .unwrap_or(chars.len());
@@ -1232,8 +1236,9 @@ impl Editor {
             SearchDirection::Backward => "/?.*~[^$\\",
         };
         let keyword = |ch: Option<&char>| ch.is_some_and(|ch| Self::is_word_char(*ch));
+        let bases = grapheme::bases(&word);
         let mut pattern = String::new();
-        if whole_word && keyword(word.first()) {
+        if whole_word && keyword(bases.first()) {
             pattern.push_str("\\<");
         }
         for &ch in &word {
@@ -1242,7 +1247,7 @@ impl Editor {
             }
             pattern.push(ch);
         }
-        if whole_word && keyword(word.last()) {
+        if whole_word && keyword(bases.last()) {
             pattern.push_str("\\>");
         }
         self.search.record_history(pattern.clone());
@@ -1446,6 +1451,9 @@ impl Editor {
             Some((_, _, Some(ForcedMotion::Blockwise))) => Mode::VisualBlock,
             _ => Mode::Visual,
         };
+        let buffer = self.buffer();
+        let on_character = |(line, col): Position| (line, buffer.char_start(line, col));
+        let (anchor, cursor) = (on_character(anchor), on_character(cursor));
         self.visual = VisualSelection::new(anchor.0, anchor.1);
         (self.cursor.line, self.cursor.col) = cursor;
         self.set_curswant(curswant);
@@ -1483,8 +1491,9 @@ impl Editor {
 /// text, and whether there was one (Vim's `incl()`).
 fn increment(buffer: &Buffer, (line, col): Position) -> (Position, bool) {
     let len = buffer.line_len(line);
-    if col + 1 < len {
-        ((line, col + 1), true)
+    let next = buffer.char_end(line, col);
+    if next < len {
+        ((line, next), true)
     } else if line + 1 < buffer.addressable_line_count() {
         ((line + 1, 0), true)
     } else {
@@ -1495,12 +1504,9 @@ fn increment(buffer: &Buffer, (line, col): Position) -> (Position, bool) {
 /// The position before `position`, skipping line breaks as [`increment`] does.
 fn decrement(buffer: &Buffer, (line, col): Position) -> (Position, bool) {
     if col > 0 {
-        ((line, col - 1), true)
+        ((line, buffer.col_backward(line, col, 1)), true)
     } else if line > 0 {
-        (
-            (line - 1, buffer.line_len(line - 1).saturating_sub(1)),
-            true,
-        )
+        ((line - 1, buffer.last_char_col(line - 1)), true)
     } else {
         ((0, 0), false)
     }

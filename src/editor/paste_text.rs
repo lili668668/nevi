@@ -144,7 +144,7 @@ impl Editor {
 
         if !self.reject_read_only_edit() {
             let line = self.cursor.line;
-            let col = (self.cursor.col + 1).min(self.buffer().line_len(line));
+            let col = self.put_column(true);
             self.begin_change();
             self.record_change(
                 Change::insert(line, col, text.to_string()).with_mark_effect(MarkEffect::Charwise),

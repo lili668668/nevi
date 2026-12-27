@@ -28,6 +28,7 @@ impl Editor {
             .anchor_line
             .min(buffer.addressable_line_count().saturating_sub(1));
         let anchor_col = selection.anchor_col.min(buffer.line_len(anchor_line));
+        let anchor_col = buffer.char_start(anchor_line, anchor_col);
         self.input_state.forget_register();
         self.visual = VisualSelection::new(anchor_line, anchor_col);
         self.cursor.line = selection.cursor_line;
@@ -81,11 +82,9 @@ impl Editor {
         let mut left = count;
         while left > 0 {
             if forward {
-                let len = buffer.line_len(line);
-                if col < len {
-                    let step = left.min(len - col);
-                    col += step;
-                    left -= step;
+                if col < buffer.line_len(line) {
+                    col = buffer.char_end(line, col);
+                    left -= 1;
                 } else if line < last_line {
                     line += 1;
                     col = 0;
@@ -94,9 +93,8 @@ impl Editor {
                     break;
                 }
             } else if col > 0 {
-                let step = left.min(col);
-                col -= step;
-                left -= step;
+                col = buffer.col_backward(line, col, 1);
+                left -= 1;
             } else if line > 0 {
                 line -= 1;
                 col = buffer.line_len(line);

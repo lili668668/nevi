@@ -158,7 +158,7 @@ impl Editor {
         if self.settings.editor.auto_pairs {
             let next = self.buffer().char_at(self.cursor.line, self.cursor.col);
             if matches!(ch, ')' | ']' | '}' | '"' | '\'' | '`') && next == Some(ch) {
-                self.cursor.col += 1;
+                self.cursor.col = self.buffer().char_end(self.cursor.line, self.cursor.col);
                 return;
             }
             if let Some(close) = closing_pair(ch) {
@@ -230,7 +230,8 @@ impl Editor {
                 self.delete_char_before();
             }
         } else if self.settings.editor.auto_pairs && self.cursor_is_inside_empty_pair() {
-            self.delete_typed_chars(line, col - 1, 2);
+            let past = self.buffer().char_end(line, col);
+            self.delete_typed_chars(line, col - 1, past - (col - 1));
             self.cursor.col -= 1;
         } else if self.cursor_is_in_indent() {
             let target = self.previous_indent_stop();
@@ -271,9 +272,11 @@ impl Editor {
                 .is_some_and(|close| buffer.char_at(line, col) == Some(close))
     }
 
+    /// The first code point of the character before the cursor.
     fn char_before_cursor(&self) -> Option<char> {
-        let col = self.cursor.col.checked_sub(1)?;
-        self.buffer().char_at(self.cursor.line, col)
+        let Cursor { line, col } = self.cursor;
+        let buffer = self.buffer();
+        (col > 0).then(|| buffer.char_at(line, buffer.col_backward(line, col, 1)))?
     }
 
     /// Joining the line the insert started on with the one above moves the
@@ -296,7 +299,8 @@ impl Editor {
     fn type_delete(&mut self) {
         let Cursor { line, col } = self.cursor;
         if col < self.buffer().line_len(line) {
-            self.delete_typed_chars(line, col, 1);
+            let past = self.buffer().char_end(line, col);
+            self.delete_typed_chars(line, col, past - col);
         } else if line + 1 < self.buffer().addressable_line_count() {
             self.record_change(Change::delete(line, col, "\n".to_string()));
             self.buffers[self.current_buffer_idx].delete_char(line, col);
@@ -501,8 +505,12 @@ impl Editor {
         let line_len = self.buffer().line_len(previous.line);
         let last_line = self.buffer().addressable_line_count().saturating_sub(1);
         match movement {
-            TypingMove::Left => self.cursor.col = previous.col.saturating_sub(1),
-            TypingMove::Right => self.cursor.col = (previous.col + 1).min(line_len),
+            TypingMove::Left => {
+                self.cursor.col = self.buffer().col_backward(previous.line, previous.col, 1);
+            }
+            TypingMove::Right => {
+                self.cursor.col = self.buffer().char_end(previous.line, previous.col);
+            }
             TypingMove::Up | TypingMove::Down => {
                 self.move_line_while_typing(movement == TypingMove::Down);
             }
@@ -657,7 +665,7 @@ impl Editor {
         }
         self.enter_normal_mode();
         if cursor_after {
-            self.cursor.col += 1;
+            self.cursor.col = self.buffer().char_end(self.cursor.line, self.cursor.col);
             self.clamp_cursor();
         }
     }
