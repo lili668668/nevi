@@ -356,6 +356,8 @@ With `=`, `!`, `gc`, `gq`, `gw` and `zf`, which work on lines, each kind still d
 | `==` | Auto-indent current line |
 | `={motion}` | Auto-indent with motion |
 
+`=` indents by syntax in Rust, C, C++, Java, JavaScript, TypeScript, JSX, CSS, SCSS, JSON, TOML, HTML, PHP, Go and Swift files, and by brackets alone where no language is known, leaving lines outside every bracket as they are. Python, YAML, Ruby, shell, Markdown, Typst, Lua and other files laid out by indentation or keywords keep their indent, as do lines inside multi-line strings.
+
 ### Case
 
 | Key | Action |

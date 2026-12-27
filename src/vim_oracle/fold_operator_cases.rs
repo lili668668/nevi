@@ -2,6 +2,8 @@ use super::OracleCase;
 
 const TEXT: &str = "alpha one\nbeta two\n  gamma three\ndelta four\n  eps five\nzeta six\n  eta seven\ntheta eight\n  iota nine\nkappa ten\nlambda eleven\n";
 
+const BRACED_TEXT: &str = "alpha one {\nbeta two;\n  gamma three;\ndelta four;\n  eps five;\nzeta six;\n  eta seven;\ntheta eight;\n  iota nine;\nkappa ten;\n}\n";
+
 macro_rules! nest {
     () => {
         "4Gzfjzo3Gzf2jzo2Gzf5j9Gzfjgg"
@@ -82,7 +84,7 @@ pub(super) const FOLD_OPERATOR_CASES: &[OracleCase] = &[
     ),
     case!(
         "auto indent keeps the fold closed",
-        TEXT,
+        BRACED_TEXT,
         concat!(nest!(), "2G==")
     ),
     case!("gUU takes the whole fold", TEXT, concat!(nest!(), "2GgUU")),

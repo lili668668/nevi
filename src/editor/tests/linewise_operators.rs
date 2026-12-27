@@ -128,16 +128,19 @@ fn indent_motion_with_j_covers_two_lines() {
 
 #[test]
 fn reindent_with_h_m_l_covers_the_lines_on_screen() {
-    // Nothing opens a block, so = strips the indent from exactly the lines
-    // it covers. Ranges match Neovim's '[ and '] after the same keys.
-    let text: String = (1..=100).map(|i| format!("    line {i:03}\n")).collect();
+    // Every line is inside the one block and too deep, so = changes exactly
+    // the lines it covers. Ranges match Neovim's '[ and '] after the same keys.
+    let body: String = (2..=100)
+        .map(|i| format!("        line {i:03};\n"))
+        .collect();
+    let text = format!("{{\n{body}");
     for (motion, range) in [("H", 41..=49), ("M", 49..=51), ("L", 49..=62)] {
         let mut editor = editor_with(&text, (80, 24), 8);
         feed(&mut editor, &format!("50Gzt={motion}"));
         let reindented: Vec<usize> = lines(&editor)
             .iter()
             .enumerate()
-            .filter(|(_, line)| !line.starts_with(' '))
+            .filter(|(_, line)| line.starts_with("    line"))
             .map(|(i, _)| i)
             .collect();
         assert_eq!(reindented, range.clone().collect::<Vec<_>>(), "={motion}");

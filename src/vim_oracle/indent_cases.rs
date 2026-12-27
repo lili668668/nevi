@@ -229,4 +229,84 @@ pub(super) const INDENT_CASES: &[OracleCase] = &[
         initial_text: "      abc\n      def\n",
         keys: "0A<C-d><Esc>j.",
     },
+    OracleCase {
+        name: "= keeps nested brackets in step",
+        initial_text: "x {\ny {\nz\n}\n}\n",
+        keys: "gg=G",
+    },
+    OracleCase {
+        name: "= indents between braces on their own lines",
+        initial_text: "a\n{\n      b\n}\n",
+        keys: "gg=G",
+    },
+    OracleCase {
+        name: "= indents nested square brackets",
+        initial_text: "x = [\n1,\n[\n2\n]\n]\n",
+        keys: "gg=G",
+    },
+    OracleCase {
+        name: "= puts else beside its closing brace",
+        initial_text: "{\nif (x) {\ny;\n} else {\nz;\n}\n}\n",
+        keys: "gg=G",
+    },
+    OracleCase {
+        name: "= keeps a tab that already has the width",
+        initial_text: "{\n\tx;\ny;\n}\n",
+        keys: "gg=G",
+    },
+    OracleCase {
+        name: "= does not count a brace in a comment",
+        initial_text: "{\n// {\na;\n}\n",
+        keys: "gg=G",
+    },
+    OracleCase {
+        name: "= does not count a brace in a string",
+        initial_text: "{\nx = \"{\";\na;\n}\n",
+        keys: "gg=G",
+    },
+    OracleCase {
+        name: "= does not count a brace in a character",
+        initial_text: "{\nx = '{';\na;\n}\n",
+        keys: "gg=G",
+    },
+    OracleCase {
+        name: "= takes an apostrophe in text for no string",
+        initial_text: "{\nit isn't;\na;\n}\n",
+        keys: "gg=G",
+    },
+    OracleCase {
+        name: "== goes by an opener left where it is",
+        initial_text: "x {\n  y {\nz;\n  }\n}\n",
+        keys: "jj==",
+    },
+    OracleCase {
+        name: "== under an indented opener inside brackets",
+        initial_text: "{\n    x {\ny;\n    }\n}\n",
+        keys: "jj==",
+    },
+    OracleCase {
+        name: "= on a Visual selection inside brackets",
+        initial_text: "{\nif (x) {\ny;\n}\n}\n",
+        keys: "jVjj=",
+    },
+    OracleCase {
+        name: "= with a count inside brackets",
+        initial_text: "{\na;\nb;\nc;\n}\n",
+        keys: "j3==",
+    },
+    OracleCase {
+        name: "= twice over brackets changes nothing more",
+        initial_text: "{\n[\na;\n]\n}\n",
+        keys: "gg=Ggg=G",
+    },
+    OracleCase {
+        name: "= over brackets is undone in one step",
+        initial_text: "{\na;\n        b;\n}\n",
+        keys: "gg=Gu",
+    },
+    OracleCase {
+        name: "= over brackets repeats with .",
+        initial_text: "{\na;\n}\n{\nb;\n}\n",
+        keys: "j=j3j.",
+    },
 ];

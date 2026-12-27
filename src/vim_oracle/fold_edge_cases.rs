@@ -3,6 +3,8 @@ use super::OracleCase;
 const TEXT: &str = "alpha one\nbeta two\n  gamma three\ndelta four\n  eps five\nzeta six\n  eta seven\ntheta eight\n  iota nine\nkappa ten\nlambda eleven\n";
 const SHORT: &str = "alpha one\nbeta two\n  gamma three\ndelta four\n  eps five\nzeta six\n  eta seven\ntheta eight\n";
 
+const BRACED: &str = "alpha one {\n    beta two;\n  gamma three;\ndelta four;\n  eps five;\nzeta six;\n  eta seven;\ntheta eight;\n}\n";
+
 macro_rules! case {
     ($name:literal, $text:expr, $keys:expr) => {
         OracleCase {
@@ -1043,7 +1045,7 @@ pub(super) const FOLD_COLUMN_CASES: &[OracleCase] = &[
     ),
     case!(
         "the cursor column around closed folds, keys 3Gllll:3,5fold<CR>==k",
-        SHORT,
+        BRACED,
         "3Gllll:3,5fold<CR>==k"
     ),
     case!(

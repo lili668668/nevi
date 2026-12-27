@@ -3,6 +3,15 @@
 //! This module provides tree-sitter based indentation calculation for
 //! JavaScript, TypeScript, TSX, and JSX files.
 
+mod dialect;
+mod lex;
+mod reindent;
+mod tags;
+
+pub(crate) use dialect::Indenting;
+pub(crate) use reindent::reindented_widths;
+pub(crate) use tags::TagHints;
+
 use crate::screen_column::advance_column;
 use tree_sitter::Tree;
 

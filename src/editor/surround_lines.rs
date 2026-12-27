@@ -2,6 +2,7 @@
 //! lines, a linewise motion or text object puts each half on its own line.
 
 use super::{Change, Editor};
+use crate::indent::Indenting;
 
 /// What `ys` surrounds for a text object.
 pub(super) enum SurroundRange {
@@ -9,26 +10,6 @@ pub(super) enum SurroundRange {
     Lines(usize, usize),
     /// Characters, the last one included.
     Chars((usize, usize), (usize, usize)),
-}
-
-/// Whether `=` has brackets to indent this language by. Where indentation
-/// carries meaning, or there is no language, the lines are left as typed.
-fn reindents(language: &str) -> bool {
-    matches!(
-        language,
-        "rust"
-            | "javascript"
-            | "typescript"
-            | "tsx"
-            | "css"
-            | "scss"
-            | "json"
-            | "toml"
-            | "html"
-            | "go"
-            | "php"
-            | "swift"
-    )
 }
 
 impl Editor {
@@ -98,7 +79,7 @@ impl Editor {
         self.insert_recorded(first, 0, &opening);
 
         let close_line = last + usize::from(!first_is_empty) + usize::from(!takes_last_line);
-        let reindent = self.syntax.language_name().is_some_and(reindents);
+        let reindent = matches!(self.indenting(), Indenting::Syntax(_));
         if reindent {
             self.auto_indent_lines(first, close_line);
         }

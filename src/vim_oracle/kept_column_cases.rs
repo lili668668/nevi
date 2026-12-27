@@ -38,6 +38,16 @@ const fn blank(name: &'static str, keys: &'static str) -> OracleCase {
     }
 }
 
+const BRACED_TEXT: &str = "{\n  one two three four;\nabcdefghij;\n}\n";
+
+const fn braced(name: &'static str, keys: &'static str) -> OracleCase {
+    OracleCase {
+        name,
+        initial_text: BRACED_TEXT,
+        keys,
+    }
+}
+
 /// Where the cursor's column goes with 'nostartofline', verified against real
 /// Neovim.
 pub(super) const KEPT_COLUMN_CASES: &[OracleCase] = &[
@@ -79,8 +89,8 @@ pub(super) const KEPT_COLUMN_CASES: &[OracleCase] = &[
         "gJ on the last line selected goes to the first column",
         "GlllllVgJ",
     ),
-    case("= stays in the column", "lllll=="),
-    case("= over a motion stays in the column", "lllll=j"),
+    braced("= stays in the column", "jlllll=="),
+    braced("= over a motion stays in the column", "jlllll=j"),
     ex("a line number keeps the column", "llll:6<CR>"),
     ex(
         "the column survives a line number on an empty line",

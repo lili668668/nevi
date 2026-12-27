@@ -137,6 +137,7 @@ difference is a decision, not an accident.
 | Keybind | Nevi behavior | Stock Vim behavior |
 |---------|---------------|--------------------|
 | `]m` `[m` `]M` `[M` | Tree-sitter function boundaries | Brace-scanning heuristic that misfires in Rust-style code |
+| `=` | Indents by Nevi's own rules and leaves the indent alone where it has none (Python, YAML, Ruby, shell, Markdown, plain text outside brackets) | Indents with the language's indent script, else by C indenting |
 | `gI` | LSP go-to-implementation | Insert at column 1 |
 | `s` | Labeled jump to any visible text; `cl` still substitutes | Substitute characters under the cursor |
 | `S{char}` (visual) | Surround the selection | Substitute the selected lines |
