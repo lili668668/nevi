@@ -27,6 +27,7 @@ mod folds;
 mod forced_motion;
 mod formatting;
 mod man_window;
+mod motion_kind;
 mod save;
 mod visual_count;
 pub(crate) use folds::ClosedFolds;
@@ -40,10 +41,12 @@ pub use save::{FormatRequest, SaveProgress, SaveSummary, WriteOptions};
 mod history;
 mod increment;
 mod insert_paging;
+mod join;
 mod jumps;
 mod macro_registers;
 mod macros;
 mod mark_adjust;
+mod mark_commands;
 mod marks;
 mod mouse;
 mod mouse_operator;
@@ -90,7 +93,7 @@ pub use visual_put::VisualPut;
 pub use visual_repeat::VisualExtent;
 pub use workspace_edit::WorkspaceEditOutcome;
 
-pub(crate) use ex_range::LineRange;
+pub(crate) use ex_range::{LineRange, RangeQuestion};
 pub(crate) use marked_lines::MarkedLines;
 use replace::ReplaceSession;
 use search::{CompiledSearch, SearchOffset};
@@ -1057,6 +1060,8 @@ pub struct Editor {
     pub(crate) last_substitute: Option<LastSubstitute>,
     /// The `c` flag's questions, while they wait for an answer.
     pub(crate) substitute_confirm: Option<SubstituteConfirm>,
+    /// A `:` command line waiting to hear whether to swap its range.
+    pub(crate) range_question: Option<ex_range::RangeQuestion>,
     /// The lines the running `:g` has still to visit.
     pub(crate) global_lines: Option<MarkedLines>,
     /// Visual selection state
@@ -1186,6 +1191,7 @@ pub struct Editor {
     redone_block: Option<block::RedoneBlock>,
     /// `v`, `V` or `CTRL-V` typed before the motion of the running operator.
     pub(crate) forced_motion: Option<ForcedMotion>,
+    pub(crate) motion_kind: motion_kind::MotionKind,
     /// The column `.` was typed in while it redoes a linewise Visual operator.
     redone_lines_col: Option<usize>,
     /// The size of the last Visual area an operator took, for `{count}v`.
@@ -1766,6 +1772,7 @@ impl Editor {
             search: SearchState::default(),
             last_substitute: None,
             substitute_confirm: None,
+            range_question: None,
             global_lines: None,
             visual: VisualSelection::default(),
             mouse: mouse::MouseState::default(),
@@ -1830,6 +1837,7 @@ impl Editor {
             pending_visual_block_edit: None,
             redone_block: None,
             forced_motion: None,
+            motion_kind: Default::default(),
             redone_lines_col: None,
             operated_area: None,
             select_after_command: false,
@@ -2186,11 +2194,11 @@ impl Editor {
         }
 
         for (name, mark) in self.marks.get_global_marks() {
-            if let Some(path) = &mark.path {
+            if let Some(path) = self.file_of_mark(mark) {
                 state.global_marks.insert(
                     name,
                     crate::shada::MarkEntry {
-                        path: path.clone(),
+                        path,
                         line: mark.line,
                         col: mark.col,
                     },
@@ -4273,6 +4281,8 @@ impl Editor {
     pub fn close_current_buffer(&mut self) {
         self.save_current_undo_stack();
         let removed_idx = self.current_buffer_idx;
+        let removed = &self.buffers[removed_idx];
+        self.marks.close_buffer(removed.id(), removed.path.as_ref());
 
         if self.buffers.len() <= 1 {
             // If it's the last buffer, just create a new empty one
@@ -6237,6 +6247,8 @@ impl Editor {
 
     /// Delete count characters at cursor (x with count)
     pub fn delete_chars_at(&mut self, count: usize, register: Option<char>) {
+        let takes_line_end = self.cursor.col + count >= self.buffer().line_len(self.cursor.line);
+        self.note_characterwise(takes_line_end);
         let count = count.max(1);
         if self.closed_folds().containing(self.cursor.line).is_some()
             && self.cursor.col + 1 < self.buffer().line_len(self.cursor.line)
@@ -6302,6 +6314,7 @@ impl Editor {
 
     /// Delete count characters before cursor in normal mode (X with count)
     pub fn delete_chars_before_normal(&mut self, count: usize, register: Option<char>) {
+        self.note_linewise(false);
         if self.cursor.col == 0 {
             self.keep_undo_step();
             return;
@@ -6568,6 +6581,7 @@ impl Editor {
     /// Go to older change position (g;)
     pub fn change_list_older(&mut self) -> bool {
         if let Some(loc) = self.change_list.go_older().cloned() {
+            self.note_linewise(false);
             self.cursor.line = loc.line;
             self.cursor.col = loc.col;
             self.clamp_cursor();
@@ -6581,6 +6595,7 @@ impl Editor {
     /// Go to newer change position (g,)
     pub fn change_list_newer(&mut self) -> bool {
         if let Some(loc) = self.change_list.go_newer().cloned() {
+            self.note_linewise(false);
             self.cursor.line = loc.line;
             self.cursor.col = loc.col;
             self.clamp_cursor();
@@ -6603,6 +6618,7 @@ impl Editor {
 
     fn jump_to_last_change(&mut self, exact: bool) -> bool {
         if let Some(loc) = self.change_list.latest().cloned() {
+            self.note_linewise(!exact);
             self.record_jump();
             self.cursor.line = loc.line;
             self.cursor.col = if exact {
@@ -6636,6 +6652,7 @@ impl Editor {
 
     fn jump_to_last_insert(&mut self, exact: bool) -> bool {
         if let Some((line, col)) = self.last_insert_position {
+            self.note_linewise(!exact);
             self.record_jump();
             self.cursor.line = line;
             self.cursor.col = if exact {
@@ -6678,6 +6695,7 @@ impl Editor {
         let Some((line, col)) = self.special_mark_position(mark) else {
             return false;
         };
+        self.note_linewise(!exact);
         self.record_jump();
         let last_line = self.buffer().addressable_line_count().saturating_sub(1);
         self.cursor.line = line.min(last_line);
@@ -7768,200 +7786,6 @@ impl Editor {
     // New Commands (r, J, zz/zt/zb, .)
     // ============================================
 
-    /// Join current line with next line (J command)
-    pub fn join_lines(&mut self) {
-        // Use the addressable count: raw addressable_line_count() includes the trailing
-        // rope sentinel, and joining "into" it silently eats the file's
-        // final newline (found by fuzzing; Vim treats J on the last line
-        // as a no-op).
-        let total_lines = self.buffers[self.current_buffer_idx].addressable_line_count();
-        if self.cursor.line >= total_lines.saturating_sub(1) {
-            // Already on last line, nothing to join
-            return;
-        }
-
-        // Get current line length (before newline)
-        let current_line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
-
-        // Find the position of the newline at end of current line
-        // We need to delete that newline and leading whitespace from next line
-
-        // Get the next line's content
-        let next_line: String = self.buffers[self.current_buffer_idx]
-            .line(self.cursor.line + 1)
-            .map(|l| l.chars().collect())
-            .unwrap_or_default();
-
-        // Count leading whitespace to strip
-        let leading_ws = next_line
-            .chars()
-            .take_while(|c| c.is_whitespace() && *c != '\n')
-            .count();
-
-        // Begin undo group
-        self.begin_change();
-
-        // Record deletion of the newline at end of current line (always happens)
-        let adds_space = current_line_len > 0
-            && !next_line.is_empty()
-            && !next_line.chars().all(|c| c.is_whitespace());
-        let trimmed = leading_ws as isize - isize::from(adds_space);
-        self.record_change(
-            Change::delete(self.cursor.line, current_line_len, "\n".to_string())
-                .with_mark_effect(MarkEffect::Joined { trimmed }),
-        );
-
-        // Record deletion of leading whitespace from next line (if any)
-        if leading_ws > 0 {
-            let ws: String = next_line.chars().take(leading_ws).collect();
-            self.record_change(Change::delete(self.cursor.line, current_line_len, ws));
-        }
-
-        // Record insertion of single space ONLY if we will actually insert one
-        // (space is only inserted when current line is non-empty AND next line has content)
-        if adds_space {
-            self.record_change(Change::insert(
-                self.cursor.line,
-                current_line_len,
-                " ".to_string(),
-            ));
-        }
-
-        // Delete the newline character at end of current line
-        // This joins the lines together
-        self.buffers[self.current_buffer_idx].delete_char(self.cursor.line, current_line_len);
-
-        // Now the next line is joined. Remove leading whitespace and add single space
-        if leading_ws > 0 {
-            // Delete leading whitespace
-            for _ in 0..leading_ws {
-                self.buffers[self.current_buffer_idx]
-                    .delete_char(self.cursor.line, current_line_len);
-            }
-        }
-
-        // Insert a single space if the current line didn't end at column 0
-        if adds_space {
-            self.buffers[self.current_buffer_idx].insert_char(
-                self.cursor.line,
-                current_line_len,
-                ' ',
-            );
-            // Position cursor at the space
-            self.cursor.col = current_line_len;
-        } else if current_line_len > 0 {
-            self.cursor.col = current_line_len.saturating_sub(1);
-        } else {
-            self.cursor.col = 0;
-        }
-
-        self.set_join_marks(current_line_len);
-        self.list_change_at(self.cursor.line + 1);
-        self.undo_stack.end_undo_group();
-        self.clamp_cursor();
-    }
-
-    /// `J` and `gJ` have no line to join on the last one. That fails, unless
-    /// the count asked for more than two lines: Vim then joins the one line
-    /// there is, which puts the cursor on its first column.
-    fn cannot_join(&mut self, count: usize) -> bool {
-        if self.cursor.line < last_addressable_line(self.buffer()) {
-            return false;
-        }
-        if count <= 2 {
-            self.fail_command();
-        } else {
-            self.keep_undo_step();
-            self.cursor.col = 0;
-        }
-        true
-    }
-
-    /// Vim's marks after J and gJ: `'[` at the end of the first line's
-    /// original text, `']` at the end of the joined line.
-    fn set_join_marks(&mut self, first_line_len: usize) {
-        let line = self.cursor.line;
-        let joined_len = self.buffers[self.current_buffer_idx].line_len(line);
-        self.undo_stack
-            .set_op_marks((line, first_line_len), (line, joined_len));
-    }
-
-    /// Join count lines total, matching Vim's J count behavior.
-    pub fn join_lines_count(&mut self, count: usize) {
-        if self.cannot_join(count) {
-            return;
-        }
-        let joins = count.max(2).saturating_sub(1);
-        // One change for the whole count, so a single undo restores every
-        // line like Vim; each join opens its own group otherwise.
-        let first_line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
-        self.undo_stack
-            .begin_compound_group(self.cursor.line, self.cursor.col);
-        for _ in 0..joins {
-            let before = self.buffers[self.current_buffer_idx].len_lines();
-            self.join_lines();
-            if self.buffers[self.current_buffer_idx].len_lines() == before {
-                break;
-            }
-        }
-        self.set_join_marks(first_line_len);
-        self.undo_stack.end_compound_group();
-    }
-
-    /// Join current line with next line without inserting space (gJ command)
-    pub fn join_lines_no_space(&mut self) {
-        // Addressable count, not len_lines(): see join_lines().
-        let total_lines = self.buffers[self.current_buffer_idx].addressable_line_count();
-        if self.cursor.line >= total_lines.saturating_sub(1) {
-            // Already on last line, nothing to join
-            return;
-        }
-
-        // Get current line length (before newline)
-        let current_line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
-
-        // Begin undo group
-        self.begin_change();
-
-        // Record the deletion of newline for undo
-        self.record_change(
-            Change::delete(self.cursor.line, current_line_len, "\n".to_string())
-                .with_mark_effect(MarkEffect::Charwise),
-        );
-
-        // Delete the newline character at end of current line
-        // This joins the lines together without adding space or removing whitespace
-        self.buffers[self.current_buffer_idx].delete_char(self.cursor.line, current_line_len);
-
-        // Position cursor at the join point
-        self.cursor.col = current_line_len;
-
-        self.set_join_marks(current_line_len);
-        self.list_change_at(self.cursor.line + 1);
-        self.undo_stack.end_undo_group();
-        self.clamp_cursor();
-    }
-
-    /// Join count lines total without inserting spaces, matching gJ with count.
-    pub fn join_lines_no_space_count(&mut self, count: usize) {
-        if self.cannot_join(count) {
-            return;
-        }
-        let joins = count.max(2).saturating_sub(1);
-        let first_line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
-        self.undo_stack
-            .begin_compound_group(self.cursor.line, self.cursor.col);
-        for _ in 0..joins {
-            let before = self.buffers[self.current_buffer_idx].len_lines();
-            self.join_lines_no_space();
-            if self.buffers[self.current_buffer_idx].len_lines() == before {
-                break;
-            }
-        }
-        self.set_join_marks(first_line_len);
-        self.undo_stack.end_compound_group();
-    }
-
     // ============================================
     // Surround operations (vim-surround style)
     // ============================================
@@ -8276,22 +8100,6 @@ impl Editor {
         self.clamp_cursor();
     }
 
-    /// `{Visual}J` / `{Visual}gJ`: join the selected lines, at least two.
-    pub fn join_visual(&mut self, with_spaces: bool) {
-        self.dot_repeat.mark_operator();
-        let (start_line, _, end_line, _) = self.get_visual_range();
-        let count = (end_line - start_line + 1).max(2);
-        let start_col = self.selection_start_col();
-        self.exit_visual_mode();
-        self.cursor.line = start_line;
-        self.cursor.col = start_col;
-        if with_spaces {
-            self.join_lines_count(count);
-        } else {
-            self.join_lines_no_space_count(count);
-        }
-    }
-
     /// `{Visual}=`: re-indent the selected lines.
     pub fn auto_indent_visual(&mut self) {
         self.dot_repeat.mark_operator();
@@ -8303,152 +8111,6 @@ impl Editor {
     // ============================================
     // Mark operations
     // ============================================
-
-    /// Get a unique key for the current buffer (used for local marks)
-    fn buffer_key(&self) -> String {
-        if let Some(ref path) = self.buffers[self.current_buffer_idx].path {
-            path.to_string_lossy().to_string()
-        } else {
-            format!("__unnamed_{}", self.current_buffer_idx)
-        }
-    }
-
-    /// Set a mark at the current cursor position
-    pub fn set_mark(&mut self, name: char) {
-        if !Marks::is_valid_mark(name) {
-            self.set_status(format!("Invalid mark: {}", name));
-            self.fail_command();
-            return;
-        }
-
-        let buffer_key = self.buffer_key();
-        let path = self.buffers[self.current_buffer_idx].path.clone();
-
-        self.marks
-            .set(&buffer_key, path, name, self.cursor.line, self.cursor.col);
-        self.set_status(format!("Mark '{}' set", name));
-    }
-
-    /// Jump to the line of a mark (first non-blank character)
-    pub fn goto_mark_line(&mut self, name: char) {
-        if !Marks::is_valid_mark(name) {
-            self.set_status(format!("Invalid mark: {}", name));
-            self.fail_command();
-            return;
-        }
-
-        let buffer_key = self.buffer_key();
-
-        // For global marks, we might need to open a different file
-        if name.is_uppercase() {
-            if let Some(mark) = self.marks.get_global(name) {
-                if let Some(ref path) = mark.path {
-                    // Check if we need to open a different file
-                    let current_path = self.buffers[self.current_buffer_idx].path.as_ref();
-                    if current_path != Some(path) {
-                        // Store the mark info before opening file
-                        let target_line = mark.line;
-                        let path_clone = path.clone();
-
-                        // Try to open the file (will be handled by main loop if needed)
-                        if let Err(e) = self.open_file(path_clone) {
-                            self.set_error(format!("Couldn't open the file for that mark: {}", e));
-                            return;
-                        }
-
-                        // Jump to the line
-                        self.cursor.line = target_line.min(
-                            self.buffers[self.current_buffer_idx]
-                                .len_lines()
-                                .saturating_sub(1),
-                        );
-                        self.cursor.col = self.find_first_non_blank(self.cursor.line);
-                        self.clamp_cursor();
-                        self.scroll_to_cursor();
-                        return;
-                    }
-                }
-            }
-        }
-
-        // Local mark or global mark in current file
-        if let Some(mark) = self.marks.get(&buffer_key, name).cloned() {
-            self.record_jump();
-
-            self.cursor.line = mark.line.min(
-                self.buffers[self.current_buffer_idx]
-                    .len_lines()
-                    .saturating_sub(1),
-            );
-            self.cursor.col = self.find_first_non_blank(self.cursor.line);
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-        } else {
-            self.set_status(format!("Mark '{}' not set", name));
-            self.fail_command();
-        }
-    }
-
-    /// Jump to the exact position of a mark (line and column)
-    pub fn goto_mark_exact(&mut self, name: char) {
-        if !Marks::is_valid_mark(name) {
-            self.set_status(format!("Invalid mark: {}", name));
-            self.fail_command();
-            return;
-        }
-
-        let buffer_key = self.buffer_key();
-
-        // For global marks, we might need to open a different file
-        if name.is_uppercase() {
-            if let Some(mark) = self.marks.get_global(name) {
-                if let Some(ref path) = mark.path {
-                    // Check if we need to open a different file
-                    let current_path = self.buffers[self.current_buffer_idx].path.as_ref();
-                    if current_path != Some(path) {
-                        // Store the mark info before opening file
-                        let target_line = mark.line;
-                        let target_col = mark.col;
-                        let path_clone = path.clone();
-
-                        // Try to open the file
-                        if let Err(e) = self.open_file(path_clone) {
-                            self.set_error(format!("Couldn't open the file for that mark: {}", e));
-                            return;
-                        }
-
-                        // Jump to the exact position
-                        self.cursor.line = target_line.min(
-                            self.buffers[self.current_buffer_idx]
-                                .len_lines()
-                                .saturating_sub(1),
-                        );
-                        self.cursor.col = target_col;
-                        self.clamp_cursor();
-                        self.scroll_to_cursor();
-                        return;
-                    }
-                }
-            }
-        }
-
-        // Local mark or global mark in current file
-        if let Some(mark) = self.marks.get(&buffer_key, name).cloned() {
-            self.record_jump();
-
-            self.cursor.line = mark.line.min(
-                self.buffers[self.current_buffer_idx]
-                    .len_lines()
-                    .saturating_sub(1),
-            );
-            self.cursor.col = mark.col;
-            self.clamp_cursor();
-            self.scroll_to_cursor();
-        } else {
-            self.set_status(format!("Mark '{}' not set", name));
-            self.fail_command();
-        }
-    }
 
     /// Get the open and close characters for a surround pair
     fn get_surround_pair(c: char) -> (char, char) {
@@ -8738,6 +8400,11 @@ impl Editor {
     /// Apply motion with screen-relative awareness
     /// This overrides basic motion for H, M, L which need viewport info
     pub fn apply_motion(&mut self, motion: Motion, count: usize) {
+        self.move_by_motion(motion, count);
+        self.note_motion_kind(motion);
+    }
+
+    fn move_by_motion(&mut self, motion: Motion, count: usize) {
         if self.cannot_move(motion) {
             self.fail_command();
             let stays = matches!(motion, Motion::Up | Motion::Down)
@@ -9593,13 +9260,10 @@ impl Editor {
         let current_file_name = self.buffer().display_name().to_string();
         let current_file_path = self.buffer().path.clone();
 
-        // Get buffer key for local marks
-        let buffer_key = self
-            .buffer()
-            .path
-            .as_ref()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|| format!("buffer_{}", self.current_buffer_index()));
+        let buffer_key = self.buffer_key();
+        let unnamed_buffer = current_file_path
+            .is_none()
+            .then_some(self.current_buffer_idx);
 
         // Collect local marks (a-z) from current buffer
         for (name, mark) in self.marks.get_local_marks(&buffer_key) {
@@ -9609,23 +9273,32 @@ impl Editor {
                 col: mark.col,
                 file_path: current_file_path.clone(),
                 file_name: current_file_name.clone(),
+                buffer_idx: unnamed_buffer,
             });
         }
 
         // Collect global marks (A-Z)
         for (name, mark) in self.marks.get_global_marks() {
-            let file_name = mark
-                .path
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "unknown".to_string());
+            let file_path = self.file_of_mark(mark);
+            let buffer_idx = match &file_path {
+                Some(_) => None,
+                None => self.buffer_index_of_mark(mark),
+            };
+            let file_name = match (&file_path, buffer_idx) {
+                (Some(path), _) => path.file_name().map_or_else(
+                    || "unknown".to_string(),
+                    |name| name.to_string_lossy().to_string(),
+                ),
+                (None, Some(index)) => self.buffers[index].display_name().to_string(),
+                (None, None) => continue,
+            };
             marks_info.push(MarkInfo {
                 name,
                 line: mark.line,
                 col: mark.col,
-                file_path: mark.path.clone(),
+                file_path,
                 file_name,
+                buffer_idx,
             });
         }
 

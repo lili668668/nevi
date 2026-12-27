@@ -1,5 +1,5 @@
-//! What the oracle cannot check: `ys{count}%` is Nevi-native, and horizontal
-//! scroll is not part of its snapshot.
+//! What the oracle cannot check: `ys{count}%` is Nevi-native, horizontal
+//! scroll is not part of its snapshot, and it compares without file types.
 
 use super::handle_key;
 use crate::config::Settings;
@@ -66,5 +66,32 @@ fn jumps_to_the_last_line_keep_a_far_column_on_screen() {
             "keys: {keys}, h_offset: {}",
             editor.h_offset
         );
+    }
+}
+
+#[test]
+fn percent_matches_angle_brackets_only_where_the_file_type_says_so() {
+    for (path, expected) in [
+        ("a.html", "  c\n"),
+        ("a.htm", "  c\n"),
+        ("a.md", "  c\n"),
+        ("a.php", "  c\n"),
+        ("a.rs", "  c\n"),
+        ("a.js", "<a> <b> c\n"),
+        ("a.tsx", "<a> <b> c\n"),
+        ("a.txt", "<a> <b> c\n"),
+    ] {
+        let mut editor = Editor::new(Settings::default());
+        editor.set_size(80, 24);
+        editor.replace_buffer_content("<a> <b> c\n");
+        editor
+            .syntax
+            .set_language_from_path(std::path::Path::new(path));
+        let keys = if expected == "  c\n" { "d%ld%" } else { "d%" };
+        for key in parse_key_sequence(keys).unwrap() {
+            handle_key(&mut editor, key);
+        }
+
+        assert_eq!(editor.buffer().content(), expected, "{path}");
     }
 }

@@ -56,7 +56,7 @@ impl Editor {
     }
 
     /// `{count}u` and `{count}CTRL-R`. Running out of history part way takes
-    /// the steps there are and fails.
+    /// the steps there are and fails. Vim sets `''` before each step.
     pub(crate) fn travel_history(&mut self, undo: bool, count: usize) {
         self.undo_stack.end_undo_group();
         let curswant = self.curswant();
@@ -78,6 +78,7 @@ impl Editor {
                 self.fail_command();
                 return;
             };
+            self.record_jump();
             let last_line_before = self.buffer().addressable_line_count().saturating_sub(1);
             let cursor_line = self.apply_history_entry(&entry, undo);
             if let Some(saved) = &entry.positions {

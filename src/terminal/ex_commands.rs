@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::execute_command;
 use crate::commands::{Command, parse_command};
-use crate::editor::{ConfirmEnd, Editor, LineRange, MarkedLines};
+use crate::editor::{ConfirmEnd, Editor, LineRange, MarkedLines, RangeQuestion};
 use crate::ex::command::{self, ExCommand, PatternSource, ReadSource};
 use crate::ex::range::{Range, Step};
 use crate::ex::{ExError, ExRun, Task};
@@ -47,15 +47,22 @@ pub(super) fn repeat_on_selection(editor: &mut Editor, line: &str, times: usize)
     drive(editor, run);
 }
 
-/// Run what is left of `run`, until it ends, fails or has a question.
+/// Run what is left of `run`, until it ends, fails or has a question. A `:`
+/// command leaves the kind of the last motion, whatever `:normal` typed.
 fn drive(editor: &mut Editor, mut run: ExRun) {
-    while editor.substitute_confirm.is_none() && !editor.should_quit && !editor.replay.failed() {
+    let kind = editor.motion_kind;
+    while !editor.has_ex_question() && !editor.should_quit && !editor.replay.failed() {
         let Some(task) = run.tasks.pop() else {
             break;
         };
         match task {
             Task::Line(line) => {
-                if let Err(error) = run_command(editor, &mut run, &line) {
+                if let Err(error) = run_command(editor, &mut run, &line, None) {
+                    editor.set_error(error.0);
+                }
+            }
+            Task::Swapped(line, range) => {
+                if let Err(error) = run_command(editor, &mut run, &line, Some(range)) {
                     editor.set_error(error.0);
                 }
             }
@@ -68,10 +75,15 @@ fn drive(editor: &mut Editor, mut run: ExRun) {
             }
         }
     }
-    match &mut editor.substitute_confirm {
-        Some(confirm) => confirm.run = Some(run),
-        None => finish(editor, run),
+    if let Some(confirm) = &mut editor.substitute_confirm {
+        confirm.run = Some(run);
+    } else if let Some(question) = &mut editor.range_question {
+        question.run = Some(run);
+        editor.set_status(SWAP_QUESTION);
+    } else {
+        finish(editor, run);
     }
+    editor.motion_kind = kind;
 }
 
 fn finish(editor: &mut Editor, mut run: ExRun) {
@@ -116,15 +128,49 @@ fn close_group(editor: &mut Editor, run: &mut ExRun) {
     }
 }
 
-fn run_command(editor: &mut Editor, run: &mut ExRun, line: &str) -> Result<(), ExError> {
+fn run_command(
+    editor: &mut Editor,
+    run: &mut ExRun,
+    line: &str,
+    swapped: Option<LineRange>,
+) -> Result<(), ExError> {
     let parsed = command::parse(line)?;
+    let range = parsed.range;
+    if let ExCommand::Other(text) = &parsed.command {
+        known_command(text, line)?;
+    }
+    let resolved = match swapped {
+        Some(swapped) => swapped,
+        None => editor.resolve_range(&range)?,
+    };
+    // Vim asks ahead of anything else the command does, except inside `:g`.
+    if resolved.first > resolved.last
+        && editor.global_lines.is_none()
+        && takes_a_range(&parsed.command)
+    {
+        let swapped = LineRange {
+            first: resolved.last,
+            last: resolved.first,
+            ..resolved
+        };
+        run.tasks.push(Task::Swapped(line.to_string(), swapped));
+        editor.range_question = Some(RangeQuestion {
+            run: None,
+            asked: (editor.buffer().id(), editor.buffer().version()),
+        });
+        return Ok(());
+    }
+    // A range alone only goes to its last line, but nothing follows a
+    // backwards one on the line.
+    if parsed.command == ExCommand::Goto && parsed.next.is_some() {
+        forwards(resolved)?;
+    }
     if let Some(next) = parsed.next {
         run.tasks.push(Task::Line(next.to_string()));
     }
-    let range = parsed.range;
     match parsed.command {
-        ExCommand::Goto => goto(editor, &range),
-        ExCommand::Other(text) => other(editor, run, &range, &text, line),
+        ExCommand::Goto => goto(editor, &range, resolved),
+        ExCommand::Other(text) => other(editor, run, &range, resolved, &text),
         ExCommand::Shell(shell) if range.is_empty() => {
             close_group(editor, run);
             execute_command(editor, Command::Shell(shell));
@@ -133,17 +179,16 @@ fn run_command(editor: &mut Editor, run: &mut ExRun, line: &str) -> Result<(), E
         command => {
             run.follow_cursor = true;
             open_group(editor, run);
-            run_on_lines(editor, run, &range, command)
+            run_on_lines(editor, run, &range, resolved, command)
         }
     }
 }
 
 /// A range alone goes to its last line.
-fn goto(editor: &mut Editor, range: &Range) -> Result<(), ExError> {
+fn goto(editor: &mut Editor, range: &Range, resolved: LineRange) -> Result<(), ExError> {
     if range.is_empty() {
         return Ok(());
     }
-    let resolved = editor.resolve_range(range)?;
     if resolved.first < 0 || resolved.last < 0 {
         return Err(ExError::invalid_range());
     }
@@ -152,11 +197,17 @@ fn goto(editor: &mut Editor, range: &Range) -> Result<(), ExError> {
     Ok(())
 }
 
-/// The lines a command acts on. Line 0 stands for the first.
-fn lines_of(editor: &Editor, range: LineRange) -> Result<Lines, ExError> {
+/// Refuse a range that runs backwards where nothing asks about it.
+fn forwards(range: LineRange) -> Result<(), ExError> {
     if range.first > range.last {
         return Err(ExError::new("E493: Backwards range given"));
     }
+    Ok(())
+}
+
+/// The lines a command acts on. Line 0 stands for the first.
+fn lines_of(editor: &Editor, range: LineRange) -> Result<Lines, ExError> {
+    forwards(range)?;
     if range.first < 0 || range.last > editor.last_ex_line() {
         return Err(ExError::invalid_range());
     }
@@ -188,9 +239,9 @@ fn run_on_lines(
     editor: &mut Editor,
     run: &mut ExRun,
     range: &Range,
+    mut resolved: LineRange,
     command: ExCommand,
 ) -> Result<(), ExError> {
-    let mut resolved = editor.resolve_range(range)?;
     let whole_file = (0, editor.last_ex_line() as usize - 1);
     let takes_whole_folds = !matches!(command, ExCommand::Normal(_) | ExCommand::FoldDo { .. });
     if takes_whole_folds || resolved.count >= 2 {
@@ -474,21 +525,52 @@ fn file_lines(bytes: &[u8]) -> Vec<String> {
 }
 
 /// The commands that have nothing to do with lines.
-fn other(
-    editor: &mut Editor,
-    run: &mut ExRun,
-    range: &Range,
-    text: &str,
-    line: &str,
-) -> Result<(), ExError> {
+/// The command `text` names, when it names one.
+fn known_command(text: &str, line: &str) -> Result<Command, ExError> {
     let command = parse_command(text);
     let name = text.split_whitespace().next().unwrap_or("");
     if matches!(&command, Command::Unknown(unknown) if unknown == name && !name.is_empty()) {
         let line = line.trim_start_matches([':', ' ', '\t']).trim_end();
         return Err(ExError::new(format!("E492: Not an editor command: {line}")));
     }
+    Ok(command)
+}
+
+/// Whether Vim gives `command` a range, so that a backwards one is asked
+/// about. A range alone only goes to its last line.
+fn takes_a_range(command: &ExCommand) -> bool {
+    match command {
+        ExCommand::Goto => false,
+        ExCommand::Other(text) => matches!(
+            parse_command(text),
+            Command::Write(_)
+                | Command::Update(_)
+                | Command::ForceWrite(_)
+                | Command::WriteQuit
+                | Command::WriteQuitIfModified
+                | Command::Quit
+                | Command::ForceQuit
+                | Command::BufferDelete(_)
+                | Command::Only
+                | Command::Next
+                | Command::Prev
+                | Command::BufferFirst
+                | Command::BufferLast
+        ),
+        _ => true,
+    }
+}
+
+fn other(
+    editor: &mut Editor,
+    run: &mut ExRun,
+    range: &Range,
+    resolved: LineRange,
+    text: &str,
+) -> Result<(), ExError> {
+    let command = parse_command(text);
     if !range.is_empty() {
-        check_range_of_other(editor, range, &command)?;
+        check_range_of_other(editor, resolved, &command)?;
     }
     close_group(editor, run);
     execute_command(editor, command);
@@ -499,10 +581,9 @@ fn other(
 /// command on all of it regardless would do more than was asked.
 fn check_range_of_other(
     editor: &mut Editor,
-    range: &Range,
+    resolved: LineRange,
     command: &Command,
 ) -> Result<(), ExError> {
-    let resolved = editor.resolve_range(range)?;
     match command {
         Command::Write(path) | Command::Update(path) | Command::ForceWrite(path) => {
             let lines = lines_of(editor, resolved)?;
@@ -578,11 +659,52 @@ fn end_substitute_confirm(editor: &mut Editor, end: ConfirmEnd, abandon: bool) {
     drive(editor, run);
 }
 
-/// `:normal` gives a question it leaves unanswered an Esc.
-pub(crate) fn stop_substitute_confirm(editor: &mut Editor) {
+fn stop_substitute_confirm(editor: &mut Editor) {
     while editor.substitute_confirm.is_some() {
         if let Some(end) = editor.answer_substitute('q') {
             end_substitute_confirm(editor, end, false);
         }
+    }
+}
+
+const SWAP_QUESTION: &str = "Backwards range given, OK to swap (y/n)?";
+
+/// A key typed at `OK to swap (y/n)?`, which waits for one of those or Esc.
+pub(super) fn handle_range_question_key(editor: &mut Editor, key: KeyEvent) {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    let swap = match key.code {
+        KeyCode::Esc => false,
+        KeyCode::Char('[' | 'c') if control => false,
+        KeyCode::Char(answer @ ('y' | 'n'))
+            if !control && !key.modifiers.contains(KeyModifiers::ALT) =>
+        {
+            answer == 'y'
+        }
+        _ => return,
+    };
+    editor.replay.forget_failure();
+    answer_range_question(editor, swap);
+}
+
+/// `n` gives up the command and whatever follows it on the line.
+fn answer_range_question(editor: &mut Editor, swap: bool) {
+    let Some(question) = editor.range_question.take() else {
+        return;
+    };
+    let Some(mut run) = question.run else {
+        return;
+    };
+    editor.clear_status();
+    if !swap || question.asked != (editor.buffer().id(), editor.buffer().version()) {
+        run.tasks.clear();
+    }
+    drive(editor, run);
+}
+
+/// `:normal` gives a question it leaves unanswered an Esc.
+pub(crate) fn stop_ex_question(editor: &mut Editor) {
+    stop_substitute_confirm(editor);
+    while editor.range_question.is_some() {
+        answer_range_question(editor, false);
     }
 }

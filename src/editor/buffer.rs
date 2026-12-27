@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::folds::FoldStore;
+use super::jumps::LoadedContext;
 
 /// Unicode scalar values taken from the first line for shebang detection.
 const FIRST_LINE_PREFIX_CHARS: usize = 256;
@@ -44,6 +45,7 @@ fn next_buffer_id() -> u64 {
 pub struct Buffer {
     /// The text content
     text: Rope,
+    pub(super) loaded_context: LoadedContext,
     /// The text was loaded with CRLF line endings, whose CR is kept in it
     dos_endings: bool,
     /// File path (None if unsaved new buffer)
@@ -88,6 +90,7 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             folds: FoldStore::default(),
+            loaded_context: LoadedContext::default(),
             text: Rope::new(),
             dos_endings: false,
             path: None,
@@ -126,6 +129,7 @@ impl Buffer {
             edits_base_version: 0,
             folds: FoldStore::default(),
             dos_endings: Self::starts_with_crlf_line(&text),
+            loaded_context: LoadedContext::default(),
             text,
             path: Some(path),
             dirty: false,
@@ -146,6 +150,7 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             folds: FoldStore::default(),
+            loaded_context: LoadedContext::default(),
             text: Rope::from_str(content),
             dos_endings: false,
             path: None,
@@ -171,6 +176,7 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             folds: FoldStore::default(),
+            loaded_context: LoadedContext::default(),
             text: Rope::from_str(content),
             dos_endings: false,
             path: None,
@@ -284,6 +290,7 @@ impl Buffer {
         if path.exists() {
             regular_file_metadata(&path)?;
             self.text = Rope::from_reader(std::fs::File::open(&path)?)?;
+            self.loaded_context = LoadedContext::default();
             Self::fix_missing_final_newline(&mut self.text);
             self.dos_endings = Self::starts_with_crlf_line(&self.text);
             self.break_edit_history();
@@ -402,6 +409,7 @@ impl Buffer {
             return;
         }
         self.text = Rope::from_str(content);
+        self.loaded_context = LoadedContext::default();
         Self::fix_missing_final_newline(&mut self.text);
         self.dos_endings = Self::starts_with_crlf_line(&self.text);
         self.break_edit_history();

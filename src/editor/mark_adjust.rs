@@ -1,7 +1,9 @@
 //! Vim's `mark_adjust()` and `mark_col_adjust()`: remembered positions follow
 //! their text when lines are added or removed (`:h mark-motions`).
 
+use super::Buffer;
 use super::folds::FoldShift;
+use super::jumps::LoadedContext;
 use super::marks::Marks;
 use super::reflow::Reflow;
 use super::undo::Change;
@@ -117,8 +119,16 @@ impl Adjustment<'_> {
                 if line <= onto {
                     Moved::To(line, col)
                 } else if line == onto + 1 {
-                    let col = col.saturating_add_signed(-trimmed);
-                    Moved::To(onto, start.saturating_add(col))
+                    let before_new_line = usize::try_from(trimmed)
+                        .ok()
+                        .and_then(|trimmed| trimmed.checked_sub(start))
+                        .is_some_and(|past| past > 0 && col <= past);
+                    if before_new_line {
+                        Moved::To(onto, 0)
+                    } else {
+                        let col = col.saturating_add_signed(-trimmed);
+                        Moved::To(onto, start.saturating_add(col))
+                    }
                 } else {
                     Moved::To(line - 1, col)
                 }
@@ -466,15 +476,12 @@ impl SavedPositions {
 }
 
 impl Marks {
-    fn follow(&mut self, buffer_key: &str, path: Option<&Path>, adjustments: &[Adjustment]) {
+    fn follow(&mut self, buffer_key: &str, buffer: &Buffer, adjustments: &[Adjustment]) {
         if let Some(local) = self.local.get_mut(buffer_key) {
             local.retain(|_, mark| !follow(adjustments, &mut mark.line, &mut mark.col));
         }
-        let Some(path) = path else {
-            return;
-        };
         for mark in self.global.values_mut() {
-            if mark.path.as_deref() == Some(path) {
+            if mark.is_in(buffer) {
                 follow(adjustments, &mut mark.line, &mut mark.col);
             }
         }
@@ -534,6 +541,7 @@ impl Editor {
             .then(|| self.positions_to_save());
         let typing = matches!(self.mode, Mode::Insert | Mode::Replace);
         change.mark_effect = resolved_effect(change, typing);
+        self.settle_loaded_context();
         let adjustments = edit_adjustments(change);
         self.follow_folds_through(change, typing);
         if !adjustments.is_empty() {
@@ -666,8 +674,18 @@ impl Editor {
     fn move_remembered_positions(&mut self, adjustments: &[Adjustment], editing: bool) {
         let buffer_key = self.buffer_key();
         let path = self.buffers[self.current_buffer_idx].path.clone();
-        self.marks.follow(&buffer_key, path.as_deref(), adjustments);
+        self.marks.follow(
+            &buffer_key,
+            &self.buffers[self.current_buffer_idx],
+            adjustments,
+        );
         self.change_list.follow(&buffer_key, adjustments, editing);
+        let loaded_context = &mut self.buffers[self.current_buffer_idx].loaded_context;
+        if let LoadedContext::At(line, col) = loaded_context
+            && follow(adjustments, line, col)
+        {
+            *loaded_context = LoadedContext::Deleted;
+        }
         self.jump_list.follow(path.as_deref(), adjustments);
 
         if let Some(replaced) = &mut self.replaced_previous_context {

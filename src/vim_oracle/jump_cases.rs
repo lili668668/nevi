@@ -96,4 +96,110 @@ pub(super) const JUMP_CASES: &[OracleCase] = &[
     case("a delete over lines is listed after the join", "jlvjdG`.x"),
     case("undo is listed at the restored line", "jddggu`.x"),
     case("typed text is listed where it began", "jjlliXY<Esc>gg`.x"),
+    // `''` before any jump, and after `u`.
+    OracleCase {
+        name: "d'' after dd before any jump deletes nothing",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "ddd''",
+    },
+    OracleCase {
+        name: "'' fails once the first line is deleted before any jump",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "ddj''x",
+    },
+    OracleCase {
+        name: "'' follows the first line down when a line is put above",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "Onew<Esc>2j''x",
+    },
+    OracleCase {
+        name: "'' stays on line one when the lines below are deleted",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "3jddgg''x",
+    },
+    OracleCase {
+        name: "`` keeps the column the first line was loaded with",
+        initial_text: "    a1\nb2\n    c3\nd4\n",
+        keys: "d^2j``ix<Esc>",
+    },
+    OracleCase {
+        name: "`` keeps its column when the first line is indented",
+        initial_text: "    a1\nb2\n    c3\nd4\n",
+        keys: ">>2j``ix<Esc>",
+    },
+    OracleCase {
+        name: "`` keeps its column over a substitute on the first line",
+        initial_text: "    a1\nb2\n    c3\nd4\n",
+        keys: ":1s/    //<CR>j``ix<Esc>",
+    },
+    OracleCase {
+        name: "'' fails after the first line moved by :m was deleted",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: ":1m$<CR>''x",
+    },
+    OracleCase {
+        name: "ex range '' is not set after the first line is deleted",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "dd:''d<CR>",
+    },
+    OracleCase {
+        name: "u sets '' to where the cursor was before it",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "2jx2ju2j''x",
+    },
+    OracleCase {
+        name: "Ctrl+r sets '' to where the cursor was before it",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "2jx2ju2j<C-r>2j''x",
+    },
+    OracleCase {
+        name: "u after dd on the first line leaves '' below the line it brings back",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "ddu2j''x",
+    },
+    OracleCase {
+        name: "each step of a counted u sets ''",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "xjx2j2u2j''x",
+    },
+    OracleCase {
+        name: "u that leaves the cursor in place does not set ''",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "2jxu3k''x",
+    },
+    OracleCase {
+        name: "u that fails does not set ''",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "2jG''kuxx",
+    },
+    OracleCase {
+        name: "Ctrl+o goes back to where u was typed",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "2jxGu<C-o>x",
+    },
+    OracleCase {
+        name: "'' after dd, x and u",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "ddxuj''x",
+    },
+    OracleCase {
+        name: "`` leads back to where go was typed",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "jlgo``x",
+    },
+    OracleCase {
+        name: "`` leads back to where an operator took go",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "jygo``P",
+    },
+    OracleCase {
+        name: "Ctrl+o leads back to where go was typed",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "jjgo<C-o>x",
+    },
+    OracleCase {
+        name: "`` after go in Visual mode",
+        initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
+        keys: "jvgo<Esc>``x",
+    },
 ];

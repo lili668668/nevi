@@ -166,6 +166,8 @@ pub struct MarkInfo {
     pub file_path: Option<PathBuf>,
     /// Display file name
     pub file_name: String,
+    /// The buffer to show instead, when the mark is in one with no file name
+    pub buffer_idx: Option<usize>,
 }
 
 fn git_changes_display_path(display: &str) -> (usize, &str) {
@@ -608,6 +610,8 @@ impl FuzzyFinder {
                 );
                 let mut item = FinderItem::new(display, mark.file_path.unwrap_or_default());
                 item.line = Some(mark.line + 1);
+                item.buffer_idx = mark.buffer_idx;
+                item.col = mark.buffer_idx.map(|_| mark.col);
                 item
             })
             .collect();

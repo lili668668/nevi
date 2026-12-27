@@ -19,6 +19,8 @@ pub(crate) enum OperatedArea {
     LinesUnlessBlock,
     /// `R`: whole lines.
     Lines,
+    /// `=` and `!`: remembered as selected, but they work on whole lines.
+    WholeLines,
 }
 
 impl OperatedArea {
@@ -37,8 +39,11 @@ impl OperatedArea {
             return None;
         }
         Some(match c {
-            'd' | 'x' | 'c' | 's' | 'y' | 'p' | 'P' | 'u' | 'U' | '~' | '>' | '<' | '=' | 'J'
-            | ':' | '!' => Self::AsSelected,
+            'd' | 'x' | 'c' | 's' | 'y' | 'p' | 'P' | 'u' | 'U' | '~' | '>' | '<' | 'J' | ':' => {
+                Self::AsSelected
+            }
+            '=' | '!' => Self::WholeLines,
+
             'D' | 'C' => Self::ToLineEnds,
             'X' | 'Y' | 'I' | 'A' => Self::LinesUnlessBlock,
             'R' => Self::Lines,
@@ -51,6 +56,7 @@ impl Editor {
     /// Remember the size of the selection an operator is about to take. `.`
     /// redoing a change does not count.
     pub(crate) fn remember_operated_area(&mut self, area: OperatedArea) {
+        self.note_selection_kind(area);
         if self.dot_repeat.is_replaying() {
             return;
         }
@@ -60,7 +66,9 @@ impl Editor {
             OperatedArea::ToLineEnds if block => extent.to_line_end = true,
             OperatedArea::ToLineEnds | OperatedArea::Lines => extent.make_linewise(),
             OperatedArea::LinesUnlessBlock if !block => extent.make_linewise(),
-            OperatedArea::LinesUnlessBlock | OperatedArea::AsSelected => {}
+            OperatedArea::LinesUnlessBlock
+            | OperatedArea::AsSelected
+            | OperatedArea::WholeLines => {}
         }
         self.operated_area = Some(extent);
     }

@@ -5,6 +5,7 @@
 use super::forced_motion::{ForcedMotion, takes_blocks};
 use super::jumps::is_jump_motion;
 use super::marks::Marks;
+use super::motion_kind::{MotionKind, takes_last_kind};
 use super::text_object::{Pos, Walker};
 use super::{CaseOperator, Editor, RegisterContent, last_addressable_line};
 use crate::input::motion::{MotionUse, change_word_end};
@@ -91,6 +92,7 @@ impl Editor {
     /// Where `motion` runs under an operator, or None when it fails.
     fn motion_ends(&mut self, motion: Motion, count: usize) -> Option<MotionEnds> {
         let ends = self.ends_of_motion(motion, count);
+        self.note_motion_kind(motion);
         match ends {
             None => self.fail_command(),
             Some(_) if is_jump_motion(motion) => self.record_jump(),
@@ -129,9 +131,9 @@ impl Editor {
         })
     }
 
-    /// Where `motion` runs, with nothing else done. A forced kind finds `zj`
-    /// and `zk` characterwise, as Neovim sets no kind for them, and `l` past
-    /// the end as an inclusive one on the last character.
+    /// Where `motion` runs, with nothing else done. `go`, `zj` and `zk` take
+    /// the kind of the last motion, and a forced kind finds `l` past the end
+    /// as an inclusive one on the last character.
     fn ends_of_motion(&self, motion: Motion, count: usize) -> Option<MotionEnds> {
         let cursor = Pos {
             line: self.cursor.line,
@@ -179,9 +181,18 @@ impl Editor {
             }
         };
 
-        let linewise = motion.is_linewise()
-            && !(self.forced_motion.is_some()
-                && matches!(motion, Motion::NextFold | Motion::PreviousFold));
+        let linewise = if takes_last_kind(motion) {
+            match self.motion_kind {
+                MotionKind::Charwise | MotionKind::Inclusive => false,
+                MotionKind::Linewise => true,
+                MotionKind::Blockwise { .. } => self.forced_motion != Some(ForcedMotion::Blockwise),
+            }
+        } else {
+            motion.is_linewise()
+        };
+        if matches!(motion, Motion::NextFold | Motion::PreviousFold) {
+            inclusive = self.motion_kind == MotionKind::Inclusive;
+        }
         let len = buffer.line_len(target.line);
         if self.forced_motion.is_some() && motion == Motion::Right && target.col >= len {
             target.col = len.saturating_sub(1);
@@ -207,6 +218,7 @@ impl Editor {
                 Motion::NextLineFirstNonBlank
                 | Motion::PrevLineFirstNonBlank
                 | Motion::LinewiseFirstNonBlank
+                | Motion::GoToByte
                 | Motion::SearchMatch { .. }
                 | Motion::Place { .. } => target.col,
                 _ => self
@@ -242,13 +254,19 @@ impl Editor {
         if ends.linewise || ends.to > ends.from {
             (start, end, inclusive) = self.cover_folds(start, end, inclusive, ends.linewise);
         }
-        Walker::new(self.buffer(), start, None, self.mode).operator_region(
+        let region = Walker::new(self.buffer(), start, None, self.mode).operator_region(
             start,
             end,
             inclusive,
             ends.linewise,
             ends.keep_end,
-        )
+        );
+        if region.linewise {
+            self.note_linewise(true);
+        } else {
+            self.note_characterwise(ends.inclusive || region.end_adjusted);
+        }
+        region
     }
 
     /// The last position inside `start..end`, or None if it is empty.
@@ -302,6 +320,9 @@ impl Editor {
             || op == Operator::Delete
                 && self.forced_motion.is_none()
                 && self.takes_whole_lines_on_delete(&region);
+        if linewise {
+            self.note_linewise(true);
+        }
         let Region {
             start,
             end,
@@ -410,6 +431,20 @@ impl Editor {
         } else {
             unwrapped(motion)
         };
+        if self.forced_motion.is_none()
+            && takes_last_kind(motion)
+            && let kind @ MotionKind::Blockwise { left, right } = self.motion_kind
+        {
+            if takes_blocks(op) {
+                if let Some(ends) = self.motion_ends(motion, count) {
+                    self.operate_last_block(op, ends.to, (left, right), register);
+                }
+            } else {
+                self.operate_on_motion(op, motion, count, register);
+                self.motion_kind = kind;
+            }
+            return;
+        }
         if self.forced_motion == Some(ForcedMotion::Blockwise) && takes_blocks(op) {
             let ends = match op {
                 Operator::Change => self.change_ends(motion, count),
@@ -417,10 +452,21 @@ impl Editor {
             };
             if let Some(mut ends) = ends {
                 ends.to_line_end &= typed != Motion::DisplayLineEnd;
-                self.operate_block(op, ends, register, motion.numbers_small_deletes());
+                self.operate_block(op, ends, register, motion.numbers_small_deletes(), None);
             }
             return;
         }
+        self.operate_on_motion(op, motion, count, register);
+    }
+
+    /// An operator over what a motion covers, block or not.
+    fn operate_on_motion(
+        &mut self,
+        op: Operator,
+        motion: Motion,
+        count: usize,
+        register: Option<char>,
+    ) {
         match op {
             Operator::Delete => self.delete_motion(motion, count, register),
             Operator::Change => self.change_motion(motion, count, register),
@@ -452,6 +498,7 @@ impl Editor {
 
     /// An operator typed twice (`dd`, `>>`, `g??`, `gcc`) takes `count` lines.
     pub(crate) fn operate_lines(&mut self, op: Operator, count: usize, register: Option<char>) {
+        self.note_linewise(true);
         if self.line_count_fails(count) {
             self.fail_command();
             return;
@@ -557,7 +604,6 @@ impl Editor {
 
     /// Where the mark `name` is, if it is set in this buffer.
     fn mark_position(&self, name: char) -> Option<(usize, usize)> {
-        let path = self.buffer().path.clone();
         match name {
             '\'' | '`' => self.previous_context(),
             '.' => self.change_list.latest().map(|loc| (loc.line, loc.col)),
@@ -568,7 +614,7 @@ impl Editor {
             _ if Marks::is_valid_mark(name) => self
                 .marks
                 .get(&self.buffer_key(), name)
-                .filter(|mark| !name.is_uppercase() || mark.path == path)
+                .filter(|mark| !name.is_uppercase() || mark.is_in(self.buffer()))
                 .map(|mark| (mark.line, mark.col)),
             _ => None,
         }

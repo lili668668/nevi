@@ -40,6 +40,7 @@ struct QueuedMacro {
     keys: Rc<[KeyEvent]>,
     next: usize,
     runs: usize,
+    register: bool,
 }
 
 /// Asks whether Ctrl+C has been typed since the last call.
@@ -61,6 +62,10 @@ pub(crate) struct ReplayState {
     /// anywhere else (typed, from a mapping or from `.`) has to be played
     /// before its caller goes on.
     typing_queue_at: Option<usize>,
+    /// The key being typed came out of a register.
+    from_register: bool,
+    /// A register ran the `:normal` whose keys are being typed.
+    normal_from_register: bool,
     failed: bool,
     interrupted: bool,
     interrupt_check: Option<InterruptCheck>,
@@ -77,6 +82,12 @@ impl ReplayState {
     /// A macro or `.` is feeding keys back.
     pub(crate) fn playing(&self) -> bool {
         self.nesting > 0
+    }
+
+    /// Vim's `reg_executing`: a register is being executed, where `q` neither
+    /// starts nor stops a recording. The keys of `:normal` are not one (:h q).
+    pub(crate) fn executing_register(&self) -> bool {
+        self.from_register
     }
 
     /// The last command failed, so keys typed on the user's behalf must not
@@ -103,6 +114,8 @@ impl ReplayState {
         if self.queue.len() <= floor {
             return None;
         }
+        self.from_register =
+            self.normal_from_register || self.queue.iter().any(|queued| queued.register);
         let queued = self.queue.last_mut()?;
         let key = queued.keys[queued.next];
         queued.next += 1;
@@ -186,8 +199,8 @@ pub(crate) fn refuse_record_key(editor: &mut Editor, key: KeyEvent) -> bool {
         return false;
     }
     let after_operator = editor.input_state.pending_operator.is_some();
-    let playing = editor.replay.playing();
-    if !(playing || after_operator && editor.macros.is_recording()) {
+    let executing = editor.replay.executing_register();
+    if !(executing || after_operator && editor.macros.is_recording()) {
         return false;
     }
     if after_operator {
@@ -273,9 +286,9 @@ pub(crate) fn play_macro(editor: &mut Editor, register: char, count: usize) {
     let floor = editor.replay.queue.len();
     if let Some(restart) = editor.insert_restart.take() {
         let insert = KeyEvent::new(KeyCode::Char(restart.start_key()), KeyModifiers::NONE);
-        enqueue(editor, Rc::new([insert]), 1);
+        enqueue(editor, Rc::new([insert]), 1, true);
     }
-    if !enqueue(editor, keys, count.max(1)) {
+    if !enqueue(editor, keys, count.max(1), true) {
         return;
     }
     if editor.replay.typing_queue_at != Some(editor.remap.depth()) {
@@ -304,7 +317,7 @@ pub(crate) fn play_macro_on_lines(editor: &mut Editor, register: char, first: us
             }
             editor.cursor.line = line;
             editor.cursor.col = 0;
-            if !enqueue(editor, Rc::clone(&keys), 1) {
+            if !enqueue(editor, Rc::clone(&keys), 1, true) {
                 break;
             }
             play_queued(editor, floor);
@@ -386,6 +399,10 @@ pub(crate) fn play_normal(editor: &mut Editor, text: &str, lines: Option<(usize,
     let floor = editor.replay.queue.len();
     let (first, last) = lines.unwrap_or((editor.cursor.line, editor.cursor.line));
     editor.replay.nesting += 1;
+    let outer = std::mem::replace(
+        &mut editor.replay.normal_from_register,
+        editor.replay.from_register,
+    );
     let restart = editor.insert_restart.take();
     for line in first..=last {
         if editor.replay.interrupted || editor.should_quit {
@@ -398,7 +415,7 @@ pub(crate) fn play_normal(editor: &mut Editor, text: &str, lines: Option<(usize,
             editor.cursor.col = 0;
         }
         editor.undo_stack.anchor_next_change();
-        if !enqueue(editor, Rc::clone(&keys), 1) {
+        if !enqueue(editor, Rc::clone(&keys), 1, false) {
             break;
         }
         play_queued(editor, floor);
@@ -417,6 +434,7 @@ pub(crate) fn play_normal(editor: &mut Editor, text: &str, lines: Option<(usize,
         editor.dot_repeat.finish_candidate(version, buffer);
     }
     editor.insert_restart = restart;
+    editor.replay.normal_from_register = outer;
     editor.replay.nesting -= 1;
     let interrupted = editor.replay.interrupted;
     if editor.replay.nesting == 0 {
@@ -439,7 +457,7 @@ fn take_macro(editor: &mut Editor, register: char) -> Option<Rc<[KeyEvent]>> {
 }
 
 /// Put `keys` ahead of everything waiting. False when too much is waiting.
-fn enqueue(editor: &mut Editor, keys: Rc<[KeyEvent]>, runs: usize) -> bool {
+fn enqueue(editor: &mut Editor, keys: Rc<[KeyEvent]>, runs: usize, register: bool) -> bool {
     if editor.replay.queue.len() >= MAX_QUEUED_MACROS {
         editor.set_error("Macro stopped: too many calls are waiting");
         return false;
@@ -448,6 +466,7 @@ fn enqueue(editor: &mut Editor, keys: Rc<[KeyEvent]>, runs: usize) -> bool {
         keys,
         next: 0,
         runs,
+        register,
     });
     #[cfg(test)]
     {
@@ -460,6 +479,7 @@ fn enqueue(editor: &mut Editor, keys: Rc<[KeyEvent]>, runs: usize) -> bool {
 /// fails.
 fn play_queued(editor: &mut Editor, floor: usize) {
     let outer = editor.replay.typing_queue_at.replace(editor.remap.depth());
+    let from_register = editor.replay.from_register;
     while let Some(key) = editor.replay.next_key(floor) {
         if !type_key(editor, key) {
             break;
@@ -467,6 +487,7 @@ fn play_queued(editor: &mut Editor, floor: usize) {
     }
     editor.replay.queue.truncate(floor);
     editor.replay.typing_queue_at = outer;
+    editor.replay.from_register = from_register;
 }
 
 /// `.` runs its keys ahead of anything a macro has left.
@@ -533,9 +554,9 @@ fn abandon_unfinished_command(editor: &mut Editor) {
     editor.leader_sequence_start = None;
     editor.leader_pending_action = None;
     editor.labeled_jump = None;
-    // The `c` flag of `:s` gets Esc.
-    if editor.substitute_confirm.is_some() {
-        crate::terminal::stop_substitute_confirm(editor);
+    // A `:` question gets Esc.
+    if editor.has_ex_question() {
+        crate::terminal::stop_ex_question(editor);
     }
     match editor.mode {
         Mode::Insert | Mode::Replace => editor.enter_normal_mode(),

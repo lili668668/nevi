@@ -1,8 +1,10 @@
 //! `v`, `V` and `CTRL-V` between an operator and its motion, which force what
 //! the motion covers (`:h forced-motion`).
 
+use super::block::RedoneBlock;
 use super::operator_motion::{MotionEnds, Region};
 use super::text_object::Pos;
+use super::visual_count::OperatedArea;
 use super::{Cursor, Editor, Mode, VisualSelection, last_addressable_line};
 use crate::input::motion::MotionUse;
 use crate::input::{Motion, Operator};
@@ -103,6 +105,7 @@ impl Editor {
         let curswant = self.curswant();
         self.select_forced_block(&ends);
         let block = self.visual_block();
+        self.note_selection_kind(OperatedArea::AsSelected);
         self.exit_visual_mode();
         let col = self.col_at_screen_column(block.top, block.left);
         self.move_to(block.top, col);
@@ -128,13 +131,15 @@ impl Editor {
 
     /// `d`, `c`, `y`, `>`, `<` or a case operator on a forced block, as on a
     /// Visual one. `numbered` is set for the motions whose small deletes also
-    /// go to `"1` (`:h quote_number`).
+    /// go to `"1` (`:h quote_number`), `columns` when the block is not the one
+    /// between the ends.
     pub(super) fn operate_block(
         &mut self,
         op: Operator,
         ends: MotionEnds,
         register: Option<char>,
         numbered: bool,
+        columns: Option<(usize, usize)>,
     ) {
         if op != Operator::Yank {
             self.dot_repeat.mark_operator();
@@ -144,6 +149,18 @@ impl Editor {
             && (self.buffer().line_len(ends.from.line) == 0
                 || !ends.inclusive && ends.from == ends.to);
         self.select_forced_block(&ends);
+        if let Some((left, right)) = columns {
+            self.redone_block = Some(RedoneBlock {
+                anchor: Cursor {
+                    line: ends.from.line,
+                    col: ends.from.col,
+                },
+                cursor: self.cursor,
+                left,
+                right,
+            });
+        }
+        self.note_selection_kind(OperatedArea::AsSelected);
         match op {
             Operator::Delete | Operator::Change if empty => {
                 self.exit_visual_mode();

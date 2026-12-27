@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use super::visual_count::OperatedArea;
 use super::{
     Buffer, Editor, ForcedMotion, MAX_VISIBLE_SEARCH_MATCHES, Mode, SearchDirection, SearchOrigin,
     SearchStepStart, VisualSelection,
@@ -366,7 +367,7 @@ impl Editor {
                 .marks
                 .get_global_marks()
                 .into_iter()
-                .filter(|(_, mark)| mark.path == buffer.path);
+                .filter(|(_, mark)| mark.is_in(buffer));
             local
                 .chain(global)
                 .map(|(name, mark)| (name, (mark.line, mark.col)))
@@ -730,6 +731,11 @@ impl Editor {
         if record {
             self.record_jump_at(origin.0, origin.1);
         }
+        if found.linewise {
+            self.note_linewise(true);
+        } else {
+            self.note_characterwise(found.inclusive);
+        }
         self.move_to_match(found.position);
         self.open_fold_at_cursor();
         self.refresh_highlights_for_last_pattern();
@@ -991,6 +997,7 @@ impl Editor {
             // recorded so Ctrl+o returns to where the search started.
             Ok(Some(found)) => self.finish_search(found, origin, operand, true),
             failure => {
+                self.note_linewise(false);
                 // A plain search that finds nothing does not move, so it
                 // records no jump, but a step already moved away from the
                 // origin, so Vim records it anyway.
@@ -1045,8 +1052,14 @@ impl Editor {
                 let moved = self.clamped(found.position) != origin;
                 self.finish_search(found, origin, operand, moved);
             }
-            Ok(None) => self.pattern_not_found(),
-            Err(error) => self.search_failed(error),
+            Ok(None) => {
+                self.note_linewise(false);
+                self.pattern_not_found();
+            }
+            Err(error) => {
+                self.note_linewise(false);
+                self.search_failed(error);
+            }
         }
     }
 
@@ -1242,8 +1255,14 @@ impl Editor {
         // typed, but without `smartcase`.
         match self.run_search(&pattern, direction, count, (origin.0, start), false, false) {
             Ok(Some(found)) => self.finish_search(found, origin, operand, true),
-            Ok(None) => self.pattern_not_found(),
-            Err(error) => self.search_failed(error),
+            Ok(None) => {
+                self.note_linewise(false);
+                self.pattern_not_found();
+            }
+            Err(error) => {
+                self.note_linewise(false);
+                self.search_failed(error);
+            }
         }
     }
 
@@ -1439,6 +1458,7 @@ impl Editor {
         let Some((operand, register, _)) = operand else {
             return;
         };
+        self.note_selection_kind(OperatedArea::AsSelected);
         match operand {
             Operator::Delete => self.visual_delete(register),
             Operator::Change => self.visual_change(register),

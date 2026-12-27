@@ -14,6 +14,7 @@ pub(super) fn is_jump_motion(motion: Motion) -> bool {
             | Motion::FileEnd
             | Motion::GotoLine(_)
             | Motion::GotoPercent(..=100)
+            | Motion::GoToByte
             | Motion::ScreenTop
             | Motion::ScreenMiddle
             | Motion::ScreenBottom
@@ -259,6 +260,18 @@ impl ChangeList {
 /// A position `''` can go back to.
 type PreviousContext = (Option<std::path::PathBuf>, usize, usize);
 
+/// Where `''` is in a buffer before any jump. Neovim starts it on the first
+/// non-blank of line 1 of the text it loaded, and from then on moves and
+/// deletes it like any other mark.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) enum LoadedContext {
+    /// The text is as it was loaded, so its first line says where that is.
+    #[default]
+    Unchanged,
+    At(usize, usize),
+    Deleted,
+}
+
 impl Editor {
     /// Keep `'.` and the change list on the change being made. Neovim takes
     /// what is typed in one go as one change, at its first character.
@@ -305,13 +318,28 @@ impl Editor {
     /// that only count as a jump once they have moved the cursor.
     pub(super) fn record_jump_at(&mut self, line: usize, col: usize) {
         let path = self.buffer().path.clone();
-        self.replaced_previous_context = Some(self.previous_jump_position.replace((
-            path.clone(),
-            line,
-            col,
-        )));
-        self.previous_jump_deleted = false;
+        let replaced = self
+            .previous_jump_position
+            .replace((path.clone(), line, col));
+        let was_deleted = std::mem::take(&mut self.previous_jump_deleted)
+            || matches!(self.buffer().loaded_context, LoadedContext::Deleted);
+        self.replaced_previous_context = (replaced.is_some() || !was_deleted).then_some(replaced);
         self.jump_list.record(path, line, col);
+    }
+
+    /// Give `''` its place in the loaded text, before that text first changes.
+    pub(super) fn settle_loaded_context(&mut self) {
+        if let Some((line, col)) = self.loaded_context() {
+            self.buffers[self.current_buffer_idx].loaded_context = LoadedContext::At(line, col);
+        }
+    }
+
+    fn loaded_context(&self) -> Option<(usize, usize)> {
+        match self.buffer().loaded_context {
+            LoadedContext::Unchanged => Some((0, self.find_first_non_blank(0))),
+            LoadedContext::At(line, col) => Some((line, col)),
+            LoadedContext::Deleted => None,
+        }
     }
 
     /// Vim's `checkpcmark`, after each command: a jump that did not move the
@@ -333,13 +361,13 @@ impl Editor {
         }
     }
 
-    /// Where `''` leads in this buffer, the first line until there has been a
-    /// jump.
+    /// Where `''` leads in this buffer, where the loaded text put it until
+    /// there has been a jump.
     pub(super) fn previous_context(&self) -> Option<(usize, usize)> {
         match &self.previous_jump_position {
             Some((path, line, col)) => (*path == self.buffer().path).then_some((*line, *col)),
             None if self.previous_jump_deleted => None,
-            None => Some((0, self.find_first_non_blank(0))),
+            None => self.loaded_context(),
         }
     }
 
@@ -379,6 +407,7 @@ impl Editor {
                 }
             }
         }
+        self.note_linewise(false);
         self.cursor.line = location.line;
         self.cursor.col = location.col;
         self.clamp_cursor();
@@ -398,16 +427,19 @@ impl Editor {
 
     /// Going to `''` is a jump itself, so doing it again comes back.
     fn jump_to_previous_position(&mut self, exact: bool) -> bool {
-        let target = self.previous_jump_position.clone();
-        if target.is_none() && self.previous_jump_deleted {
+        let target = match &self.previous_jump_position {
+            Some(target) => Some(target.clone()),
+            None if self.previous_jump_deleted => None,
+            None => self
+                .loaded_context()
+                .map(|(line, col)| (self.buffer().path.clone(), line, col)),
+        };
+        let Some((path, line, col)) = target else {
             self.fail_command();
             return false;
-        }
-        self.record_jump();
-        let (path, line, col) = match target {
-            Some(target) => target,
-            None => (self.buffer().path.clone(), 0, self.find_first_non_blank(0)),
         };
+        self.note_linewise(!exact);
+        self.record_jump();
         if path != self.buffer().path {
             if let Some(path) = path {
                 if self.open_file(path).is_err() {

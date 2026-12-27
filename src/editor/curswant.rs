@@ -4,7 +4,7 @@
 
 use super::{Cursor, DesiredCol, Editor, Mode};
 use crate::input::Motion;
-use crate::input::motion::{MotionEnd, MotionUse, motion_end};
+use crate::input::motion::{MotionEnd, MotionUse, match_pairs, motion_end};
 use crate::screen_column;
 
 impl Editor {
@@ -193,6 +193,7 @@ impl Editor {
                     text_rows,
                     motion_use,
                     &self.closed_folds(),
+                    match_pairs(self.syntax.language_name()),
                 );
             }
         };

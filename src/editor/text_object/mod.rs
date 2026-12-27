@@ -112,7 +112,7 @@ impl Editor {
             return;
         };
         if self.forced_motion == Some(ForcedMotion::Blockwise) && takes_blocks(op) {
-            self.operate_block(op, ends, register, false);
+            self.operate_block(op, ends, register, false, None);
             return;
         }
         let region = self.region_between(ends);

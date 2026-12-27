@@ -362,8 +362,8 @@ pub(crate) fn indent_of_width(indent: &str, width: usize, tab_width: usize) -> S
 /// linewise put so the first non-empty line gets `target_indent` columns and
 /// the others keep their indent relative to it. Empty lines stay empty,
 /// whitespace-only lines are re-indented like any other, an indent never
-/// goes below zero, and the new indent is written as spaces, the same unit
-/// `>>` uses. A trailing newline is preserved.
+/// goes below zero, and the blanks a line already has are kept as far as they
+/// fit, as `>>` does ([`indent_of_width`]). A trailing newline is preserved.
 pub fn reindent_block(text: &str, target_indent: usize, tab_width: usize) -> String {
     let mut shift: Option<isize> = None;
     let mut out = String::with_capacity(text.len());
@@ -377,8 +377,10 @@ pub fn reindent_block(text: &str, target_indent: usize, tab_width: usize) -> Str
         let width = indent_width(line, tab_width) as isize;
         let shift = *shift.get_or_insert(target_indent as isize - width);
         let new_width = (width + shift).max(0) as usize;
-        out.push_str(&" ".repeat(new_width));
-        out.push_str(line.trim_start_matches([' ', '\t']));
+        let body = line.trim_start_matches([' ', '\t']);
+        let blanks = &line[..line.len() - body.len()];
+        out.push_str(&indent_of_width(blanks, new_width, tab_width));
+        out.push_str(body);
     }
     out
 }
@@ -407,11 +409,8 @@ mod reindent_tests {
     }
 
     #[test]
-    fn source_tabs_count_as_tab_width_and_come_back_as_spaces() {
-        assert_eq!(
-            reindent_block("\tfoo\n\t\tbar\n", 2, 4),
-            "  foo\n      bar\n"
-        );
+    fn source_tabs_stay_as_far_as_the_new_indent_has_room_for_them() {
+        assert_eq!(reindent_block("\tfoo\n\t\tbar\n", 2, 4), "  foo\n\t  bar\n");
     }
 }
 

@@ -135,7 +135,7 @@ nothing.
 | `G` | Move to end of file |
 | `{n}G` | Move to line n (e.g., `50G` goes to line 50) |
 | `{n}go` | Go to byte n of the file |
-| `%` | Jump to matching bracket `()`, `{}`, `[]` |
+| `%` | Jump to matching bracket `()`, `{}`, `[]`, and also `<>` in HTML, Markdown, PHP and Rust files |
 | `{n}%` | Go to the line n percent into the file, keeping the column; after an operator it covers whole lines, and above 100 it does nothing |
 | `Ctrl+g` | Show the file name, modified state, line count and how far down the cursor is |
 | `g Ctrl+g` | Show the cursor position in columns, lines, words and bytes |
@@ -240,6 +240,8 @@ Nevi tracks where you jump from, so you can navigate back and forth.
 | `''` | Jump to the line before the last jump |
 | ``` `` ``` | Jump to the exact position before the last jump |
 | <code>``</code> | Jump to the exact position before the last jump |
+
+`u` and `Ctrl+r` count as jumps from where the cursor was. Before any jump, `''` leads to where the first line was when the file was loaded, which follows edits and is gone once that line is deleted.
 
 ### Change List
 
@@ -539,6 +541,8 @@ Marks let you save positions and jump back to them later.
 | `` `{A-Z} `` | Jump to exact position of global mark |
 
 Marks follow the text when lines are added or removed. Deleting the line of a lowercase mark removes the mark, and `u` brings it back. An uppercase mark stays, on the line that took its place.
+
+An uppercase mark can also be set in a buffer that has no file name. It leads back to that buffer, is kept in the file once the buffer is written to one, and is otherwise gone when the buffer is closed or Nevi quits.
 
 **Commands:**
 - `:marks` - Show all marks in interactive picker
@@ -1233,7 +1237,7 @@ An address is one of:
 
 Any of these can be followed by `+n`, `-n`, `+` or `-`. Addresses are separated by `,`, or by `;` to move the cursor to the first before the second is read. `%` stands for `1,$` and `*` for `'<,'>`.
 
-A command that takes no range refuses one with an error and does nothing. `:w`, `:wq` and `:update` accept a range that covers the whole buffer; writing part of a buffer is not supported. A range that goes backwards is an error (Neovim asks whether to swap it).
+A command that takes no range refuses one with an error and does nothing. `:w`, `:wq` and `:update` accept a range that covers the whole buffer; writing part of a buffer is not supported. A range that goes backwards, as in `:3,1d`, asks `Backwards range given, OK to swap (y/n)?` as Neovim does: `y` runs the command on the lines swapped round, `n`, `Esc` or `Ctrl+c` gives it up with the rest of the line, and other keys do nothing. A macro, `:normal` or a mapping answers with its next keys. Inside `:g` it is an error instead. A backwards range on its own goes to its second line without asking, and is an error when `|` follows it.
 
 `|` separates commands on one line, as in `:s/a/b/|d`. `:g`, `:v`, `:normal`, `:!`, `:r !` and the project replace and terminal rename commands take the rest of the line, `|` included. Write `\|` for a `|` in a file name.
 

@@ -74,6 +74,7 @@ impl Editor {
     /// Space and <BS> in Visual mode: characters, running on over line breaks
     /// (`whichwrap=b,s`), where each line's end is one position.
     pub(crate) fn move_across_lines(&mut self, forward: bool, count: usize) {
+        self.note_linewise(false);
         let buffer = self.buffer();
         let last_line = buffer.addressable_line_count().saturating_sub(1);
         let (mut line, mut col) = (self.cursor.line, self.cursor.col);

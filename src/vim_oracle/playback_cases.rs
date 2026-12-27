@@ -766,4 +766,49 @@ pub(super) const PLAYBACK_CASES: &[OracleCase] = &[
         initial_text: LETTERS,
         keys: "qbhxqqa@bxq@a",
     },
+    OracleCase {
+        name: "a recording started inside normal goes on after the command",
+        initial_text: "abcdef\ncd\nef\n",
+        keys: ":normal qax<CR>lq\"ap",
+    },
+    OracleCase {
+        name: "normal stops the recording it started",
+        initial_text: "abcdef\ncd\nef\n",
+        keys: ":normal qaxq<CR>j\"ap",
+    },
+    OracleCase {
+        name: "normal ends a recording with the typed keys in the register",
+        initial_text: "abcdef\ncd\nef\n",
+        keys: "qa:normal q<CR>\"ap",
+    },
+    OracleCase {
+        name: "normal stops a recording and then runs the rest of its keys",
+        initial_text: "abcdef\ncd\nef\n",
+        keys: "qa:normal qx<CR>\"ap",
+    },
+    OracleCase {
+        name: "normal over a range starts and stops a recording line by line",
+        initial_text: "abcdef\ncd\nef\n",
+        keys: ":%normal qax<CR>q\"ap",
+    },
+    OracleCase {
+        name: "normal in a global command appends to a register",
+        initial_text: "ab\ncd\nef\n",
+        keys: "qaxq:g/c/normal qAx<CR>lq\"ap",
+    },
+    OracleCase {
+        name: "a register run by normal cannot start a recording",
+        initial_text: "abcdef\ncd\nef\n",
+        keys: "jj:normal @z<CR>\"ap",
+    },
+    OracleCase {
+        name: "a played register keeps normal from starting a recording",
+        initial_text: ":normal qax\nabcdef\n",
+        keys: "\"zyyj@zlq\"ap<Esc>",
+    },
+    OracleCase {
+        name: "a register run inside normal cannot start a recording",
+        initial_text: ":normal @z\nabcdef\n",
+        keys: "\"yyy\"zyyj@z\"ap",
+    },
 ];

@@ -33,7 +33,7 @@ impl Editor {
             || self.references_picker.is_some()
             || self.code_actions_picker.is_some()
             || self.labeled_jump.is_some()
-            || self.substitute_confirm.is_some()
+            || self.has_ex_question()
         {
             return;
         }

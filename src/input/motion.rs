@@ -137,8 +137,6 @@ impl Motion {
                 | Motion::ScreenTop
                 | Motion::ScreenMiddle
                 | Motion::ScreenBottom
-                | Motion::NextFold
-                | Motion::PreviousFold
                 | Motion::SearchMatch { linewise: true, .. }
                 | Motion::Place { linewise: true, .. }
         )
@@ -160,10 +158,22 @@ impl Motion {
 
     /// Whether the character the motion ends on belongs to it (:h inclusive).
     /// Motions whose answer depends on where they land say so themselves.
-    fn is_inclusive(self) -> bool {
+    pub(crate) fn is_inclusive(self) -> bool {
         matches!(
             self,
-            Motion::LineEnd
+            Motion::WordEnd
+                | Motion::BigWordEnd
+                | Motion::WordEndBackward
+                | Motion::BigWordEndBackward
+                | Motion::SearchMatch {
+                    inclusive: true,
+                    ..
+                }
+                | Motion::Place {
+                    inclusive: true,
+                    ..
+                }
+                | Motion::LineEnd
                 | Motion::DisplayLineEnd
                 | Motion::LastNonBlank
                 | Motion::FindChar(_)
@@ -195,6 +205,18 @@ pub(crate) struct MotionEnd {
     pub fails: bool,
 }
 
+const MATCH_PAIRS: &[(char, char)] = &[('(', ')'), ('[', ']'), ('{', '}')];
+const MATCH_PAIRS_WITH_ANGLES: &[(char, char)] = &[('(', ')'), ('[', ']'), ('{', '}'), ('<', '>')];
+
+/// The pairs `%` knows: Vim's default 'matchpairs', and `<:>` for the
+/// languages Neovim's file type plugins add it to.
+pub(crate) fn match_pairs(language: Option<&str>) -> &'static [(char, char)] {
+    match language {
+        Some("html" | "markdown" | "php" | "rust") => MATCH_PAIRS_WITH_ANGLES,
+        _ => MATCH_PAIRS,
+    }
+}
+
 /// Where `motion` ends, or None when it fails: the cursor then stays and an
 /// operator is cancelled. A count that runs out part way through `w` or `e`
 /// still moves, and under an operator they never fail.
@@ -207,6 +229,7 @@ pub(crate) fn motion_end(
     text_rows: usize,
     motion_use: MotionUse,
     folds: &ClosedFolds,
+    pairs: &[(char, char)],
 ) -> Option<MotionEnd> {
     let count = count.max(1);
     let operate = motion_use == MotionUse::Operate;
@@ -292,7 +315,10 @@ pub(crate) fn motion_end(
             });
         }
         _ => {
-            let (line, col) = fixed_target(buffer, motion, line, col, count, text_rows, folds)?;
+            let (line, col) = match motion {
+                Motion::MatchingBracket => find_matching_bracket(buffer, line, col, pairs)?,
+                _ => fixed_target(buffer, motion, line, col, count, text_rows, folds)?,
+            };
             return Some(MotionEnd {
                 line,
                 col,
@@ -392,6 +418,7 @@ pub fn apply_motion(
         text_rows,
         MotionUse::Move,
         &folds,
+        match_pairs(None),
     )
     .map(|end| (end.line, end.col))
 }
@@ -648,12 +675,8 @@ fn fixed_target(
             Some((bottom, col))
         }
 
-        Motion::MatchingBracket => {
-            // % - jump to matching bracket
-            find_matching_bracket(buffer, line, col)
-        }
-
-        Motion::WordForward
+        Motion::MatchingBracket
+        | Motion::WordForward
         | Motion::WordBackward
         | Motion::WordEnd
         | Motion::WordEndBackward
@@ -672,52 +695,25 @@ fn fixed_target(
     }
 }
 
-/// Find the matching bracket for the character at (line, col)
-/// Supports (), [], {}, <>
-fn find_matching_bracket(buffer: &Buffer, line: usize, col: usize) -> Option<(usize, usize)> {
-    // First, find a bracket on or after the cursor on the current line
-    let line_len = buffer.line_len(line);
-    let mut search_col = col;
-    let mut bracket_char = None;
+/// Where the first bracket of `pairs` on or after the cursor has its match.
+fn find_matching_bracket(
+    buffer: &Buffer,
+    line: usize,
+    col: usize,
+    pairs: &[(char, char)],
+) -> Option<(usize, usize)> {
+    let (bracket_col, open, close, forward) = (col..buffer.line_len(line)).find_map(|col| {
+        let ch = buffer.char_at(line, col)?;
+        pairs.iter().find_map(|&(open, close)| {
+            (ch == open || ch == close).then_some((col, open, close, ch == open))
+        })
+    })?;
 
-    // Search for a bracket starting at cursor position
-    while search_col < line_len {
-        if let Some(ch) = buffer.char_at(line, search_col) {
-            if is_bracket(ch) {
-                bracket_char = Some((ch, search_col));
-                break;
-            }
-        }
-        search_col += 1;
-    }
-
-    let (bracket, start_col) = bracket_char?;
-
-    // Determine direction and matching bracket
-    let (is_open, matching) = match bracket {
-        '(' => (true, ')'),
-        ')' => (false, '('),
-        '[' => (true, ']'),
-        ']' => (false, '['),
-        '{' => (true, '}'),
-        '}' => (false, '{'),
-        '<' => (true, '>'),
-        '>' => (false, '<'),
-        _ => return None,
-    };
-
-    if is_open {
-        // Search forward for matching close bracket
-        find_matching_forward(buffer, line, start_col, bracket, matching)
+    if forward {
+        find_matching_forward(buffer, line, bracket_col, open, close)
     } else {
-        // Search backward for matching open bracket
-        find_matching_backward(buffer, line, start_col, bracket, matching)
+        find_matching_backward(buffer, line, bracket_col, close, open)
     }
-}
-
-/// Check if a character is a bracket
-fn is_bracket(ch: char) -> bool {
-    matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>')
 }
 
 /// Vim [{ / [(: scan backward from before the cursor for the [count]'th

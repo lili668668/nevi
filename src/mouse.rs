@@ -70,7 +70,7 @@ fn route_event(editor: &mut Editor, event: MouseEvent) -> bool {
         || editor.code_actions_picker.is_some()
         || editor.theme_picker.is_some()
         || editor.pending_expression_register.is_some()
-        || editor.substitute_confirm.is_some()
+        || editor.has_ex_question()
         || editor.labeled_jump.is_some() && event.kind != MouseEventKind::Down(MouseButton::Left)
     {
         editor.cancel_mouse_drag();

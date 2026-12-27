@@ -27,6 +27,7 @@ mod increment_cases;
 mod indent_cases;
 mod insert_entry_cases;
 mod insert_key_cases;
+mod join_cases;
 mod jump_cases;
 mod kept_column_cases;
 mod line_command_cases;
@@ -34,11 +35,14 @@ mod linewise_cases;
 mod mark_adjust_cases;
 mod mark_cases;
 mod motion_boundary_cases;
+mod motion_kind_cases;
 mod neovim_process;
 mod number_cases;
 mod one_command_cases;
 mod open_line_cases;
 mod playback_cases;
+mod put_indent_cases;
+mod range_swap_cases;
 mod read_only_register_cases;
 mod reflow_cases;
 mod register_play_cases;
@@ -94,6 +98,7 @@ use increment_cases::INCREMENT_CASES;
 use indent_cases::INDENT_CASES;
 use insert_entry_cases::INSERT_ENTRY_CASES;
 use insert_key_cases::INSERT_KEY_CASES;
+use join_cases::JOIN_CASES;
 use jump_cases::JUMP_CASES;
 use kept_column_cases::KEPT_COLUMN_CASES;
 use line_command_cases::LINE_COMMAND_CASES;
@@ -101,11 +106,14 @@ use linewise_cases::LINEWISE_CASES;
 use mark_adjust_cases::MARK_ADJUST_CASES;
 use mark_cases::MARK_CASES;
 use motion_boundary_cases::MOTION_BOUNDARY_CASES;
+use motion_kind_cases::MOTION_KIND_CASES;
 pub(crate) use neovim_process::run_neovim;
 use number_cases::NUMBER_CASES;
 use one_command_cases::ONE_COMMAND_CASES;
 use open_line_cases::OPEN_LINE_CASES;
 use playback_cases::PLAYBACK_CASES;
+use put_indent_cases::PUT_INDENT_CASES;
+use range_swap_cases::RANGE_SWAP_CASES;
 use read_only_register_cases::READ_ONLY_REGISTER_CASES;
 use reflow_cases::REFLOW_CASES;
 use register_play_cases::REGISTER_PLAY_CASES;
@@ -1615,6 +1623,22 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "line-commands",
         cases: LINE_COMMAND_CASES,
+    },
+    OracleCategory {
+        name: "join",
+        cases: JOIN_CASES,
+    },
+    OracleCategory {
+        name: "motion-kind",
+        cases: MOTION_KIND_CASES,
+    },
+    OracleCategory {
+        name: "range-swap",
+        cases: RANGE_SWAP_CASES,
+    },
+    OracleCategory {
+        name: "put-indent",
+        cases: PUT_INDENT_CASES,
     },
     OracleCategory {
         name: "comments",

@@ -241,4 +241,70 @@ pub(super) const MARK_CASES: &[OracleCase] = &[
         initial_text: "one two\nthree four\nfive six\n",
         keys: "`]",
     },
+    // Uppercase marks of a buffer without a file name.
+    OracleCase {
+        name: "an uppercase mark in an unnamed buffer is followed by a line jump",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jlmAddG'Ax",
+    },
+    OracleCase {
+        name: "an uppercase mark in an unnamed buffer is followed to its column",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jlmAGg0`Ax",
+    },
+    OracleCase {
+        name: "d'A over lines of an unnamed buffer",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jlmAGd'A",
+    },
+    OracleCase {
+        name: "d`A in an unnamed buffer",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jlmAG0d`A",
+    },
+    OracleCase {
+        name: "y'A in an unnamed buffer",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jlmAGy'AP",
+    },
+    OracleCase {
+        name: "Visual 'A in an unnamed buffer",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jlmAGv'Ad",
+    },
+    OracleCase {
+        name: "an ex range of two uppercase marks in an unnamed buffer",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jmAjjmBgg:'A,'Bd<CR>",
+    },
+    OracleCase {
+        name: "an uppercase mark in an unnamed buffer moves with lines put above",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jlmAggOnew<Esc>G'Ax",
+    },
+    OracleCase {
+        name: "undo brings an uppercase mark of an unnamed buffer along",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jlmAdduG'Ax",
+    },
+    OracleCase {
+        name: "Ctrl+o comes back from an uppercase mark in an unnamed buffer",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jmAG'A<C-o>x",
+    },
+    OracleCase {
+        name: "'' comes back from an uppercase mark in an unnamed buffer",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jmAG'A''x",
+    },
+    OracleCase {
+        name: "an uppercase mark in an unnamed buffer follows a join",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jjlmAkJG'Ax",
+    },
+    OracleCase {
+        name: "a deleted uppercase mark in an unnamed buffer is not set",
+        initial_text: "a1\nb2\nc3\nd4\n",
+        keys: "jlmA:delmarks A<CR>gg'Ax",
+    },
 ];

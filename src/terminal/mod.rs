@@ -26,7 +26,7 @@ mod session;
 mod typing_keys;
 mod visual_keys;
 mod visual_register;
-pub(crate) use ex_commands::stop_substitute_confirm;
+pub(crate) use ex_commands::stop_ex_question;
 pub use hover::scroll_hover;
 pub(crate) use mouse_press::{PendingPress, interrupt_pending_command};
 use session::{HangupProbe, ScreenTarget};
@@ -7240,7 +7240,7 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     if editor.mode != Mode::Command
         && editor.mode != Mode::Search
         && !editor.mode.is_visual()
-        && editor.substitute_confirm.is_none()
+        && !editor.has_ex_question()
         && editor.input_state.pending_operator.is_none()
         && editor.input_state.count.is_none()
     {
@@ -7248,15 +7248,17 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     }
 
     // Handle macro recording
+    if editor.macros.is_recording()
+        && !editor.replay.executing_register()
+        && key.code == KeyCode::Char('q')
+        && key.modifiers == KeyModifiers::NONE
+        && q_stops_recording(editor, key)
+    {
+        editor.stop_macro_recording();
+        editor.set_status("Recording stopped");
+        return;
+    }
     if editor.macros.is_recording() && !editor.replay.playing() {
-        if key.code == KeyCode::Char('q')
-            && key.modifiers == KeyModifiers::NONE
-            && q_stops_recording(editor, key)
-        {
-            editor.stop_macro_recording();
-            editor.set_status("Recording stopped");
-            return;
-        }
         if starts_recorded_command(editor) {
             editor.macros.mark_command_start();
         }
@@ -7273,9 +7275,13 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
         editor.macros.record_key(key);
     }
 
-    // The answers to `:s///c` are no commands, though a macro records them.
+    // The answers to `:` questions are no commands, though a macro records them.
     if editor.substitute_confirm.is_some() {
         ex_commands::handle_substitute_confirm_key(editor, key);
+        return;
+    }
+    if editor.range_question.is_some() {
+        ex_commands::handle_range_question_key(editor, key);
         return;
     }
 
@@ -7337,7 +7343,7 @@ fn settle_one_command(editor: &mut Editor) {
         || editor.leader_sequence.is_some()
         || editor.labeled_jump.is_some()
         || editor.pending_expression_register.is_some()
-        || editor.substitute_confirm.is_some()
+        || editor.has_ex_question()
     {
         return;
     }
@@ -7357,7 +7363,7 @@ fn q_stops_recording(editor: &Editor, key: KeyEvent) -> bool {
             && !editor.is_select_mode()
             && editor.keymap.get_visual_mapping(key).is_none();
     command_mode
-        && editor.substitute_confirm.is_none()
+        && !editor.has_ex_question()
         && editor.leader_sequence.is_none()
         && !editor.input_state.is_awaiting_key()
         && editor.input_state.pending_operator.is_none()
@@ -7532,7 +7538,11 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
 
     let register_before_action = editor.input_state.selected_register;
     let count_before = editor.input_state.count;
+    let bracket_command = editor.input_state.partial_key;
     let action = editor.input_state.process_normal_key(key);
+    if !matches!(action, KeyAction::Pending) {
+        editor.note_bracket_command(bracket_command, key);
+    }
     if editor.input_state.count != count_before
         && matches!(action, KeyAction::Pending)
         && matches!(key.code, KeyCode::Char('0'..='9') | KeyCode::Delete)
@@ -10120,13 +10130,7 @@ fn handle_finder_mode(editor: &mut Editor, key: KeyEvent) {
                     // Extract mark name from display string (format: " X   line:col  filename")
                     let mark_name = item.display.chars().nth(1);
                     if let Some(name) = mark_name {
-                        // Get buffer key for deletion
-                        let buffer_key = editor
-                            .buffer()
-                            .path
-                            .as_ref()
-                            .map(|p| p.to_string_lossy().to_string())
-                            .unwrap_or_else(|| format!("buffer_{}", editor.current_buffer_index()));
+                        let buffer_key = editor.buffer_key();
 
                         if editor.marks.delete(&buffer_key, name) {
                             editor.set_status(format!("Deleted mark '{}'", name));
@@ -11437,12 +11441,7 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         Command::DeleteMarks(arg) => {
             use crate::editor::Marks;
 
-            let buffer_key = editor
-                .buffer()
-                .path
-                .as_ref()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|| format!("buffer_{}", editor.current_buffer_index()));
+            let buffer_key = editor.buffer_key();
 
             let marks_to_delete = Marks::parse_delmarks_arg(&arg);
             let mut deleted_count = 0;
@@ -11465,12 +11464,7 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         }
 
         Command::DeleteMarksAll => {
-            let buffer_key = editor
-                .buffer()
-                .path
-                .as_ref()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|| format!("buffer_{}", editor.current_buffer_index()));
+            let buffer_key = editor.buffer_key();
 
             let deleted_count = editor.marks.delete_all_local(&buffer_key);
 
@@ -11574,8 +11568,10 @@ mod tests {
     mod lsp_pickers;
     mod man_page;
     mod normal_interrupt;
+    mod normal_recording;
     mod percent_counts;
     mod prompt_paging;
+    mod range_question;
     mod reflow;
     mod remap;
     mod replay;
@@ -11591,6 +11587,7 @@ mod tests {
     mod theme_picker;
     mod till_motions;
     mod transparent;
+    mod unnamed_marks;
     mod viewport_rendering;
     mod visual_eol;
     mod visual_find;

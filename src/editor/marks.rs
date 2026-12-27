@@ -1,11 +1,15 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use super::Buffer;
+
 /// A mark position in a buffer
 #[derive(Debug, Clone)]
 pub struct Mark {
     /// File path (for global marks A-Z)
     pub path: Option<PathBuf>,
+    /// The buffer of a global mark set while it had no file name.
+    pub buffer: Option<u64>,
     /// Line number (0-indexed)
     pub line: usize,
     /// Column number (0-indexed)
@@ -16,6 +20,7 @@ impl Mark {
     pub fn new(line: usize, col: usize) -> Self {
         Self {
             path: None,
+            buffer: None,
             line,
             col,
         }
@@ -24,8 +29,17 @@ impl Mark {
     pub fn with_path(path: PathBuf, line: usize, col: usize) -> Self {
         Self {
             path: Some(path),
+            buffer: None,
             line,
             col,
+        }
+    }
+
+    /// Whether this global mark is in `buffer`.
+    pub fn is_in(&self, buffer: &Buffer) -> bool {
+        match self.buffer {
+            Some(id) => buffer.id() == id,
+            None => self.path.is_some() && self.path == buffer.path,
         }
     }
 }
@@ -80,19 +94,31 @@ impl Marks {
     }
 
     /// Set a mark by name (determines local vs global based on case)
-    pub fn set(
-        &mut self,
-        buffer_key: &str,
-        path: Option<PathBuf>,
-        name: char,
-        line: usize,
-        col: usize,
-    ) {
+    pub fn set(&mut self, buffer_key: &str, buffer: &Buffer, name: char, line: usize, col: usize) {
         if name.is_lowercase() {
             self.set_local(buffer_key, name, line, col);
-        } else if let Some(p) = path {
-            self.set_global(name, p, line, col);
+        } else if let Some(path) = &buffer.path {
+            self.set_global(name, path.clone(), line, col);
+        } else {
+            let mark = Mark {
+                buffer: Some(buffer.id()),
+                ..Mark::new(line, col)
+            };
+            self.global.insert(name, mark);
         }
+    }
+
+    /// A buffer is going away. The global marks set in it before it had a file
+    /// name stay with that file, and are lost when it never got one.
+    pub fn close_buffer(&mut self, id: u64, path: Option<&PathBuf>) {
+        self.global.retain(|_, mark| {
+            if mark.buffer != Some(id) {
+                return true;
+            }
+            mark.path = path.cloned();
+            mark.buffer = None;
+            mark.path.is_some()
+        });
     }
 
     /// Check if a character is a valid mark name

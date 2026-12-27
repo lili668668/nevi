@@ -3,6 +3,7 @@
 
 use super::Editor;
 use crate::ex::ExError;
+use crate::ex::ExRun;
 use crate::ex::range::{Base, Item, Range, Step};
 
 /// A range as line numbers counted from 1, not yet checked against the buffer.
@@ -12,6 +13,22 @@ pub(crate) struct LineRange {
     pub(crate) last: i64,
     /// Addresses given: 0, 1 or 2.
     pub(crate) count: usize,
+}
+
+/// `Backwards range given, OK to swap (y/n)?`, and the command line that
+/// waits for the answer.
+#[derive(Debug)]
+pub(crate) struct RangeQuestion {
+    pub(crate) run: Option<ExRun>,
+    /// The buffer and its version when it was asked.
+    pub(crate) asked: (u64, u64),
+}
+
+impl Editor {
+    /// Whether a `:` command line is waiting for a key that answers it.
+    pub(crate) fn has_ex_question(&self) -> bool {
+        self.substitute_confirm.is_some() || self.range_question.is_some()
+    }
 }
 
 impl LineRange {
@@ -141,7 +158,7 @@ impl Editor {
             'A'..='Z' => {
                 let key = self.buffer_key();
                 let mark = self.marks.get(&key, name).ok_or_else(not_set)?;
-                if mark.path != self.buffer().path {
+                if !mark.is_in(self.buffer()) {
                     return Err(not_set());
                 }
                 mark.line

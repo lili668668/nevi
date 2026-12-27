@@ -918,4 +918,39 @@ pub(super) const MOTION_BOUNDARY_CASES: &[OracleCase] = &[
         initial_text: "abc\ndef\nghi\n",
         keys: "xG2ddgg.",
     },
+    OracleCase {
+        name: "percent does not take angle brackets for a pair without a file type",
+        initial_text: "a <b> c\n",
+        keys: "%x",
+    },
+    OracleCase {
+        name: "percent skips angle brackets to the next bracket on the line",
+        initial_text: "a <b> (c) d\n",
+        keys: "d%",
+    },
+    OracleCase {
+        name: "percent from a greater-than sign goes to the bracket behind it",
+        initial_text: "x > (y)\n",
+        keys: "%x",
+    },
+    OracleCase {
+        name: "a failed percent on angle brackets ends the macro",
+        initial_text: "<a>\nfoo\n",
+        keys: "qq%xq@q",
+    },
+    OracleCase {
+        name: "percent over several lines ignores angle brackets",
+        initial_text: "<\n(\n)\n>\n",
+        keys: "%x",
+    },
+    OracleCase {
+        name: "Visual percent ignores angle brackets",
+        initial_text: "<a> [b] c\n",
+        keys: "v%d",
+    },
+    OracleCase {
+        name: "dot repeats d% past angle brackets",
+        initial_text: "<x> (a) b (c)\n",
+        keys: "d%w.",
+    },
 ];

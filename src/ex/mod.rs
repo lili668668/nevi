@@ -31,6 +31,8 @@ pub(crate) enum Task {
     Global(String),
     /// The same line this many times, for a count before `@:`.
     Repeat(String, usize),
+    /// A line whose range ran backwards, with the range swapped.
+    Swapped(String, crate::editor::LineRange),
 }
 
 impl ExRun {
