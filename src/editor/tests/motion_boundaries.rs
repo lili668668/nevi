@@ -2,8 +2,8 @@ use crate::editor::Editor;
 use crate::input::key_notation::parse_key_sequence;
 use crate::terminal::handle_key;
 
-/// Vim strips the carriage returns of a CRLF file, so motions and operators
-/// must not see one.
+/// Vim keeps no carriage return of a CRLF file in the buffer, so motions and
+/// operators see none, and every line is still written with one.
 fn crlf_editor(keys: &str) -> Editor {
     let mut editor = Editor::default();
     editor.replace_buffer_content("one two\r\nsix\r\n\r\nten\r\n");
@@ -33,5 +33,5 @@ fn word_and_paragraph_motions_ignore_carriage_returns() {
 fn delete_word_on_the_last_word_keeps_the_crlf_line_break() {
     let editor = crlf_editor("wdw");
 
-    assert_eq!(editor.buffer().content(), "one \r\nsix\r\n\r\nten\r\n");
+    assert_eq!(editor.buffer().file_text(), "one \r\nsix\r\n\r\nten\r\n");
 }

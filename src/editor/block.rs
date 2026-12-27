@@ -115,12 +115,9 @@ impl Editor {
         (right + 1).saturating_sub(block.left)
     }
 
-    /// The characters a block can take: not the `\r` of a DOS line.
+    /// The characters a block can take: not the line break.
     pub(super) fn block_chars(&self, line: usize) -> impl Iterator<Item = char> + '_ {
-        let buffer = self.buffer();
-        let cr = usize::from(buffer.has_dos_cr(line));
-        self.text_chars(line)
-            .take(buffer.line_len(line).saturating_sub(cr))
+        self.text_chars(line).take(self.buffer().line_len(line))
     }
 
     pub(super) fn block_line(&self, line: usize, block: Block) -> BlockLine {

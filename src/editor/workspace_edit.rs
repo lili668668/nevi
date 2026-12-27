@@ -6,6 +6,7 @@
 //! silently drop the edit.
 
 use super::buffer::{regular_file_metadata, write_file_atomically};
+use super::file_format::FileFormat;
 use super::{Editor, project_replace_display_path};
 use crate::lsp::types::TextEdit;
 use crate::project_replace::ProjectReplaceFile;
@@ -154,7 +155,7 @@ impl Editor {
                 if buffer.dirty {
                     return Err(blocked(file, "has unsaved changes"));
                 }
-                if !buffer_holds_text(&buffer.content(), &file.original_content) {
+                if !buffer_holds_text(&buffer.file_text(), &file.original_content) {
                     return Err(blocked(file, "changed since preview"));
                 }
             }
@@ -289,15 +290,22 @@ fn edit_range_fits(edit: &TextEdit, line_count: usize) -> bool {
     edit.end_line < line_count && (edit.start_line, edit.start_col) <= (edit.end_line, edit.end_col)
 }
 
-/// Apply LSP text edits to a file that is not open: read it, apply the edits
-/// from the end backwards, and write it through the same atomic path as a
+/// Apply LSP text edits to a file that is not open: read it as a buffer would
+/// hold it, apply the edits from the end backwards, and write it through the same atomic path as a
 /// save (temp file, permissions kept, a symlink's target updated).
 fn apply_edits_to_file(path: &Path, edits: &[TextEdit]) -> anyhow::Result<usize> {
     regular_file_metadata(path)?;
     let content = std::fs::read_to_string(path)?;
-    let mut text = ropey::Rope::from_str(&content);
+    let (mut text, format) = FileFormat::decode(ropey::Rope::from_str(&content));
+    let incoming: Vec<TextEdit> = edits
+        .iter()
+        .map(|edit| TextEdit {
+            new_text: format.incoming(&text, &edit.new_text).into_owned(),
+            ..edit.clone()
+        })
+        .collect();
 
-    let mut sorted_edits: Vec<&TextEdit> = edits.iter().collect();
+    let mut sorted_edits: Vec<&TextEdit> = incoming.iter().collect();
     sorted_edits.sort_by(|a, b| match b.end_line.cmp(&a.end_line) {
         std::cmp::Ordering::Equal => b.end_col.cmp(&a.end_col),
         other => other,
@@ -327,7 +335,9 @@ fn apply_edits_to_file(path: &Path, edits: &[TextEdit]) -> anyhow::Result<usize>
         return Ok(0);
     }
     write_file_atomically(path, |writer| {
-        text.write_to(writer)?;
+        for piece in format.file_pieces(&text) {
+            writer.write_all(piece.as_bytes())?;
+        }
         Ok(())
     })?;
 
@@ -335,7 +345,7 @@ fn apply_edits_to_file(path: &Path, edits: &[TextEdit]) -> anyhow::Result<usize>
 }
 
 /// One edit per changed line, replacing the line body the preview matched.
-/// The preview leaves line endings alone, so a CR before the newline stays.
+/// The body ends before the line's CRLF, so a CR that the buffer holds stays.
 fn line_edits(file: &ProjectReplaceFile) -> Vec<TextEdit> {
     file.line_previews
         .iter()
@@ -349,10 +359,15 @@ fn line_edits(file: &ProjectReplaceFile) -> Vec<TextEdit> {
         .collect()
 }
 
-/// Whether a buffer still holds `text`. A buffer always ends in a newline
-/// (Neovim's 'fixendofline'), so a file without one still matches.
+/// Whether a buffer, as its file would hold it, still holds `text`. A buffer
+/// always ends in a line break (Neovim's 'fixendofline'), so a file without one
+/// still matches.
 fn buffer_holds_text(buffer_text: &str, text: &str) -> bool {
-    buffer_text == text || (!text.ends_with('\n') && buffer_text.strip_suffix('\n') == Some(text))
+    buffer_text == text
+        || (!text.ends_with('\n')
+            && ["\n", "\r\n"]
+                .iter()
+                .any(|line_break| buffer_text.strip_suffix(line_break) == Some(text)))
 }
 
 fn utf16_position_to_rope_char(text: &ropey::Rope, line: usize, utf16_col: usize) -> usize {
@@ -836,7 +851,7 @@ mod tests {
     }
 
     // A buffer always ends in a newline, so a file without one must still
-    // count as unchanged, and the CR of a CRLF line must survive the edit.
+    // count as unchanged, and the CRLF lines must stay CRLF after the edit.
     #[test]
     fn project_replace_edits_a_crlf_buffer_without_a_final_newline() {
         let (tmp, root, mut editor) =
@@ -848,7 +863,7 @@ mod tests {
         preview_old_to_new(&mut editor);
         editor.apply_project_replace_preview().expect("apply");
 
-        assert_eq!(editor.buffers[idx].content(), "new one\r\nnew\n");
+        assert_eq!(editor.buffers[idx].file_text(), "new one\r\nnew\r\n");
         assert_eq!(read(&path), "old one\r\nold");
 
         let _ = std::fs::remove_dir_all(&tmp);

@@ -5,6 +5,7 @@ use crate::screen_column;
 use std::path::Path;
 
 use super::Editor;
+use super::file_format::FileFormat;
 
 const NO_LINES: &str = "--No lines in buffer--";
 
@@ -49,7 +50,8 @@ impl Editor {
     /// than ASCII white space, and the position counts up to and including
     /// the character under the cursor, as Vim's `line_count_info()` does. On
     /// a tab the screen column is the tab's last cell, where the cursor is
-    /// drawn. The CR of a CRLF line ending is not a column.
+    /// drawn. The CR of a `dos` line end is no column, but its character and
+    /// byte count.
     pub fn show_cursor_position_info(&mut self) {
         let buffer = self.buffer();
         if buffer.is_empty() {
@@ -60,6 +62,7 @@ impl Editor {
         let cursor_line = self.cursor.line;
         let cursor_col = self.cursor.col;
         let lines = buffer.addressable_line_count();
+        let carriage_returns = usize::from(buffer.file_format() == FileFormat::Dos);
 
         let (mut words, mut chars, mut bytes) = (0, 0, 0);
         let (mut cursor_words, mut cursor_chars, mut cursor_bytes) = (0, 0, 0);
@@ -71,14 +74,8 @@ impl Editor {
             let mut in_word = false;
             let (mut vcol, mut byte_col) = (0, 0);
             let (mut cursor_byte_col, mut cursor_vcol) = (None, None);
-            // Characters before the line ending (`\n` or `\r\n`).
-            let len = line.len_chars();
-            let ends_with = |c: char, back: usize| len >= back && line.char(len - back) == c;
-            let line_end = if ends_with('\n', 1) {
-                len - if ends_with('\r', 2) { 2 } else { 1 }
-            } else {
-                len
-            };
+            // Characters before the line break.
+            let line_end = buffer.line_len(line_idx);
             for (col, ch) in line.chars().enumerate() {
                 let in_line = col < line_end;
                 let is_blank = is_vim_space(ch);
@@ -100,6 +97,10 @@ impl Editor {
                     byte_col += ch.len_utf8();
                     vcol += width;
                 }
+            }
+            if line_end < line.len_chars() {
+                chars += carriage_returns;
+                bytes += carriage_returns;
             }
             if line_idx == cursor_line {
                 if cursor_byte_col.is_none() {

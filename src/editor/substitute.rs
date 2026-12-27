@@ -298,9 +298,8 @@ impl Editor {
     /// The `p`, `#` and `l` flags.
     fn print_substituted_line(&mut self, print: Print) {
         let line = self.raw_line(self.cursor.line);
-        let line = line.trim_end_matches('\r');
         let shown = match print {
-            Print::Plain => line.to_string(),
+            Print::Plain => line,
             Print::Numbered => format!("{:>3} {line}", self.cursor.line + 1),
             Print::List => format!("{}$", line.replace('\t', "^I")),
         };
@@ -435,12 +434,6 @@ impl Editor {
                     old.extend(text.chunks());
                 }
             }
-            let line_break = if buffer.has_dos_cr(first) {
-                "\r\n"
-            } else {
-                "\n"
-            };
-
             let mut new = String::with_capacity(old.len());
             let mut copied = 0;
             // Line breaks of `new` counted so far, and where.
@@ -462,11 +455,7 @@ impl Editor {
                     },
                     &mut replaced,
                 );
-                if line_break == "\n" {
-                    new.push_str(&replaced);
-                } else {
-                    new.push_str(&replaced.replace('\r', "").replace('\n', line_break));
-                }
+                new.push_str(&replaced);
                 copied = end;
                 breaks += new[counted..].matches('\n').count();
                 counted = new.len();
@@ -477,7 +466,7 @@ impl Editor {
             }
             new.push_str(&old[copied..]);
             if takes_final_break {
-                new.push_str(line_break);
+                new.push('\n');
             }
 
             // The change leaves out the last line break when both have it.

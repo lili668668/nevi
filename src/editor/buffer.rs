@@ -1,4 +1,5 @@
 use ropey::Rope;
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -6,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::file_format::FileFormat;
 use super::folds::FoldStore;
 use super::jumps::LoadedContext;
 
@@ -46,8 +48,10 @@ pub struct Buffer {
     /// The text content
     text: Rope,
     pub(super) loaded_context: LoadedContext,
-    /// The text was loaded with CRLF line endings, whose CR is kept in it
-    dos_endings: bool,
+    file_format: FileFormat,
+    /// The format saved in the file and the version a change of 'fileformat'
+    /// alone made, while that is all that modifies the buffer.
+    reformatted: Option<(FileFormat, u64)>,
     /// File path (None if unsaved new buffer)
     pub path: Option<PathBuf>,
     /// Whether the buffer has unsaved changes
@@ -92,7 +96,8 @@ impl Buffer {
             folds: FoldStore::default(),
             loaded_context: LoadedContext::default(),
             text: Rope::new(),
-            dos_endings: false,
+            file_format: FileFormat::Unix,
+            reformatted: None,
             path: None,
             dirty: false,
             version: 0,
@@ -113,14 +118,13 @@ impl Buffer {
 
     fn from_file_with_read_only(path: PathBuf, read_only: bool) -> anyhow::Result<Self> {
         let path = std::path::absolute(path)?;
-        let (text, last_mtime) = if path.exists() {
+        let (text, file_format, last_mtime) = if path.exists() {
             let mtime = regular_file_metadata(&path)?.modified().ok();
-            let mut rope = Rope::from_reader(std::fs::File::open(&path)?)?;
-            Self::fix_missing_final_newline(&mut rope);
-            (rope, mtime)
+            let (text, file_format) = Self::read_file(&path)?;
+            (text, file_format, mtime)
         } else {
             // New file that doesn't exist yet
-            (Rope::new(), None)
+            (Rope::new(), FileFormat::Unix, None)
         };
 
         Ok(Self {
@@ -128,7 +132,8 @@ impl Buffer {
             pending_edits: Vec::new(),
             edits_base_version: 0,
             folds: FoldStore::default(),
-            dos_endings: Self::starts_with_crlf_line(&text),
+            file_format,
+            reformatted: None,
             loaded_context: LoadedContext::default(),
             text,
             path: Some(path),
@@ -152,7 +157,8 @@ impl Buffer {
             folds: FoldStore::default(),
             loaded_context: LoadedContext::default(),
             text: Rope::from_str(content),
-            dos_endings: false,
+            file_format: FileFormat::Unix,
+            reformatted: None,
             path: None,
             dirty: false,
             version: 0,
@@ -178,7 +184,8 @@ impl Buffer {
             folds: FoldStore::default(),
             loaded_context: LoadedContext::default(),
             text: Rope::from_str(content),
-            dos_endings: false,
+            file_format: FileFormat::Unix,
+            reformatted: None,
             path: None,
             dirty: false,
             version: 0,
@@ -251,10 +258,13 @@ impl Buffer {
             .ok_or_else(|| anyhow::anyhow!("No file path set"))?;
 
         write_file_atomically(path, |writer| {
-            self.text.write_to(writer)?;
+            for piece in self.file_format.file_pieces(&self.text) {
+                writer.write_all(piece.as_bytes())?;
+            }
             Ok(())
         })?;
         self.dirty = false;
+        self.reformatted = None;
 
         // Update mtime after save
         if let Some(ref p) = self.path {
@@ -289,10 +299,9 @@ impl Buffer {
 
         if path.exists() {
             regular_file_metadata(&path)?;
-            self.text = Rope::from_reader(std::fs::File::open(&path)?)?;
+            (self.text, self.file_format) = Self::read_file(&path)?;
+            self.reformatted = None;
             self.loaded_context = LoadedContext::default();
-            Self::fix_missing_final_newline(&mut self.text);
-            self.dos_endings = Self::starts_with_crlf_line(&self.text);
             self.break_edit_history();
             self.folds.clear();
             self.last_mtime = std::fs::metadata(&path)
@@ -304,19 +313,49 @@ impl Buffer {
         Ok(())
     }
 
-    fn starts_with_crlf_line(text: &Rope) -> bool {
-        text.get_line(0).is_some_and(Self::ends_with_crlf)
+    fn read_file(path: &Path) -> anyhow::Result<(Rope, FileFormat)> {
+        let text = Rope::from_reader(File::open(path)?)?;
+        let (mut text, file_format) = FileFormat::decode(text);
+        Self::fix_missing_final_newline(&mut text);
+        Ok((text, file_format))
     }
 
-    fn ends_with_crlf(line: ropey::RopeSlice<'_>) -> bool {
-        let len = line.len_chars();
-        len >= 2 && line.char(len - 2) == '\r' && line.char(len - 1) == '\n'
+    /// The buffer's 'fileformat'.
+    pub(crate) fn file_format(&self) -> FileFormat {
+        self.file_format
     }
 
-    /// Whether the line's last character is the CR of a CRLF line ending, in a
-    /// buffer loaded with such endings. A CR typed into another buffer is text.
-    pub fn has_dos_cr(&self, line: usize) -> bool {
-        self.dos_endings && self.line(line).is_some_and(Self::ends_with_crlf)
+    /// `:set fileformat=`. It modifies the buffer until it is set back to what
+    /// the file has (`:h 'modified'`).
+    pub(crate) fn set_file_format(&mut self, file_format: FileFormat) {
+        if self.is_read_only() || file_format == self.file_format {
+            return;
+        }
+        let saved_format = self.file_format;
+        let restores_file = self.reformatted == Some((file_format, self.version));
+        self.file_format = file_format;
+        self.version = self.version.wrapping_add(1);
+        if restores_file {
+            self.reformatted = None;
+            self.dirty = false;
+        } else if !self.dirty {
+            self.reformatted = Some((saved_format, self.version));
+            self.dirty = true;
+        }
+    }
+
+    /// The buffer as its file holds it, with the line ends of its format.
+    pub fn file_text(&self) -> String {
+        match self.file_format {
+            FileFormat::Unix => self.content(),
+            FileFormat::Dos => self.file_format.file_pieces(&self.text).collect(),
+        }
+    }
+
+    /// Text from a language server or a formatter, with its line ends made
+    /// the buffer's.
+    pub(crate) fn incoming_text<'a>(&self, incoming: &'a str) -> Cow<'a, str> {
+        self.file_format.incoming(&self.text, incoming)
     }
 
     /// Neovim parity ('fixendofline' default): a non-empty buffer whose text
@@ -402,16 +441,29 @@ impl Buffer {
         self.text.to_string()
     }
 
-    /// Replace the entire buffer content with new text
-    /// Used by external formatters to apply formatting
+    /// Replace the entire buffer with the text of a file, whose line ends give
+    /// the format.
     pub fn set_content(&mut self, content: &str) {
         if self.is_read_only() {
             return;
         }
-        self.text = Rope::from_str(content);
+        let (text, file_format) = FileFormat::decode(Rope::from_str(content));
+        self.file_format = file_format;
+        self.replace_text(text);
+    }
+
+    /// Replace the entire buffer with `text`, keeping its format.
+    pub(crate) fn set_text(&mut self, text: &str) {
+        if self.is_read_only() {
+            return;
+        }
+        self.replace_text(Rope::from_str(text));
+    }
+
+    fn replace_text(&mut self, text: Rope) {
+        self.text = text;
         self.loaded_context = LoadedContext::default();
         Self::fix_missing_final_newline(&mut self.text);
-        self.dos_endings = Self::starts_with_crlf_line(&self.text);
         self.break_edit_history();
         self.dirty = true;
         self.version = self.version.wrapping_add(1);
@@ -642,16 +694,30 @@ impl Buffer {
         }
     }
 
-    /// Convert a 0-based byte offset to (line, col), clamping to the last
-    /// byte. A byte inside a multibyte char resolves to that char (Vim go).
+    /// Convert a 0-based byte offset of the file to (line, col), clamping to
+    /// the last byte. A byte inside a multibyte char resolves to that char,
+    /// and either byte of a CRLF to the line break (Vim go).
     pub fn byte_to_line_col(&self, byte: usize) -> (usize, usize) {
         if self.text.len_bytes() == 0 {
             return (0, 0);
         }
-        let byte = byte.min(self.text.len_bytes() - 1);
-        let ch = self.text.byte_to_char(byte);
-        let line = self.text.char_to_line(ch);
-        (line, ch - self.text.line_to_char(line))
+        let carriage_returns = usize::from(self.file_format == FileFormat::Dos);
+        let line_start = |line| self.text.line_to_byte(line) + line * carriage_returns;
+        let last_line = self.text.len_lines() - 1;
+        let file_len = self.text.len_bytes() + last_line * carriage_returns;
+        let byte = byte.min(file_len - 1);
+        let (mut line, mut high) = (0, last_line);
+        while line < high {
+            let middle = (line + high).div_ceil(2);
+            if line_start(middle) <= byte {
+                line = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        let text = self.text.line(line);
+        let offset = (byte - line_start(line)).min(text.len_bytes().saturating_sub(1));
+        (line, text.byte_to_char(offset))
     }
 
     /// Check if buffer is empty
@@ -992,10 +1058,10 @@ mod tests {
         }
     }
 
-    /// Like Vim with fileformat=unix, only LF ends a line, and a CRLF ends at
-    /// its LF. Ropey's default `unicode_lines` feature also broke lines at
-    /// CR, VT, FF, NEL, LS, and PS, which tree-sitter, grep, and git never
-    /// count, so the cursor landed on lines nothing else saw (#297).
+    /// Like Vim with fileformat=unix, only LF ends a line. Ropey's default
+    /// `unicode_lines` feature also broke lines at CR, VT, FF, NEL, LS, and PS,
+    /// which tree-sitter, grep, and git never count, so the cursor landed on
+    /// lines nothing else saw (#297).
     #[test]
     fn only_line_feed_ends_a_line() {
         for sep in ['\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'] {

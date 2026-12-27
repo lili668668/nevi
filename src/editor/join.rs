@@ -2,9 +2,6 @@
 
 use super::{Change, Editor, MarkEffect, last_addressable_line};
 
-/// The blank line of a CRLF file, whose CR is part of the line ending.
-const BLANK_CRLF_LINE: &str = "\r\n";
-
 /// Vim puts no space after a blank, before a `)` or an empty line, or onto
 /// nothing.
 fn joins_with_space(joined_len: usize, previous_end: Option<char>, next: Option<char>) -> bool {
@@ -27,15 +24,10 @@ impl Editor {
             .line(self.cursor.line + 1)
             .map(|l| l.chars().collect())
             .unwrap_or_default();
-        let leading_ws =
-            if next_line == BLANK_CRLF_LINE && self.buffer().has_dos_cr(self.cursor.line + 1) {
-                1
-            } else {
-                next_line
-                    .chars()
-                    .take_while(|c| matches!(c, ' ' | '\t'))
-                    .count()
-            };
+        let leading_ws = next_line
+            .chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .count();
         let joined_text = next_line.chars().skip(leading_ws).filter(|&c| c != '\n');
         let next_start = joined_text.clone().next();
         let next_end = joined_text.last();

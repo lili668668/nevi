@@ -8586,11 +8586,8 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
                         if let Some(inserted_text) = editor.apply_completion_item_edits(&item) {
                             inserted_text
                         } else {
-                            let text = item
-                                .insert_text
-                                .as_deref()
-                                .unwrap_or(&item.label)
-                                .to_string();
+                            let text = editor
+                                .incoming_text(item.insert_text.as_deref().unwrap_or(&item.label));
                             replace_completion_text(editor, editor.completion.trigger_col, &text);
                             text
                         };
@@ -10970,9 +10967,11 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         Command::Edit(path) => {
             if let Some(p) = path {
                 match editor.open_file(p) {
-                    Ok(()) => {
-                        CommandResult::Message(format!("\"{}\"", editor.buffer().display_name()))
-                    }
+                    Ok(()) => CommandResult::Message(format!(
+                        "\"{}\"{}",
+                        editor.buffer().display_name(),
+                        editor.buffer().file_format().message_tag()
+                    )),
                     Err(e) => CommandResult::Error(format!("Error opening file: {}", e)),
                 }
             } else if editor.buffer().path.is_some() {
@@ -11554,6 +11553,7 @@ mod tests {
     mod char_argument;
     mod control_chars;
     mod ex_commands;
+    mod file_format;
     mod file_openers;
     mod final_newline;
     mod finder;

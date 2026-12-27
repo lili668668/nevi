@@ -134,13 +134,7 @@ impl Editor {
     /// Lines `first` to `last` formatted, the buffer left as it is.
     fn reflow_of(&self, first: usize, last: usize) -> Reflow {
         let lines: Vec<Vec<char>> = (first..=last)
-            .map(|line| {
-                let mut text: Vec<char> = self.raw_line(line).chars().collect();
-                if self.buffer().has_dos_cr(line) {
-                    text.pop();
-                }
-                text
-            })
+            .map(|line| self.raw_line(line).chars().collect())
             .collect();
         let layout = Layout {
             width: self.format_width(),
@@ -156,16 +150,14 @@ impl Editor {
     /// Replace the lines `reflow` was made from, as one change.
     fn put_reflow(&mut self, reflow: &Reflow) {
         let first = reflow.first;
-        let dos = self.buffer().has_dos_cr(first);
         let old: String = (first..first + reflow.old_len())
             .filter_map(|line| self.buffer().line(line))
             .flat_map(|line| line.chunks())
             .collect();
-        let line_end = if dos { "\r\n" } else { "\n" };
         let new: String = reflow
             .lines
             .iter()
-            .flat_map(|line| [line.as_str(), line_end])
+            .flat_map(|line| [line.as_str(), "\n"])
             .collect();
 
         self.begin_change();

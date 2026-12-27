@@ -46,7 +46,7 @@ fn normal_mappings_do_not_take_the_character_of_find_or_replace() {
 }
 
 #[test]
-fn carriage_returns_from_visual_replace_draw_as_blanks_and_are_saved() {
+fn carriage_returns_from_visual_replace_draw_as_neovim_shows_them_and_are_saved() {
     let path = std::env::temp_dir().join(format!("nevi-replace-cr-{}.txt", std::process::id()));
     std::fs::write(&path, "abcdef\n").unwrap();
     let mut editor = Editor::default();
@@ -57,7 +57,7 @@ fn carriage_returns_from_visual_replace_draw_as_blanks_and_are_saved() {
 
     let row = screen_row_text(&render_editor_to_string(&editor), 0);
     assert!(!row.contains('\r'), "{row:?}");
-    assert!(row.contains("  cdef"), "{row:?}");
+    assert!(row.contains("^M^Mcdef"), "{row:?}");
     editor.buffer_mut().save().unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"\r\rcdef\n");
 
@@ -72,7 +72,7 @@ fn enter_does_not_find_the_line_endings_of_a_crlf_file() {
 
         feed(&mut editor, keys);
 
-        assert_eq!(editor.buffer().content(), text, "{keys}");
+        assert_eq!(editor.buffer().file_text(), text, "{keys}");
         assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0), "{keys}");
         assert!(!editor.input_state.has_pending_sequence(), "{keys}");
     }
@@ -84,7 +84,7 @@ fn replace_with_enter_at_the_end_of_a_crlf_line_leaves_no_indent_behind() {
 
     feed(&mut editor, "0fcr<CR>");
 
-    assert_eq!(editor.buffer().content(), "    ab\n\r\n");
+    assert_eq!(editor.buffer().file_text(), "    ab\r\n\r\n");
 }
 
 #[test]
@@ -95,13 +95,13 @@ fn replace_leaves_the_line_endings_of_a_crlf_file_alone() {
 
         feed(&mut editor, keys);
 
-        assert_eq!(editor.buffer().content(), text, "{keys}");
+        assert_eq!(editor.buffer().file_text(), text, "{keys}");
     }
 
     // The empty line ends before the block, as it does in Neovim.
     let mut editor = editor_with(text);
     feed(&mut editor, "<C-v>jr<CR>");
-    assert_eq!(editor.buffer().content(), "\r\n\nb\r\n");
+    assert_eq!(editor.buffer().file_text(), "\r\n\r\nb\r\n");
 }
 
 #[test]

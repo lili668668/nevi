@@ -1,5 +1,5 @@
 use super::FindCharType;
-use crate::editor::text_object::{NUL, Pos, Walker};
+use crate::editor::text_object::{NUL, Pos, Walker, is_blank};
 use crate::editor::{Buffer, ClosedFolds, Mode};
 
 /// Represents a motion that can move the cursor
@@ -896,7 +896,7 @@ fn find_first_non_blank(buffer: &Buffer, line: usize) -> usize {
     let line_len = buffer.line_len(line);
     for c in 0..line_len {
         if let Some(ch) = buffer.char_at(line, c) {
-            if !ch.is_whitespace() {
+            if !is_blank(ch) {
                 return c;
             }
         }
@@ -908,7 +908,7 @@ fn find_last_non_blank(buffer: &Buffer, line: usize) -> usize {
     let line_len = buffer.line_len(line);
     for c in (0..line_len).rev() {
         if let Some(ch) = buffer.char_at(line, c) {
-            if !ch.is_whitespace() {
+            if !is_blank(ch) {
                 return c;
             }
         }
@@ -939,8 +939,7 @@ fn find_char(
     let is_target = |c: &usize| buffer.char_at(line, *c) == Some(target);
     let nth = count.checked_sub(1)?;
 
-    // Vim strips the CR of a CRLF file on load, so a find must not see it.
-    let len = buffer.line_len(line) - usize::from(target == '\r' && buffer.has_dos_cr(line));
+    let len = buffer.line_len(line);
 
     let found = match find {
         FindCharType::Forward | FindCharType::TillForward => (col + 1 + skip..len)

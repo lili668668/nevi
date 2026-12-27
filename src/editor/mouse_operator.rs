@@ -2,7 +2,7 @@
 //! motion (`:h <LeftMouse>`), inclusive when it lands past the end of a line.
 
 use super::reflow::Format;
-use super::text_object::Pos;
+use super::text_object::{Pos, is_blank};
 use super::{Cursor, Editor};
 use crate::input::{Motion, Operator};
 
@@ -236,9 +236,7 @@ impl Editor {
 
     fn indent_width_in_chars(&self, line: usize) -> usize {
         self.buffer().line(line).map_or(0, |text| {
-            text.chars()
-                .take_while(|ch| ch.is_whitespace() && *ch != '\n' && *ch != '\r')
-                .count()
+            text.chars().take_while(|ch| is_blank(*ch)).count()
         })
     }
 }

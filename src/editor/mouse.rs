@@ -223,8 +223,8 @@ impl Editor {
 
         let line_text = |line: usize| {
             let mut text = buffer.line(line).map(|l| l.to_string()).unwrap_or_default();
-            // Remove Ropey line endings before mapping display cells.
-            while text.ends_with(['\n', '\r']) {
+            // Remove the line break before mapping display cells.
+            if text.ends_with('\n') {
                 text.pop();
             }
             text

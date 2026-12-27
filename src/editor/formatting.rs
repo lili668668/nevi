@@ -59,7 +59,7 @@ impl Editor {
                 FormatPolicy::ExternalOnly => BufferFormatOutcome::Skipped,
             });
         };
-        let content = self.buffers[buffer_idx].content();
+        let content = self.buffers[buffer_idx].file_text();
         let path = self.buffers[buffer_idx]
             .path
             .as_ref()
@@ -68,6 +68,7 @@ impl Editor {
         Ok(
             match crate::formatter::format_with_external(&content, &path, &config) {
                 Ok(formatted) => {
+                    let formatted = self.buffers[buffer_idx].incoming_text(&formatted);
                     let changed = self.apply_formatted_content(buffer_idx, &formatted)?;
                     BufferFormatOutcome::Applied {
                         command: config.command,
@@ -92,7 +93,7 @@ impl Editor {
         } else {
             let dirty = self.buffers[idx].dirty;
             let old = self.buffers[idx].content();
-            self.buffers[idx].set_content(content);
+            self.buffers[idx].set_text(content);
             let new = self.buffers[idx].content();
             self.follow_rewrite_of_buffer(idx, old, new);
             self.reset_undo_stack_for_buffer(idx);
@@ -118,7 +119,7 @@ impl Editor {
         // Work on a scratch buffer so UTF-16 conversion and reverse edit ordering
         // do not borrow or switch the visible pane's cursor and undo history.
         let mut scratch = Buffer::new();
-        scratch.set_content(&self.buffers[idx].content());
+        scratch.set_text(&self.buffers[idx].content());
         let mut sorted: Vec<_> = edits.iter().enumerate().collect();
         sorted.sort_by_key(|(i, e)| {
             std::cmp::Reverse((e.start_line, e.start_col, e.end_line, e.end_col, *i))
@@ -132,7 +133,8 @@ impl Editor {
             let end =
                 Self::lsp_utf16_col_to_buffer_col_in_buffer(&scratch, edit.end_line, edit.end_col);
             scratch.delete_range(edit.start_line, start, edit.end_line, end);
-            scratch.insert_str(edit.start_line, start, &edit.new_text);
+            let new_text = self.buffers[idx].incoming_text(&edit.new_text);
+            scratch.insert_str(edit.start_line, start, &new_text);
         }
         self.apply_formatted_content(idx, &scratch.content())
     }

@@ -334,7 +334,10 @@ impl Editor {
         let mut word_class = None;
         while let Some(ch) = self.char_before_cursor() {
             if word {
-                let class = char_class(ch);
+                let class = match ch.is_ascii_whitespace() {
+                    true => 0,
+                    false => char_class(ch),
+                };
                 match word_class {
                     None if class != 0 => word_class = Some(class),
                     Some(first) if first != class => break,

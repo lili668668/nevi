@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthChar;
 /// the first column combines with the character before it instead.
 pub(crate) fn shown_form(ch: char, column: usize) -> Option<String> {
     match ch {
-        '\t' | '\n' | '\r' => None,
+        '\t' | '\n' => None,
         '\0'..='\x1f' => Some(format!("^{}", char::from(ch as u8 + b'@'))),
         '\x7f' => Some("^?".to_string()),
         '\u{80}'..='\u{9f}' => Some(format!("<{:02x}>", ch as u32)),
@@ -30,10 +30,9 @@ pub(crate) fn shown_form(ch: char, column: usize) -> Option<String> {
 
 /// How many cells `ch` takes when it starts in `column`. A tab reaches the
 /// next tab stop. A combining character takes none, unless it starts a line.
-/// The `\r` of a DOS line is a blank cell.
 pub(crate) fn char_width(ch: char, column: usize, tab_width: usize) -> usize {
     match ch {
-        ' '..='~' | '\n' | '\r' => 1,
+        ' '..='~' | '\n' => 1,
         '\t' => {
             let tab_width = tab_width.max(1);
             tab_width - column % tab_width
@@ -259,6 +258,7 @@ mod tests {
         assert_eq!(width('😀'), 2);
         assert_eq!(width('\u{1}'), 2);
         assert_eq!(width('\u{7f}'), 2);
+        assert_eq!(width('\r'), 2);
         assert_eq!(width('\u{85}'), 4);
         for ch in ['\u{200b}', '\u{200e}', '\u{2060}', '\u{feff}', '\u{fffe}'] {
             assert_eq!(width(ch), 6, "{ch:?}");
@@ -266,7 +266,7 @@ mod tests {
         for ch in ['\u{301}', '\u{200d}', '\u{200c}', '\u{fe0f}'] {
             assert_eq!(width(ch), 0, "{ch:?}");
         }
-        for ch in ['\u{a0}', '\u{ad}', '\u{2028}', '\u{fffc}', '\u{e000}', '\r'] {
+        for ch in ['\u{a0}', '\u{ad}', '\u{2028}', '\u{fffc}', '\u{e000}'] {
             assert_eq!(width(ch), 1, "{ch:?}");
         }
         assert_eq!(char_width('\u{301}', 0, 4), 1);

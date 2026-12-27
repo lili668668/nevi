@@ -5,13 +5,14 @@ use super::shift::Shift;
 use super::{Change, Editor, MarkEffect, RegisterContent};
 use crate::ex::ExError;
 use crate::input::Motion;
+use ropey::Rope;
 
 /// The first and last line of a range.
 pub(crate) type Lines = (usize, usize);
 
 /// Whether `line` is in or beside the `len` lines from `top`.
 impl Editor {
-    /// Line `index` without its `\n`; the `\r` of a CRLF line stays.
+    /// Line `index` without its `\n`.
     pub(crate) fn raw_line(&self, index: usize) -> String {
         let mut text: String = self
             .buffer()
@@ -37,12 +38,12 @@ impl Editor {
         text
     }
 
-    /// Text from outside the buffer as a line of it.
-    fn as_buffer_line(&self, mut text: String) -> String {
-        if self.buffer().has_dos_cr(0) && !text.ends_with('\r') {
-            text.push('\r');
-        }
-        text
+    /// The lines as a filter reads them, with the line ends of the buffer.
+    pub(crate) fn filter_input(&self, lines: Lines) -> String {
+        let format = self.buffer().file_format();
+        format
+            .file_pieces(&Rope::from_str(&self.lines_as_text(lines)))
+            .collect()
     }
 
     /// Replace `count` lines from `first` with `lines`, as one change.
@@ -246,10 +247,6 @@ impl Editor {
         if self.reject_read_only_edit() {
             return;
         }
-        let lines: Vec<_> = lines
-            .into_iter()
-            .map(|line| self.as_buffer_line(line))
-            .collect();
         self.cursor.line = first;
         self.anchor_ex_change(first, 0);
         self.splice_lines(first, last - first + 1, &lines, MarkEffect::Filtered);
@@ -298,14 +295,10 @@ impl Editor {
 
     /// `:r`: put `lines` so that they start at line `at`. The cursor goes to
     /// the first line of a file and to the last of a command's output.
-    pub(crate) fn read_ex_lines(&mut self, at: usize, lines: Vec<String>, from_command: bool) {
+    pub(crate) fn read_ex_lines(&mut self, at: usize, mut lines: Vec<String>, from_command: bool) {
         if self.reject_read_only_edit() {
             return;
         }
-        let mut lines: Vec<_> = lines
-            .into_iter()
-            .map(|line| self.as_buffer_line(line))
-            .collect();
         let count = lines.len();
         let above = at.saturating_sub(1);
         // The one empty line of an empty buffer stays.

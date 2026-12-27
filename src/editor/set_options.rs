@@ -3,8 +3,10 @@
 //! `nu?`, `ts=4`). Messages follow Vim's wording without the error numbers.
 //! `wrapwidth` and `transparent` are the names Vim does not have, and
 //! `transparent` is the one option from `[theme]` rather than `[editor]`.
+//! `fileformat` belongs to the buffer and is no config setting.
 
 use super::Editor;
+use super::file_format::FileFormat;
 use crate::config::{FillChars, SignColumn, WrapWidth};
 
 /// The largest `tabstop` Vim accepts.
@@ -27,10 +29,11 @@ pub enum SetOption {
     IgnoreCase,
     SmartCase,
     Transparent,
+    FileFormat,
 }
 
 impl SetOption {
-    pub(crate) const ALL: [SetOption; 14] = [
+    pub(crate) const ALL: [SetOption; 15] = [
         SetOption::Number,
         SetOption::RelativeNumber,
         SetOption::Wrap,
@@ -45,6 +48,7 @@ impl SetOption {
         SetOption::IgnoreCase,
         SetOption::SmartCase,
         SetOption::Transparent,
+        SetOption::FileFormat,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -63,6 +67,7 @@ impl SetOption {
             SetOption::IgnoreCase => "ignorecase",
             SetOption::SmartCase => "smartcase",
             SetOption::Transparent => "transparent",
+            SetOption::FileFormat => "fileformat",
         }
     }
 
@@ -78,6 +83,7 @@ impl SetOption {
             SetOption::FillChars => Some("fcs"),
             SetOption::IgnoreCase => Some("ic"),
             SetOption::SmartCase => Some("scs"),
+            SetOption::FileFormat => Some("ff"),
             SetOption::Wrap
             | SetOption::WrapWidth
             | SetOption::Mouse
@@ -111,7 +117,8 @@ impl SetOption {
             | SetOption::TabStop
             | SetOption::ScrollOff
             | SetOption::SignColumn
-            | SetOption::FillChars => None,
+            | SetOption::FillChars
+            | SetOption::FileFormat => None,
         }
     }
 
@@ -125,6 +132,7 @@ impl SetOption {
                 | SetOption::ScrollOff
                 | SetOption::SignColumn
                 | SetOption::FillChars
+                | SetOption::FileFormat
         )
     }
 
@@ -148,6 +156,7 @@ impl SetOption {
             SetOption::ScrollOff => settings.scroll_off.to_string(),
             SetOption::SignColumn => settings.sign_column.as_str().to_string(),
             SetOption::FillChars => format!("eob:{}", editor.eob_fill()),
+            SetOption::FileFormat => editor.buffer().file_format().name().to_string(),
         }
     }
 
@@ -177,6 +186,7 @@ impl SetOption {
             SetOption::ScrollOff => format!("  {name}={}", settings.scroll_off),
             SetOption::SignColumn => format!("  {name}={}", settings.sign_column.as_str()),
             SetOption::FillChars => format!("  {name}=eob:{}", editor.eob_fill()),
+            SetOption::FileFormat => format!("  {name}={}", editor.buffer().file_format().name()),
             // Capture works like nvim's `mouse=nvi` when it is on.
             SetOption::Mouse => format!("  {name}={}", if settings.mouse { "nvi" } else { "" }),
         }
@@ -306,6 +316,11 @@ impl Editor {
             // Vim's 'mouse' holds mode flags: empty turns capture off, any
             // flags (`a`, `nvi`) turn it on.
             SetOption::Mouse => self.settings.editor.mouse = !value.is_empty(),
+            SetOption::FileFormat => {
+                let format =
+                    FileFormat::from_name(value).ok_or(format!("Invalid argument: {word}"))?;
+                self.set_current_file_format(format)?;
+            }
             SetOption::Number
             | SetOption::RelativeNumber
             | SetOption::Wrap
@@ -315,6 +330,16 @@ impl Editor {
             | SetOption::SmartCase
             | SetOption::Transparent => return Err(format!("Invalid argument: {word}")),
         }
+        Ok(())
+    }
+
+    fn set_current_file_format(&mut self, format: FileFormat) -> Result<(), String> {
+        if self.buffer().is_read_only() {
+            return Err("Buffer is read-only".to_string());
+        }
+        let was_dirty = self.buffer().dirty;
+        self.buffer_mut().set_file_format(format);
+        self.mark_bufferline_if_dirty_changed(self.current_buffer_idx, was_dirty);
         Ok(())
     }
 

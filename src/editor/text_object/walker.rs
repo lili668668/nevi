@@ -121,9 +121,9 @@ impl<'a> Walker<'a> {
         self.buf.addressable_line_count()
     }
 
-    /// The characters on `line`, without the line break of a CRLF file.
+    /// The characters on `line`, without its line break.
     pub fn len(&self, line: usize) -> usize {
-        self.buf.line_len(line) - usize::from(self.buf.has_dos_cr(line))
+        self.buf.line_len(line)
     }
 
     /// The line without its line break, read into `into`.
@@ -150,7 +150,6 @@ impl<'a> Walker<'a> {
         match self.buf.line(pos.line) {
             Some(line) if pos.col < line.len_chars() => match line.char(pos.col) {
                 '\n' => NUL,
-                '\r' if pos.col >= self.len(pos.line) => NUL,
                 c => c,
             },
             _ => NUL,

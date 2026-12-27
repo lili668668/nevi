@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::execute_command;
 use crate::commands::{Command, parse_command};
+use crate::editor::file_format::lines_read;
 use crate::editor::{ConfirmEnd, Editor, LineRange, MarkedLines, RangeQuestion};
 use crate::ex::command::{self, ExCommand, PatternSource, ReadSource};
 use crate::ex::range::{Range, Step};
@@ -466,11 +467,7 @@ fn filter(editor: &mut Editor, lines: Lines, shell: &str) -> Result<(), ExError>
     if shell.is_empty() {
         return Ok(());
     }
-    let mut input = String::new();
-    for line in lines.0..=lines.1 {
-        input.push_str(&editor.raw_line(line));
-        input.push('\n');
-    }
+    let input = editor.filter_input(lines);
     if let Some(output) = run_shell(editor, shell, input) {
         editor.filter_ex_lines(lines, output.lines);
         report_exit_status(editor, output.status);
@@ -501,27 +498,11 @@ fn read(editor: &mut Editor, below: usize, source: ReadSource) -> Result<(), ExE
             };
             let bytes = std::fs::read(&path)
                 .map_err(|_| ExError::new(format!("E484: Can't open file {}", path.display())))?;
-            editor.read_ex_lines(below, file_lines(&bytes), false);
+            let lines = lines_read(&String::from_utf8_lossy(&bytes));
+            editor.read_ex_lines(below, lines, false);
         }
     }
     Ok(())
-}
-
-/// The lines of a file, without the `\r` of one that ends them all with CRLF.
-fn file_lines(bytes: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(bytes);
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    if lines.last() == Some(&"") {
-        lines.pop();
-    }
-    let dos = !lines.is_empty() && lines.iter().all(|line| line.ends_with('\r'));
-    lines
-        .into_iter()
-        .map(|line| match dos {
-            true => line[..line.len() - 1].to_string(),
-            false => line.to_string(),
-        })
-        .collect()
 }
 
 /// The commands that have nothing to do with lines.

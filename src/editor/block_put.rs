@@ -142,11 +142,9 @@ impl Editor {
     fn add_lines_through(&mut self, line: usize) {
         while line >= self.buffer().addressable_line_count() {
             let last = self.buffer().addressable_line_count().saturating_sub(1);
-            let dos = self.buffer().has_dos_cr(last);
-            let end = self.buffer().line_len(last) - usize::from(dos);
-            let line_break = if dos { "\r\n" } else { "\n" };
-            self.record_change(Change::insert(last, end, line_break.to_string()));
-            self.buffers[self.current_buffer_idx].insert_str(last, end, line_break);
+            let end = self.buffer().line_len(last);
+            self.record_change(Change::insert(last, end, "\n".to_string()));
+            self.buffers[self.current_buffer_idx].insert_str(last, end, "\n");
         }
     }
 }

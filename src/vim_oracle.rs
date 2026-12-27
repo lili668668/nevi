@@ -15,6 +15,7 @@ mod dot_count_cases;
 mod dot_undo_cases;
 mod editing_cases;
 mod ex_range_cases;
+mod file_format_cases;
 mod filter_cases;
 mod fold_command_cases;
 mod fold_edge_cases;
@@ -80,6 +81,7 @@ use dot_count_cases::DOT_COUNT_CASES;
 use dot_undo_cases::DOT_UNDO_CASES;
 use editing_cases::EDITING_CASES;
 use ex_range_cases::EX_RANGE_CASES;
+use file_format_cases::FILE_FORMAT_CASES;
 use filter_cases::FILTER_CASES;
 use fold_command_cases::{FOLD_CREATE_CASES, FOLD_OPEN_CASES, FOLD_VISUAL_CASES};
 use fold_edge_cases::{FOLD_COLUMN_CASES, FOLD_EDGE_CASES};
@@ -1911,6 +1913,10 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "fold-do",
         cases: FOLD_DO_CASES,
+    },
+    OracleCategory {
+        name: "file-format",
+        cases: FILE_FORMAT_CASES,
     },
 ];
 

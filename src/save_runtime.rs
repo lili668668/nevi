@@ -222,7 +222,7 @@ impl SaveRuntime {
             // A current target switched away from receives the ordinary didClose.
             // Its late result may still save, but must not reopen it via didChange.
             if document_open && Some(b.version()) != before {
-                let _ = t.change(&request.path, &b.content());
+                let _ = t.change(&request.path, &b.file_text());
             }
         }
         report(e, result);

@@ -57,8 +57,9 @@ impl Editor {
         self.note_written(buffer_idx);
         self.mark_bufferline_if_dirty_changed(buffer_idx, was_dirty);
         self.set_status(format!(
-            "\"{}\" written",
-            self.buffers[buffer_idx].display_name()
+            "\"{}\"{} written",
+            self.buffers[buffer_idx].display_name(),
+            self.buffers[buffer_idx].file_format().message_tag()
         ));
         // Update git diff after save (file now matches HEAD if no other changes)
         self.update_git_diff();
@@ -137,7 +138,7 @@ impl SaveSummary {
     }
     fn message(&self) -> String {
         let mut message = match &self.kind {
-            SaveKind::Current(name) => {
+            SaveKind::Current(file) => {
                 if let Some(command) = &self.formatter {
                     if self.formatted > 0 {
                         format!("Formatted with {command} and saved")
@@ -149,7 +150,7 @@ impl SaveSummary {
                 } else if self.formatted > 0 {
                     format!("Formatted and saved ({} edits)", self.lsp_edits)
                 } else {
-                    format!("\"{name}\" written")
+                    format!("{file} written")
                 }
             }
             SaveKind::All if self.saved == 0 => "No modified buffers to save".into(),
@@ -290,7 +291,7 @@ impl Editor {
                 buffer_id: b.id(),
                 path,
                 version: b.version(),
-                content: b.content(),
+                content: b.file_text(),
             },
             write,
             sent: false,
@@ -306,7 +307,7 @@ impl Editor {
             buffer.id() == p.request.buffer_id && buffer.path.as_ref() == Some(&p.request.path)
         }) {
             p.request.version = buffer.version();
-            p.request.content = buffer.content();
+            p.request.content = buffer.file_text();
         }
         p.sent = true;
         Some(p.request.clone())
@@ -324,7 +325,12 @@ impl Editor {
         self.start_save_command(|editor| editor.start_save_current(options))
     }
     fn start_save_current(&mut self, options: WriteOptions) -> anyhow::Result<SaveProgress> {
-        self.save_state.summary.kind = SaveKind::Current(self.buffer().display_name());
+        let buffer = self.buffer();
+        self.save_state.summary.kind = SaveKind::Current(format!(
+            "\"{}\"{}",
+            buffer.display_name(),
+            buffer.file_format().message_tag()
+        ));
         self.ensure_buffer_can_save(self.current_buffer_idx, options.force)?;
         let b = self.buffer();
         let target = SaveTarget {

@@ -172,7 +172,7 @@ impl Editor {
         let count = count.max(1);
         let line = self.cursor.line;
         let start_col = self.cursor.col;
-        let line_len = self.replaceable_len(line);
+        let line_len = self.buffer().line_len(line);
         if line_len.saturating_sub(start_col) < count {
             self.fail_command();
             return;
@@ -227,7 +227,7 @@ impl Editor {
         let count = count.max(1);
         let line = self.cursor.line;
         let start_col = self.cursor.col;
-        if self.replaceable_len(line).saturating_sub(start_col) < count {
+        if self.buffer().line_len(line).saturating_sub(start_col) < count {
             self.fail_command();
             return;
         }
@@ -248,7 +248,7 @@ impl Editor {
                 let source_col = self.col_at_screen_column(source, column);
                 self.buffer()
                     .char_at(source, source_col)
-                    .filter(|_| source_col < self.replaceable_len(source))
+                    .filter(|_| source_col < self.buffer().line_len(source))
             });
             if let Some(ch) = shown {
                 chars[col] = ch;
@@ -256,12 +256,6 @@ impl Editor {
         }
         let replacement: String = chars[start_col..start_col + count].iter().collect();
         self.overwrite_at_cursor(removed, &replacement, (line, start_col + count - 1));
-    }
-
-    /// The characters of `line` that `r` can replace, without a CRLF's CR.
-    fn replaceable_len(&self, line: usize) -> usize {
-        let buffer = &self.buffers[self.current_buffer_idx];
-        buffer.line_len(line) - usize::from(buffer.has_dos_cr(line))
     }
 
     fn overwrite_at_cursor(&mut self, removed: String, replacement: &str, end: (usize, usize)) {

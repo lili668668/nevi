@@ -1,6 +1,7 @@
 //! A shell command with text on its standard input and its output read back,
 //! for `:{range}!cmd` and `:r !cmd`. Ctrl+C stops it.
 
+use crate::editor::file_format::lines_read;
 use std::io::{self, Read, Write};
 use std::process::{Child, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -131,11 +132,7 @@ pub(crate) fn run_prepared(
         }
         thread::sleep(Duration::from_millis(5));
     };
-    let text = String::from_utf8_lossy(&bytes);
-    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
-    if lines.last().is_some_and(String::is_empty) {
-        lines.pop();
-    }
+    let lines = lines_read(&String::from_utf8_lossy(&bytes));
     Ok(Output { lines, status })
 }
 

@@ -350,7 +350,7 @@ fn sync_lsp_open_file(
     }
 
     if mlsp.is_ready_for_file(new_path) {
-        let text = editor.buffer().content();
+        let text = editor.buffer().file_text();
         save_runtime.before_current_open(new_path, mlsp);
         if let Err(e) = mlsp.did_open(new_path, &text) {
             editor.set_lsp_state((lsp::LspStatus::Error, format!("LSP: open error: {}", e)));
@@ -1375,7 +1375,7 @@ fn main() -> anyhow::Result<()> {
                                 // Open the new file
                                 if let Some(ref new_path) = copilot_file {
                                     let uri = lsp::path_to_uri(new_path);
-                                    let text = editor.buffer().content();
+                                    let text = editor.buffer().file_text();
                                     let version = editor.buffer().version() as i32;
                                     let first_line = editor.buffer().first_line_prefix();
                                     let lang_id = LanguageId::from_path_and_first_line(
@@ -1506,7 +1506,7 @@ fn main() -> anyhow::Result<()> {
                                                 .unwrap_or_default();
 
                                             // Get full source content (required by Copilot)
-                                            let source = editor.buffer().content();
+                                            let source = editor.buffer().file_text();
 
                                             // Get language ID
                                             let first_line = editor.buffer().first_line_prefix();
@@ -1610,7 +1610,7 @@ fn main() -> anyhow::Result<()> {
                     && mlsp.is_ready_for_file(path)
                 {
                     let t_lsp = Instant::now();
-                    let text = shared_text.get_or_insert_with(|| editor.buffer().content());
+                    let text = shared_text.get_or_insert_with(|| editor.buffer().file_text());
                     let _ = mlsp.did_change(path, text);
                     record_metric!(
                         editor,
@@ -1630,7 +1630,7 @@ fn main() -> anyhow::Result<()> {
                 {
                     let t_cop = Instant::now();
                     let uri = lsp::path_to_uri(path);
-                    let text = shared_text.get_or_insert_with(|| editor.buffer().content());
+                    let text = shared_text.get_or_insert_with(|| editor.buffer().file_text());
                     let _ = cop.did_change(&uri, doc_version as i32, text);
                     record_metric!(
                         editor,
@@ -1710,7 +1710,7 @@ fn main() -> anyhow::Result<()> {
                             // Now that this server is ready, send did_open for current file if it matches
                             if let Some(path) = current_path {
                                 if mlsp.language_for_path(&path) == Some(lang) {
-                                    let text = editor.buffer().content();
+                                    let text = editor.buffer().file_text();
                                     save_runtime.before_current_open(&path, mlsp);
                                     if let Err(e) = mlsp.did_open(&path, &text) {
                                         editor.set_lsp_state((
@@ -2141,7 +2141,7 @@ fn main() -> anyhow::Result<()> {
                                 // edited on disk reach it via file watching.
                                 if outcome.current_buffer_changed {
                                     if let Some(path) = editor.buffer().path.clone() {
-                                        let text = editor.buffer().content();
+                                        let text = editor.buffer().file_text();
                                         let _ = mlsp.did_change(&path, &text);
                                         if lsp_current_file.as_ref() == Some(&path) {
                                             lsp_synced_version = Some(editor.buffer().version());
@@ -2207,7 +2207,7 @@ fn main() -> anyhow::Result<()> {
                                     // This handles the case where the file was opened before Copilot was ready
                                     if let Some(path) = editor.buffer().path.clone() {
                                         let uri = lsp::path_to_uri(&path);
-                                        let text = editor.buffer().content();
+                                        let text = editor.buffer().file_text();
                                         let version = editor.buffer().version() as i32;
                                         let first_line = editor.buffer().first_line_prefix();
                                         let lang_id = LanguageId::from_path_and_first_line(
@@ -2918,20 +2918,19 @@ fn apply_copilot_completion(editor: &mut Editor, completion: &CopilotCompletion)
             .delete_range(start_line, start_col, end_line, end_col);
     }
 
-    if !completion.text.is_empty() {
+    let text = editor.incoming_text(&completion.text);
+    if !text.is_empty() {
         editor.record_change(nevi::editor::Change::insert(
             start_line,
             start_col,
-            completion.text.clone(),
+            text.clone(),
         ));
-        editor
-            .buffer_mut()
-            .insert_str(start_line, start_col, &completion.text);
+        editor.buffer_mut().insert_str(start_line, start_col, &text);
     }
 
     let mut new_line = start_line;
     let mut new_col = start_col;
-    for ch in completion.text.chars() {
+    for ch in text.chars() {
         if ch == '\n' {
             new_line += 1;
             new_col = 0;

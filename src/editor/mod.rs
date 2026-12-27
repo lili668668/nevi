@@ -22,6 +22,7 @@ mod buffer;
 mod case;
 mod comment;
 mod cursor;
+pub(crate) mod file_format;
 mod file_info;
 mod folds;
 mod forced_motion;
@@ -85,7 +86,7 @@ pub use mark_adjust::MarkEffect;
 pub use marks::{Mark, Marks};
 pub use reference_rows::ReferenceRow;
 pub use register::{RegisterContent, Registers};
-use register::{is_black_hole_register, is_read_only_register};
+use register::{is_black_hole_register, is_clipboard_register, is_read_only_register};
 pub use undo::{Change, UndoEntry, UndoStack};
 pub(crate) use visual_count::OperatedArea;
 pub use visual_insert::VisualInsert;
@@ -2682,6 +2683,10 @@ impl Editor {
         if edits.is_empty() {
             return;
         }
+        let edits: Vec<TextEdit> = edits
+            .iter()
+            .map(|edit| self.text_edit_for_buffer(edit))
+            .collect();
 
         // Sort edits by position (reverse order) so we can apply from end to start
         let mut sorted_edits: Vec<(usize, &TextEdit)> = edits.iter().enumerate().collect();
@@ -2788,6 +2793,18 @@ impl Editor {
         self.clamp_cursor();
     }
 
+    /// Text from a server with the line ends of the current buffer.
+    pub fn incoming_text(&self, text: &str) -> String {
+        self.buffer().incoming_text(text).into_owned()
+    }
+
+    fn text_edit_for_buffer(&self, edit: &TextEdit) -> TextEdit {
+        TextEdit {
+            new_text: self.incoming_text(&edit.new_text),
+            ..edit.clone()
+        }
+    }
+
     fn text_position_after_insert(
         start_line: usize,
         start_col: usize,
@@ -2871,9 +2888,9 @@ impl Editor {
     /// Apply LSP completion edits, including auto-import companion edits.
     /// Returns the main inserted text when the completion had a server edit.
     pub fn apply_completion_item_edits(&mut self, item: &CompletionItem) -> Option<String> {
-        let main_edit = item.text_edit.as_ref()?;
+        let main_edit = self.text_edit_for_buffer(item.text_edit.as_ref()?);
         let cursor_after =
-            self.completion_cursor_after_edit(main_edit, &item.additional_text_edits);
+            self.completion_cursor_after_edit(&main_edit, &item.additional_text_edits);
         let mut edits = item.additional_text_edits.clone();
         edits.push(main_edit.clone());
         self.apply_text_edits(&edits);
@@ -2881,7 +2898,7 @@ impl Editor {
         self.cursor.col = cursor_after.1;
         self.clamp_cursor();
         self.scroll_to_cursor();
-        Some(main_edit.new_text.clone())
+        Some(main_edit.new_text)
     }
 
     /// Jump to an LSP `Location`: `line` is 0-indexed and `utf16_col` is in
@@ -3197,7 +3214,7 @@ impl Editor {
     ) -> Option<(String, crate::git::GitDiff)> {
         let path = buffer.path.as_ref()?;
         let head_content = repo.head_content(path)?;
-        let current_content = buffer.content();
+        let current_content = buffer.file_text();
         let diff = crate::git::compute_diff(&head_content, &current_content);
         Some((path.to_string_lossy().to_string(), diff))
     }
@@ -3440,10 +3457,10 @@ impl Editor {
         self.undo_stack.end_undo_group();
         self.undo_stack.begin_undo_group(cursor_line, cursor_col);
 
-        // Record what actually lands in the buffer: set_content may append
+        // Record what actually lands in the buffer: set_text may append
         // a missing final newline, and the redo string must match it.
         let was_dirty = self.buffer().dirty;
-        self.buffer_mut().set_content(content);
+        self.buffer_mut().set_text(content);
         self.mark_bufferline_if_dirty_changed(self.current_buffer_idx, was_dirty);
         let new_content = self.buffer().content();
         self.record_change(
@@ -5353,7 +5370,23 @@ impl Editor {
                 .filter(|text| !text.is_empty())
                 .cloned()
                 .map(RegisterContent::Chars),
-            _ => self.registers.get_content(register),
+            _ => self.register_or_clipboard_content(register),
+        }
+    }
+
+    /// In a `dos` buffer a CRLF in text from another program's clipboard is a
+    /// line end. A register's own CR stays.
+    fn register_or_clipboard_content(&mut self, register: Option<char>) -> Option<RegisterContent> {
+        let content = self.registers.get_content(register)?;
+        let may_be_clipboard =
+            is_clipboard_register(register) || matches!(register, None | Some('"'));
+        if may_be_clipboard
+            && self.buffer().file_format() == file_format::FileFormat::Dos
+            && self.registers.get(None) != Some(&content)
+        {
+            Some(content.with_crlf_as_line_breaks())
+        } else {
+            Some(content)
         }
     }
 
@@ -5808,7 +5841,7 @@ impl Editor {
         let line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
         for col in 0..line_len {
             if let Some(ch) = self.buffers[self.current_buffer_idx].char_at(self.cursor.line, col) {
-                if !ch.is_whitespace() {
+                if !text_object::is_blank(ch) {
                     self.cursor.col = col;
                     self.remember_insert_position();
                     self.mode = Mode::Insert;
@@ -9052,7 +9085,9 @@ impl Editor {
             .find_map(|(idx, ch)| {
                 if ch == '\n' {
                     None
-                } else if screen_column::char_width(ch, 1, tab_width) > 0 && !ch.is_whitespace() {
+                } else if screen_column::char_width(ch, 1, tab_width) > 0
+                    && !text_object::is_blank(ch)
+                {
                     Some(idx)
                 } else {
                     None
@@ -9066,7 +9101,7 @@ impl Editor {
         let line_len = self.buffers[self.current_buffer_idx].line_len(line);
         for col in 0..line_len {
             if let Some(ch) = self.buffers[self.current_buffer_idx].char_at(line, col) {
-                if !ch.is_whitespace() {
+                if !text_object::is_blank(ch) {
                     return col;
                 }
             }

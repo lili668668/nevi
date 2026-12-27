@@ -36,6 +36,18 @@ impl RegisterContent {
         }
     }
 
+    pub(super) fn with_crlf_as_line_breaks(self) -> Self {
+        let breaks = |text: String| text.replace("\r\n", "\n");
+        match self {
+            Self::Chars(text) => Self::Chars(breaks(text)),
+            Self::Lines(text) => Self::Lines(breaks(text)),
+            Self::Block { text, width } => Self::Block {
+                text: breaks(text),
+                width,
+            },
+        }
+    }
+
     pub fn is_linewise(&self) -> bool {
         matches!(self, RegisterContent::Lines(_))
     }

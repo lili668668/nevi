@@ -578,9 +578,12 @@ fn git_file_status_from_git2(status: git2::Status) -> Option<GitFileStatus> {
 }
 
 /// Compute the diff between HEAD content and current content
-/// Returns a GitDiff with all changed hunks
+/// Returns a GitDiff with all changed hunks. Only LF ends a line, as in the
+/// buffer the hunks are drawn beside.
 pub fn compute_diff(head_content: &str, current_content: &str) -> GitDiff {
-    let diff = TextDiff::from_lines(head_content, current_content);
+    let head_lines: Vec<&str> = head_content.split_inclusive('\n').collect();
+    let current_lines: Vec<&str> = current_content.split_inclusive('\n').collect();
+    let diff = TextDiff::from_slices(&head_lines, &current_lines);
     let mut hunks = Vec::new();
 
     // Track which lines have been marked as modified
@@ -1194,6 +1197,14 @@ mod tests {
         let (added, modified) = diff.totals();
         assert_eq!(modified, 1); // b → X
         assert_eq!(added, 1); // c
+    }
+
+    #[test]
+    fn a_carriage_return_does_not_end_a_line_of_the_diff() {
+        let diff = compute_diff("a\rb\nc\n", "a\rb\nx\n");
+
+        assert_eq!(diff.status_for_line(1), Some(GitLineStatus::Modified));
+        assert_eq!(diff.status_for_line(0), None);
     }
 
     #[test]

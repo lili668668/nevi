@@ -60,10 +60,7 @@ impl SearchText for Buffer {
             return Cow::Borrowed("");
         };
         let mut text: Cow<'_, str> = line.into();
-        let mut len = text.len();
-        for end in ['\n', '\r'] {
-            len -= usize::from(text[..len].ends_with(end));
-        }
+        let len = text.len() - usize::from(text.ends_with('\n'));
         match &mut text {
             Cow::Borrowed(text) => *text = &text[..len],
             Cow::Owned(text) => text.truncate(len),

@@ -73,6 +73,13 @@ file's language. `wrapwidth` is Nevi's own option for `wrap_width`: it takes
 `:set notransparent` paints the theme's backgrounds, `:set transparent` leaves
 them to the terminal again.
 
+`fileformat` (`ff`) is not a config setting: each buffer has its own, found when
+its file is read, as with Vim's default `fileformats=unix,dos`. A file whose
+lines all end in CRLF is `dos`: the carriage returns are not part of the text and
+every line is written back with CRLF. Any other file is `unix`, where a carriage
+return is an ordinary character, shown as `^M`. `:set ff=unix` or `:set ff=dos`
+converts the file on the next write. `mac` is not supported.
+
 Formatter failure still saves the buffer. `!` only overrides the external disk-change check; it does not disable formatting or bypass read-only protection. A new write, `:Format`, or write-and-quit command finishes pending saves without waiting for LSP before running.
 
 ### [theme], [ui], [terminal], [finder], [explorer]

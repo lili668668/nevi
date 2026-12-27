@@ -63,10 +63,10 @@ fn crlf_endings_are_kept_and_undone() {
     let mut editor = editor_with("aa\r\nbb\r\n\r\ncc\r\n");
 
     feed(&mut editor, "gqG");
-    assert_eq!(editor.buffer().content(), "aa bb\r\n\r\ncc\r\n");
+    assert_eq!(editor.buffer().file_text(), "aa bb\r\n\r\ncc\r\n");
 
     feed(&mut editor, "u");
-    assert_eq!(editor.buffer().content(), "aa\r\nbb\r\n\r\ncc\r\n");
+    assert_eq!(editor.buffer().file_text(), "aa\r\nbb\r\n\r\ncc\r\n");
 }
 
 #[test]

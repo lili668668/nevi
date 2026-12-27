@@ -12,14 +12,10 @@ fn is_blank(ch: char) -> bool {
 }
 
 fn line_text(buffer: &Buffer, line: usize) -> String {
-    let mut text: String = buffer
+    buffer
         .line(line)
         .map(|slice| slice.chars().take(buffer.line_len(line)).collect())
-        .unwrap_or_default();
-    if buffer.has_dos_cr(line) {
-        text.pop();
-    }
-    text
+        .unwrap_or_default()
 }
 
 /// Vim's `foldtext_cleanup`: take out the fold markers and the comment marks,
@@ -93,7 +89,7 @@ fn fold_text(
     for ch in clean(text, comment).chars() {
         match screen_column::shown_form(ch, shown.len()) {
             Some(form) => shown.push_str(&form),
-            None if ch == '\t' || ch == '\r' => shown.push(' '),
+            None if ch == '\t' => shown.push(' '),
             None => shown.push(ch),
         }
     }
