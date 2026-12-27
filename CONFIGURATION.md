@@ -137,11 +137,32 @@ show_leader_popup = true     # show available continuations after pressing the l
 ```
 
 **Remap a normal-mode or visual-mode key.** `from` is the key you press, `to`
-is the key sequence Nevi runs instead, so anything that works when typed works
-here, including ex commands.
-The keys in `to` are the built-in ones: other `[[keymap.normal]]` and
-`[[keymap.visual]]` mappings are not applied to them, like Vim's `noremap`. So
+is what Nevi types instead, like Vim's `nnoremap` and `xnoremap`. Each key goes
+to the mode the ones before it left, so `to` can enter Insert mode and type
+text, run a search or a command, and leave you in any mode:
+
+```toml
+[[keymap.normal]]
+from = "Q"
+to = "ITODO: <Esc>"          # put TODO: at the start of the line
+```
+
+The keys in `to` are the built-in ones: other `[[keymap.normal]]`,
+`[[keymap.visual]]` and `[[keymap.insert]]` mappings are not applied to them, so
 `from = "n"`, `to = "nzz"` is safe. Leader shortcuts still work inside `to`.
+Keys are named as in Vim (`<Esc>`, `<CR>`, `<C-r>`, `<lt>`, `<leader>`, `<Nop>`);
+other `<...>` text is typed as it stands. In Insert mode mapped keys type as the
+keys of a macro do, auto pairs included.
+
+A mapping is one undo step, `.` repeats the last change it made, a command that
+fails drops the keys it has left, and recording a macro keeps only the key you
+pressed.
+
+A `to` that is one ex command, such as `":w"`, runs it, with or without a closing
+`<CR>`. Any other `to` is typed: `":"` alone opens the command line, and in
+Visual mode `:` brings the `'<,'>` range as a typed one does, so write
+`":<C-u>..."` for a command that takes no range.
+
 In [Select mode](KEYBINDINGS.md#select-mode) a visual-mode mapping applies only
 to a key that types nothing: a character or `Enter` replaces the selection
 instead.

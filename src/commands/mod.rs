@@ -2033,6 +2033,14 @@ impl CommandLine {
         input
     }
 
+    /// Take a line a mapping typed, which as in Vim is left out of the history
+    /// and of `@:` (:h history).
+    pub(crate) fn execute_mapped(&mut self) -> String {
+        let input = self.input.trim_start().to_string();
+        self.clear();
+        input
+    }
+
     /// Get display string (with ':' prefix)
     pub fn display(&self) -> String {
         format!(":{}", display_command_text(&self.input))

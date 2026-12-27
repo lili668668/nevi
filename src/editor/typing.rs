@@ -612,8 +612,14 @@ impl Editor {
         self.last_inserted = typed;
     }
 
+    /// A cursor key or `CTRL-O` came back to typing and nothing has been typed
+    /// since, so what comes next is a change of its own (:h ins-special-keys).
+    pub(crate) fn typing_resumed_without_input(&self) -> bool {
+        self.insert_session.resumed && self.insert_session.typed.is_empty()
+    }
+
     pub(super) fn finish_insert_session(&mut self) {
-        if self.insert_session.resumed && self.insert_session.typed.is_empty() {
+        if self.typing_resumed_without_input() {
             return;
         }
         self.undo_stack.set_op_marks(

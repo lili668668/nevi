@@ -19,6 +19,7 @@ mod explorer_prompt;
 mod hover;
 mod interrupt;
 mod lsp_pickers;
+mod mappings;
 mod mouse_press;
 mod save_commands;
 mod select_keys;
@@ -119,10 +120,12 @@ use crate::input::{
 };
 use crate::labeled_jump::LabeledJumpTarget;
 use crate::lsp::types::{CompletionKind, Diagnostic, DiagnosticSeverity, DiagnosticTags};
+use crate::remap::Trigger;
 use crate::replay::{play_macro, refuse_record_key, repeat_last_change};
 use crate::screen_column;
 use crate::syntax::{HighlightSpan, SyntaxStyle};
 use folds::FoldRow;
+use mappings::{insert_mode_key, run_mapping};
 
 /// Events from the terminal that the editor cares about
 pub enum EditorEvent {
@@ -7172,9 +7175,11 @@ pub fn handle_key(editor: &mut Editor, key: KeyEvent) {
 }
 
 fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
-    let cursor_row_damage = CursorRowDamageCandidate::capture(editor, key);
-    let cursor_same_row_damage = CursorSameRowDamageCandidate::capture(editor, key);
-    let content_row_damage = ContentRowDamageCandidate::capture(editor, key);
+    let typed = !editor.remap.replaying() && !editor.replay.playing();
+    let cursor_row_damage = CursorRowDamageCandidate::capture(editor, key).filter(|_| typed);
+    let cursor_same_row_damage =
+        CursorSameRowDamageCandidate::capture(editor, key).filter(|_| typed);
+    let content_row_damage = ContentRowDamageCandidate::capture(editor, key).filter(|_| typed);
 
     // Default key-driven redraws to full-frame because most keys can affect
     // selections, decorations, overlays, or buffer text. Narrow safe paths can
@@ -7217,7 +7222,7 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     }
 
     if editor.pending_expression_register.is_some() {
-        if editor.macros.is_recording() && !editor.replay.playing() {
+        if editor.records_typed_keys() {
             editor.macros.record_key(key);
         }
         match (key.modifiers, key.code) {
@@ -7270,7 +7275,8 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     }
 
     // Clear status message on any key (except for pending operations, command mode, search mode)
-    if editor.mode != Mode::Command
+    if !editor.remap.replaying()
+        && editor.mode != Mode::Command
         && editor.mode != Mode::Search
         && !editor.mode.is_visual()
         && !editor.has_ex_question()
@@ -7287,11 +7293,12 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
         && key.modifiers == KeyModifiers::NONE
         && q_stops_recording(editor, key)
     {
+        crate::remap::forget_recorded_trigger(editor);
         editor.stop_macro_recording();
         editor.set_status("Recording stopped");
         return;
     }
-    if editor.macros.is_recording() && !editor.replay.playing() {
+    if editor.records_typed_keys() {
         if starts_recorded_command(editor) {
             editor.macros.mark_command_start();
         }
@@ -7371,7 +7378,6 @@ fn settle_one_command(editor: &mut Editor) {
         return;
     };
     if editor.dot_repeat.is_replaying()
-        || editor.remap.replaying()
         || editor.input_state.has_pending_sequence()
         || editor.leader_sequence.is_some()
         || editor.labeled_jump.is_some()
@@ -7394,7 +7400,7 @@ fn q_stops_recording(editor: &Editor, key: KeyEvent) -> bool {
     let command_mode = editor.mode == Mode::Normal
         || editor.mode.is_visual()
             && !editor.is_select_mode()
-            && editor.keymap.get_visual_mapping(key).is_none();
+            && !(editor.applies_mappings() && editor.keymap.get_visual_mapping(key).is_some());
     command_mode
         && !editor.has_ex_question()
         && editor.leader_sequence.is_none()
@@ -7548,7 +7554,7 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
     // But skip if we're in a partial sequence (like g; or g,) or the key is
     // the character of f, t or r - let the input state handle it.
     // Keys that come from a mapping are not mapped again (Vim's noremap).
-    if !editor.remap.replaying()
+    if editor.applies_mappings()
         && editor.input_state.partial_key.is_none()
         && !editor.input_state.pending_window_cmd
         && editor.input_state.pending_find_char.is_none()
@@ -7556,7 +7562,7 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
     {
         if let Some(mapping) = editor.keymap.get_normal_mapping(key) {
             let mapping = mapping.clone();
-            execute_leader_action(editor, &mapping);
+            run_mapping(editor, &mapping, Trigger::Key);
             return;
         }
     }
@@ -7598,8 +7604,7 @@ fn handle_normal_mode(editor: &mut Editor, key: KeyEvent) {
 /// own, or as text when the `r` was the one command of `i_CTRL-O`. A macro
 /// being recorded already holds it.
 fn retype_key(editor: &mut Editor, key: KeyEvent) {
-    if editor.macros.is_recording()
-        && !editor.replay.playing()
+    if editor.records_typed_keys()
         && key.code == KeyCode::Char('q')
         && key.modifiers == KeyModifiers::NONE
         && q_stops_recording(editor, key)
@@ -7830,8 +7835,7 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         }
 
         KeyAction::LabeledJump => {
-            if editor.macros.is_recording() && !editor.remap.replaying() && !editor.replay.playing()
-            {
+            if editor.records_typed_keys() {
                 editor.macros.discard_current_command();
                 // The recorded Ctrl-O still needs a command, or playback
                 // would run the next typed character as one.
@@ -8581,7 +8585,7 @@ fn handle_insert_mode(editor: &mut Editor, key: KeyEvent) {
     }
 
     // Apply custom keymap remapping for insert mode
-    let key = shift_arrow_as_page_key(editor.keymap.remap_insert(key));
+    let key = shift_arrow_as_page_key(insert_mode_key(editor, key));
 
     if typing_keys::handle_argument_key(editor, key) {
         return;
@@ -8996,7 +9000,11 @@ fn handle_command_mode(editor: &mut Editor, key: KeyEvent) {
             if editor.command_line.popup_mode == CommandPopupMode::History {
                 editor.command_line.accept_history_popup_selection();
             } else {
-                let line = editor.command_line.execute();
+                let line = if editor.remap.replaying() {
+                    editor.command_line.execute_mapped()
+                } else {
+                    editor.command_line.execute()
+                };
                 editor.mode = Mode::Normal;
                 ex_commands::run_command_line(editor, &line);
             }
@@ -9477,11 +9485,11 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
     }
 
     // Keys that come from a mapping are not mapped again (Vim's noremap).
-    if !editor.remap.replaying() {
-        if let Some(mapping) = editor.keymap.get_visual_mapping(key).cloned() {
-            execute_visual_keymap_action(editor, &mapping);
-            return;
-        }
+    if editor.applies_mappings()
+        && let Some(mapping) = editor.keymap.get_visual_mapping(key).cloned()
+    {
+        run_mapping(editor, &mapping, Trigger::Key);
+        return;
     }
 
     if let (KeyModifiers::NONE, KeyCode::Char(digit @ '1'..='9')) = (key.modifiers, key.code) {
@@ -9834,35 +9842,6 @@ fn leave_visual_for_command(editor: &mut Editor) {
     editor.cursor.col = col;
     editor.clamp_cursor();
     editor.scroll_to_cursor();
-}
-
-fn execute_visual_keymap_action(editor: &mut Editor, action: &LeaderAction) {
-    match action {
-        LeaderAction::Command(cmd_str) => {
-            visual_register::forget(&mut editor.input_state);
-            ex_commands::run_command_line(editor, cmd_str);
-        }
-        LeaderAction::Keys(keys) => {
-            if !crate::remap::begin(editor) {
-                return;
-            }
-            for key in keys {
-                if editor.remap.aborted() || editor.replay.failed() {
-                    break;
-                }
-                match editor.mode {
-                    Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
-                        handle_visual_or_select_mode(editor, *key);
-                    }
-                    Mode::Search if editor.selection_mode().is_visual() => {
-                        handle_search_mode(editor, *key);
-                    }
-                    _ => break,
-                }
-            }
-            crate::remap::finish(editor);
-        }
-    }
 }
 
 /// Results the finder lists at once.
@@ -11551,33 +11530,7 @@ pub fn execute_leader_action(editor: &mut Editor, action: &LeaderAction) {
     editor.leader_sequence = None;
     editor.leader_sequence_start = None;
     editor.leader_pending_action = None;
-
-    match action {
-        LeaderAction::Command(cmd_str) => {
-            ex_commands::run_command_line(editor, cmd_str);
-        }
-        LeaderAction::Keys(keys) => {
-            // Execute each key in the sequence
-            if !crate::remap::begin(editor) {
-                return;
-            }
-            for key in keys {
-                if editor.remap.aborted() || editor.replay.failed() {
-                    break;
-                }
-                if editor.labeled_jump.is_some() {
-                    handle_labeled_jump_key(editor, *key);
-                } else {
-                    match editor.mode {
-                        Mode::Search => handle_search_mode(editor, *key),
-                        Mode::Command => handle_command_mode(editor, *key),
-                        _ => handle_normal_mode(editor, *key),
-                    }
-                }
-            }
-            crate::remap::finish(editor);
-        }
-    }
+    run_mapping(editor, action, Trigger::LeaderSequence);
 }
 
 /// Run the leader action whose timeout elapsed, outside of any key press.

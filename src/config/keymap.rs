@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{ExplorerModeMapping, KeymapSettings};
+use crate::replay::keys_of_text;
 
 /// Action to execute from a leader mapping
 #[derive(Debug, Clone)]
@@ -149,11 +150,12 @@ impl KeymapLookup {
             parse_explorer_mode_mappings(&settings.explorer);
         let mut errors = Vec::new();
         errors.extend(explorer_errors);
+        let leader_key = parse_key_notation(&settings.leader);
 
         for entry in &settings.normal {
             if let Some(from) = parse_key_notation(&entry.from) {
                 // Parse the 'to' field as an action (command or keys)
-                let action = parse_action(&entry.to);
+                let action = parse_action(&entry.to, leader_key);
                 normal.insert(from, action);
             } else {
                 errors.push(format!("Keymap: invalid normal mode key '{}'", entry.from));
@@ -162,7 +164,7 @@ impl KeymapLookup {
 
         for entry in &settings.visual {
             if let Some(from) = parse_key_notation(&entry.from) {
-                let action = parse_action(&entry.to);
+                let action = parse_action(&entry.to, leader_key);
                 visual.insert(from, action);
             } else {
                 errors.push(format!("Keymap: invalid visual mode key '{}'", entry.from));
@@ -228,8 +230,6 @@ impl KeymapLookup {
             }
         }
 
-        // Parse leader key
-        let leader_key = parse_key_notation(&settings.leader);
         if leader_key.is_none() && !settings.leader.is_empty() {
             errors.push(format!("Keymap: invalid leader key '{}'", settings.leader));
         }
@@ -238,7 +238,7 @@ impl KeymapLookup {
         let mut leader_mappings = HashMap::new();
         let mut leader_metadata = HashMap::new();
         for mapping in &settings.leader_mappings {
-            let action = parse_action(&mapping.action);
+            let action = parse_action(&mapping.action, leader_key);
             leader_mappings.insert(mapping.key.clone(), action);
             leader_metadata.insert(
                 mapping.key.clone(),
@@ -524,47 +524,67 @@ fn is_plain_explorer_sequence(key: &str) -> bool {
             .all(|ch| !ch.is_control() && !ch.is_whitespace())
 }
 
-/// Parse an action string into a LeaderAction
-fn parse_action(action: &str) -> LeaderAction {
-    // If it starts with ':', it's a command
+/// An action is one ex command, run as it is, or else keys to type: `:` alone,
+/// or a command with keys behind it, is typed like the rest.
+fn parse_action(action: &str, leader_key: Option<KeyEvent>) -> LeaderAction {
     if action.starts_with(':') {
-        // Strip the leading ':' and trailing <CR> if present
-        let cmd = action.trim_start_matches(':');
-        let cmd = if cmd.to_lowercase().ends_with("<cr>") {
-            &cmd[..cmd.len() - 4]
-        } else {
-            cmd
-        };
-        LeaderAction::Command(cmd.to_string())
-    } else {
-        // Otherwise, parse as key sequence
-        let mut keys = Vec::new();
-        let mut remaining = action;
-
-        while !remaining.is_empty() {
-            if remaining.starts_with('<') {
-                // Find the closing >
-                if let Some(end) = remaining.find('>') {
-                    let notation = &remaining[..=end];
-                    if let Some(key) = parse_key_notation(notation) {
-                        keys.push(key);
-                    }
-                    remaining = &remaining[end + 1..];
-                } else {
-                    break;
-                }
-            } else {
-                // Single character
-                let c = remaining.chars().next().unwrap();
-                if let Some(key) = parse_key_notation(&c.to_string()) {
-                    keys.push(key);
-                }
-                remaining = &remaining[c.len_utf8()..];
-            }
+        let mut command = action.trim_start_matches(':');
+        if command.to_ascii_lowercase().ends_with("<cr>") {
+            command = &command[..command.len() - 4];
         }
-
-        LeaderAction::Keys(keys)
+        if !command.is_empty() && !types_special_keys(command) {
+            return LeaderAction::Command(command.to_string());
+        }
     }
+    LeaderAction::Keys(parse_mapped_keys(action, leader_key))
+}
+
+/// Whether a command line holds a key that ends or edits it.
+fn types_special_keys(command: &str) -> bool {
+    command.split('<').skip(1).any(|rest| {
+        rest.split_once('>').is_some_and(|(name, _)| {
+            let name = name.to_ascii_lowercase();
+            matches!(name.as_str(), "cr" | "enter" | "return" | "esc") || name.starts_with("c-")
+        })
+    })
+}
+
+/// The keys of a mapping's right side. As in Vim, a `<...>` that names no key
+/// is typed as it stands.
+fn parse_mapped_keys(keys: &str, leader_key: Option<KeyEvent>) -> Vec<KeyEvent> {
+    let mut parsed = Vec::new();
+    let mut remaining = keys;
+    while let Some(first) = remaining.chars().next() {
+        let named = remaining
+            .strip_prefix('<')
+            .and_then(|rest| rest.split_once('>'))
+            .and_then(|(name, rest)| Some((named_keys(name, leader_key)?, rest)));
+        if let Some((named, rest)) = named {
+            parsed.extend(named);
+            remaining = rest;
+        } else {
+            let (typed, rest) = remaining.split_at(first.len_utf8());
+            parsed.extend_from_slice(&keys_of_text(typed));
+            remaining = rest;
+        }
+    }
+    parsed
+}
+
+/// What `<name>` types, or None when it is not the name of a key.
+fn named_keys(name: &str, leader_key: Option<KeyEvent>) -> Option<Vec<KeyEvent>> {
+    let text = match name.to_ascii_lowercase().as_str() {
+        "nop" => return Some(Vec::new()),
+        "leader" => return Some(leader_key.into_iter().collect()),
+        "lt" => "<",
+        "bar" => "|",
+        "bslash" => "\\",
+        _ if name.chars().count() > 1 => {
+            return parse_special_notation(name).map(|key| vec![key]);
+        }
+        _ => return None,
+    };
+    Some(keys_of_text(text).to_vec())
 }
 
 fn parse_command_mode_action(action: &str) -> Option<CommandModeAction> {
@@ -998,6 +1018,40 @@ mod tests {
         assert!(file_hints.iter().any(|hint| {
             hint.key == "k" && hint.sequence == "fk" && hint.description == "Search keymaps"
         }));
+    }
+
+    #[test]
+    fn a_single_ex_command_is_run_and_anything_more_is_typed() {
+        let command = |action: &str| match parse_action(action, None) {
+            LeaderAction::Command(command) => Some(command),
+            LeaderAction::Keys(_) => None,
+        };
+
+        assert_eq!(command(":w"), Some("w".to_string()));
+        assert_eq!(command(":w<CR>"), Some("w".to_string()));
+        assert_eq!(
+            command(r":%s/\<old\>/<b>/g<CR>"),
+            Some(r"%s/\<old\>/<b>/g".to_string())
+        );
+        for typed in [":", ":w<CR>j", ":<C-u>noh<CR>", ":s/a/b/<Esc>x"] {
+            assert_eq!(command(typed), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn mapped_keys_know_the_names_vim_gives_them() {
+        let space = parse_key_notation("<Space>");
+        let typed = |action: &str| match parse_action(action, space) {
+            LeaderAction::Keys(keys) => keys,
+            LeaderAction::Command(command) => panic!("{action} is a command: {command}"),
+        };
+
+        assert_eq!(typed("<Nop>"), Vec::new());
+        assert_eq!(typed("<leader>x"), typed(" x"));
+        assert_eq!(typed("<lt><Bar><Bslash>"), typed(r"<|\"));
+        assert_eq!(typed("<<").len(), 2);
+        assert_eq!(typed("<p>").len(), 3);
+        assert_eq!(typed("<C-r>").len(), 1);
     }
 
     #[test]

@@ -759,7 +759,7 @@ impl Editor {
         self.search.visual_origin = self.mode.is_visual().then_some(self.mode);
         self.mode = Mode::Search;
         self.record_search_origin();
-        if self.search.operand.is_some() && !self.remap.replaying() {
+        if self.search.operand.is_some() {
             self.dot_repeat.mark_search_prompt();
         }
         self.render_damage.mark_full();

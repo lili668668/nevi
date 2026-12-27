@@ -5,8 +5,10 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::{execute_visual_keymap_action, handle_insert_mode, handle_replace_mode};
+use super::mappings::run_mapping;
+use super::{handle_insert_mode, handle_replace_mode};
 use crate::editor::{Editor, Mode};
+use crate::remap::Trigger;
 
 pub(super) fn handle_select_key(editor: &mut Editor, key: KeyEvent) {
     if editor.input_state.pending_select_register {
@@ -17,11 +19,11 @@ pub(super) fn handle_select_key(editor: &mut Editor, key: KeyEvent) {
         replace_with_typed(editor, typed);
         return;
     }
-    if !editor.remap.replaying()
+    if editor.applies_mappings()
         && let Some(mapping) = editor.keymap.get_visual_mapping(key).cloned()
     {
         editor.visual.select = false;
-        execute_visual_keymap_action(editor, &mapping);
+        run_mapping(editor, &mapping, Trigger::Key);
         if editor.mode.is_visual() {
             editor.visual.select = true;
         }

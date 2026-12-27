@@ -49,10 +49,3 @@ pub(super) fn push_pending(input: &InputState, pending: &mut String) {
     pending.push('"');
     pending.extend(input.selected_register);
 }
-
-/// Forget everything a command line mapping replaces.
-pub(super) fn forget(input: &mut InputState) {
-    input.count = None;
-    input.operator_count = None;
-    input.forget_register();
-}

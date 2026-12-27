@@ -34,6 +34,7 @@ mod jump_cases;
 mod kept_column_cases;
 mod line_command_cases;
 mod linewise_cases;
+mod mapping_cases;
 mod mark_adjust_cases;
 mod mark_cases;
 mod motion_boundary_cases;
@@ -107,6 +108,7 @@ use jump_cases::JUMP_CASES;
 use kept_column_cases::KEPT_COLUMN_CASES;
 use line_command_cases::LINE_COMMAND_CASES;
 use linewise_cases::LINEWISE_CASES;
+use mapping_cases::{MAPPING_CASES, MappingKind, OracleMapping};
 use mark_adjust_cases::MARK_ADJUST_CASES;
 use mark_cases::MARK_CASES;
 use motion_boundary_cases::MOTION_BOUNDARY_CASES;
@@ -1935,12 +1937,14 @@ pub(crate) fn oracle_case_counts() -> impl Iterator<Item = (&'static str, usize)
     oracle_categories()
         .iter()
         .map(|category| (category.name, category.cases.len()))
+        .chain([("mapping", MAPPING_CASES.len())])
 }
 
 pub(crate) fn has_oracle_case(name: &str) -> bool {
     oracle_categories()
         .iter()
         .flat_map(|category| category.cases)
+        .chain(MAPPING_CASES.iter().map(|mapped| &mapped.case))
         .any(|case| case.name == name)
 }
 
@@ -1957,7 +1961,15 @@ fn run_nevi_case_with_options(
     term_height: u16,
     wrap: bool,
 ) -> Result<EditorSnapshot, String> {
-    let mut editor = Editor::default();
+    run_nevi_case_in(Editor::default(), case, term_height, wrap)
+}
+
+fn run_nevi_case_in(
+    mut editor: Editor,
+    case: &OracleCase,
+    term_height: u16,
+    wrap: bool,
+) -> Result<EditorSnapshot, String> {
     editor.set_size(ORACLE_TERM_WIDTH, term_height);
     editor.settings.editor.scroll_off = ORACLE_SCROLL_OFF;
     editor.settings.editor.wrap = wrap;
@@ -2008,6 +2020,17 @@ fn run_nevi_case_with_options(
     }
 
     Ok(snapshot_nevi(&editor))
+}
+
+fn run_nevi_mapped_case(
+    case: &OracleCase,
+    mappings: &[OracleMapping],
+) -> Result<EditorSnapshot, String> {
+    let mut settings = crate::config::Settings::default();
+    for mapping in mappings {
+        mapping.add_to(&mut settings.keymap);
+    }
+    run_nevi_case_in(Editor::new(settings), case, ORACLE_TERM_HEIGHT, false)
 }
 
 fn nevi_folds(editor: &Editor) -> String {
@@ -2207,6 +2230,15 @@ fn run_neovim_case_with_options(
     term_height: u16,
     wrap: bool,
 ) -> Result<EditorSnapshot, String> {
+    run_neovim_case_with_mappings(case, &[], term_height, wrap)
+}
+
+fn run_neovim_case_with_mappings(
+    case: &OracleCase,
+    mappings: &[OracleMapping],
+    term_height: u16,
+    wrap: bool,
+) -> Result<EditorSnapshot, String> {
     let tmp = unique_temp_dir("nevi_vim_oracle");
     std::fs::create_dir_all(&tmp).map_err(|err| format!("create temp dir: {err}"))?;
     let file_path = tmp.join("case.txt");
@@ -2214,7 +2246,7 @@ fn run_neovim_case_with_options(
     std::fs::write(&file_path, case.initial_text).map_err(|err| format!("write case: {err}"))?;
     std::fs::write(
         &script_path,
-        neovim_snapshot_lua(case.keys, term_height.saturating_sub(2), wrap),
+        neovim_snapshot_lua(case.keys, mappings, term_height.saturating_sub(2), wrap),
     )
     .map_err(|err| format!("write lua script: {err}"))?;
 
@@ -2244,9 +2276,15 @@ fn run_neovim_case_with_options(
     snapshot_from_neovim_json(json_line)
 }
 
-fn neovim_snapshot_lua(keys: &str, text_rows: u16, wrap: bool) -> String {
+fn neovim_snapshot_lua(
+    keys: &str,
+    mappings: &[OracleMapping],
+    text_rows: u16,
+    wrap: bool,
+) -> String {
+    let mappings: String = mappings.iter().map(OracleMapping::neovim_lua).collect();
     format!(
-        r#"
+        r#"{}
 local keys = vim.api.nvim_replace_termcodes("{}", true, true, true)
 vim.o.scrolloff = {}
 vim.o.wrap = {}
@@ -2290,6 +2328,7 @@ local snapshot = {{
 }}
 io.stdout:write(vim.fn.json_encode(snapshot) .. "\n")
 "#,
+        mappings,
         lua_escape(keys),
         ORACLE_SCROLL_OFF,
         wrap,
@@ -2652,8 +2691,17 @@ mod tests {
         })
     }
 
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum ProbeCase {
+        Mapped(String, String, String, Vec<(String, String, String)>),
+        Plain(String, String, String),
+    }
+
     /// Compares the cases of the JSON file in `NEVI_VIM_ORACLE_PROBE`, a list
-    /// of `[name, text, keys]`, and prints both sides where they differ.
+    /// of `[name, text, keys]`, and prints both sides where they differ. A
+    /// fourth item lists mappings as `[["n", "H", "iX<Esc>"]]`, where the mode
+    /// is `n`, `x` or `leader`.
     #[test]
     #[ignore = "requires NEVI_VIM_ORACLE_PROBE and nvim on PATH"]
     fn vim_oracle_probe() {
@@ -2661,17 +2709,37 @@ mod tests {
             return;
         };
         let raw = std::fs::read_to_string(path).expect("read probe file");
-        let cases: Vec<(String, String, String)> =
-            serde_json::from_str(&raw).expect("parse probe file");
-        for (name, text, keys) in cases {
-            let case = OracleCase {
-                name: Box::leak(name.into_boxed_str()),
-                initial_text: Box::leak(text.into_boxed_str()),
-                keys: Box::leak(keys.into_boxed_str()),
+        let cases: Vec<ProbeCase> = serde_json::from_str(&raw).expect("parse probe file");
+        let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
+        for case in cases {
+            let (name, text, keys, mappings) = match case {
+                ProbeCase::Mapped(name, text, keys, mappings) => (name, text, keys, mappings),
+                ProbeCase::Plain(name, text, keys) => (name, text, keys, Vec::new()),
             };
-            let nevi = std::panic::catch_unwind(|| run_nevi_case(&case))
+            let case = OracleCase {
+                name: leak(name),
+                initial_text: leak(text),
+                keys: leak(keys),
+            };
+            let mappings: Vec<OracleMapping> = mappings
+                .into_iter()
+                .map(|(mode, from, to)| {
+                    let kind = match mode.as_str() {
+                        "n" => MappingKind::Normal,
+                        "x" => MappingKind::Visual,
+                        "leader" => MappingKind::Leader,
+                        other => panic!("unknown mapping mode `{other}`"),
+                    };
+                    OracleMapping {
+                        kind,
+                        from: leak(from),
+                        to: leak(to),
+                    }
+                })
+                .collect();
+            let nevi = std::panic::catch_unwind(|| run_nevi_mapped_case(&case, &mappings))
                 .unwrap_or_else(|_| Err("panicked".to_string()));
-            let nvim = run_neovim_case_at_height(&case, ORACLE_TERM_HEIGHT);
+            let nvim = run_neovim_case_with_mappings(&case, &mappings, ORACLE_TERM_HEIGHT, false);
             let same = nevi.is_ok() && nevi == nvim;
             println!(
                 "{} [{}] {}",
@@ -2728,6 +2796,24 @@ mod tests {
                         comparison.report
                     ));
                 }
+            }
+        }
+        for mapped in MAPPING_CASES {
+            if !selected("mapping", &mapped.case) {
+                continue;
+            }
+            let nevi = run_nevi_mapped_case(&mapped.case, mapped.mappings)
+                .expect("run mapped case in Nevi");
+            let nvim = run_neovim_case_with_mappings(
+                &mapped.case,
+                mapped.mappings,
+                ORACLE_TERM_HEIGHT,
+                false,
+            )
+            .expect("run mapped case in Neovim");
+            let comparison = compare_snapshots(&mapped.case, nevi, nvim);
+            if !comparison.passed {
+                reports.push(format!("[mapping] {}", comparison.report));
             }
         }
         for case in WRAP_ENABLED_CASES {

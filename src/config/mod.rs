@@ -1729,7 +1729,8 @@ fn default_config_template() -> &'static str {
 # ============================================================================
 # CUSTOM KEYBIND EXAMPLES
 # ============================================================================
-# To remap keys in normal mode:
+# To remap keys in normal mode (`to` is typed as written, like Vim's nnoremap,
+# so it can enter Insert mode and type text, e.g. to = "ITODO: <Esc>"):
 # [[keymap.normal]]
 # from = "H"
 # to = "^"
