@@ -139,6 +139,8 @@ pub struct Registers {
     /// Test builds never touch the real clipboard; see `read_clipboard`.
     #[cfg(test)]
     test_clipboard: Option<String>,
+    #[cfg(test)]
+    test_clipboard_write_error: Option<String>,
 }
 
 impl Registers {
@@ -248,8 +250,16 @@ impl Registers {
 
     #[cfg(test)]
     fn write_clipboard(&mut self, text: String) -> Result<(), String> {
+        if let Some(error) = &self.test_clipboard_write_error {
+            return Err(error.clone());
+        }
         self.test_clipboard = Some(text);
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_clipboard_writes(&mut self, error: &str) {
+        self.test_clipboard_write_error = Some(error.to_string());
     }
 
     /// Take any clipboard error (clears it after returning)

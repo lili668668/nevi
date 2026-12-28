@@ -510,6 +510,8 @@ pub struct KeymapSettings {
     pub timeoutlen: u64,
     /// Show available leader-key continuations while a leader sequence is active.
     pub show_leader_popup: bool,
+    /// Show what can follow `g` while it waits for its second key.
+    pub show_g_popup: bool,
     /// Normal mode key remappings
     pub normal: Vec<KeymapEntry>,
     /// Visual mode key remappings
@@ -530,6 +532,7 @@ impl Default for KeymapSettings {
             leader: " ".to_string(), // Space as leader (common in Neovim)
             timeoutlen: 1000,        // 1 second (matches Vim default)
             show_leader_popup: true,
+            show_g_popup: true,
             normal: Vec::new(),
             visual: Vec::new(),
             insert: Vec::new(),
@@ -1410,6 +1413,7 @@ fn default_config_template() -> &'static str {
 #                            # long before executing the shorter match. Set to 0 for immediate
 #                            # execution (disables overlapping mapping support).
 # show_leader_popup = true   # Show available <leader> continuations while typing a leader mapping
+# show_g_popup = true        # Show what can follow g in Normal and Visual mode
 #
 # ----------------------------------------------------------------------------
 # NORMAL MODE - Movement
@@ -2448,6 +2452,22 @@ mod tests {
         .expect("parse settings");
 
         assert!(!settings.keymap.show_leader_popup);
+    }
+
+    #[test]
+    fn keymap_g_popup_is_enabled_by_default_and_configurable() {
+        assert!(KeymapSettings::default().show_g_popup);
+
+        let settings: Settings = toml::from_str(
+            r#"
+            [keymap]
+            show_g_popup = false
+            "#,
+        )
+        .expect("parse settings");
+
+        assert!(!settings.keymap.show_g_popup);
+        assert!(settings.keymap.show_leader_popup);
     }
 
     #[test]

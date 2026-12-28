@@ -66,6 +66,7 @@ pub struct KeymapHealth {
     pub leader: String,
     pub timeoutlen: u64,
     pub show_leader_popup: bool,
+    pub show_g_popup: bool,
     pub normal_mappings: Vec<KeymapMappingHealth>,
     pub visual_mappings: Vec<KeymapMappingHealth>,
     pub insert_mappings: Vec<KeymapMappingHealth>,
@@ -210,6 +211,14 @@ pub fn build_health_report(input: &HealthReportInput) -> String {
     report.push_str(&format!(
         "- Leader popup: {}\n",
         if input.keymap.show_leader_popup {
+            "enabled"
+        } else {
+            "disabled"
+        }
+    ));
+    report.push_str(&format!(
+        "- g popup: {}\n",
+        if input.keymap.show_g_popup {
             "enabled"
         } else {
             "disabled"
@@ -428,6 +437,7 @@ pub fn keymap_health_from_settings(settings: &crate::config::KeymapSettings) -> 
         leader: settings.leader.clone(),
         timeoutlen: settings.timeoutlen,
         show_leader_popup: settings.show_leader_popup,
+        show_g_popup: settings.show_g_popup,
         normal_mappings,
         visual_mappings: keymap_entry_health(&settings.visual),
         insert_mappings: keymap_entry_health(&settings.insert),

@@ -122,6 +122,8 @@
 
 ### Interface
 
+- `gy` in Visual mode copies a reference to the selection for an AI prompt: the file's absolute path with its line numbers, such as `/home/me/proj/src/main.rs:483-485`, then the selected text in a code block marked with the file's language. It goes to the system clipboard only, so your registers stay as they were, and the status line says when the file has unsaved changes. A buffer without a file name copies nothing.
+- Pressing `g` in Normal or Visual mode now shows a popup at once that lists what can follow it in that mode, in as many columns as the window takes, as the leader popup does.
 - `Esc` and `Ctrl+[` now close the finder, like `Ctrl+c`, also when you have typed something. Before, the first press switched to a Normal mode and the second one closed it. The files, live grep, buffers, buffer lines, diagnostics, git changes and keymaps pickers have no Normal mode any more, so `j`, `k`, `g`, `G` and `p` are typed into the search there instead of navigating: use `Ctrl+j`/`Ctrl+k`, `Ctrl+n`/`Ctrl+p` or the arrows to move, `PageUp` and `PageDown` to move a page, and `Ctrl+t` to toggle the preview. Their input line no longer shows `[I]`. The Harpoon, marks and terminal pickers still open in Normal mode with the same keys, but once you start filtering, `Esc` closes them instead of going back. The `Ctrl+t` hint moved from under the preview to next to the result count, in every picker that has a preview, also while the preview is off.
 - Nevi now keeps your terminal's background by default instead of painting the theme's, so its color, translucency and background image show through the text area, the explorer, the statusline, the bufferline, every popup and the floating terminal. The cursor line, selections, search matches and the colored statusline blocks are still painted, and popup borders and the explorer separator now use the theme's line number color. Text colors stay the theme's: the default `onedark`, like every other dark theme, is hard to read in a light terminal, and `github-light` in a dark one. Switch to a theme that matches your terminal (`:theme github-light` for a light one), or get the old look back with `transparent = false` under `[theme]`, or `:set notransparent` until you quit.
 - `s` in Normal mode now starts a labeled jump instead of substituting: type any text, every visible match is highlighted and labeled, and pressing a label jumps there. For the old behavior use `cl` (or `3cl`), or put it back on `s` with a `[[keymap.normal]]` entry with `from = "s"` and `to = "cl"`. A count before `s` is ignored. `ds`, `cs`, `ys`, `S` and Visual-mode `s` are unchanged.
@@ -137,8 +139,13 @@
 - In a horizontal split, the separator between windows now has a row of its own. Before, it was drawn over the first line of each window below it, so after `:sp` the lower window seemed to start at line 2 and the cursor could sit on the separator. (#517)
 - The theme picker (`:Themes`, `<Space>ft`) now opens in a Normal mode: `j` and `k` move the selection, and `g` and `G` jump to the first and last theme. `i` or `/` starts filtering, as does typing any other letter, and `Esc` stops filtering without closing the picker. The hint at the bottom now matches the mode and stays inside the popup in a narrow window. Before, it said `j/k nav` while `j` and `k` were typed into the filter. `github-light` is now last in the list, so stepping through the dark themes no longer flashes a light one. (#554)
 
+### Configuration
+
+- `show_g_popup` under `[keymap]` turns the `g` popup off. It is on by default and separate from `show_leader_popup`.
+
 ### Fixed
 
+- The leader popup now lists every entry, in several columns. Before, it showed only the first eight and left the rest out without saying so; a window too small for all of them now says how many are not shown.
 - The cursor stays on screen when its window changes size: after resizing the terminal, resizing, maximizing or equalizing windows, closing the other windows, or opening or widening the explorer. Before, with soft wrap on, a narrower window could push the cursor line below the bottom edge until the next key, and so could a shorter terminal with or without wrap.
 - If a language server failed to start or stopped, `:LspRestart` lets you retry for the current file without quitting Nevi. (#462)
 - Delayed autosave now saves the file you edited even if you switch buffers or leave the explorer open. A save due while a prompt or picker has focus runs when you return to editing. (#535)

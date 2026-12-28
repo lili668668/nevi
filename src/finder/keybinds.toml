@@ -2049,6 +2049,13 @@ status = "implemented"
 vim_default = true
 
 [[normal.mode]]
+key = "g<BS>"
+action = "enter_select_block"
+desc = "Start blockwise Select mode"
+status = "implemented"
+vim_default = true
+
+[[normal.mode]]
 key = "R"
 action = "enter_replace"
 desc = "Replace mode; a count repeats straight-line input"
@@ -2792,6 +2799,13 @@ status = "implemented"
 vim_default = true
 
 [[visual.movement]]
+key = "gg"
+action = "file_start"
+desc = "Extend selection to start of file"
+status = "implemented"
+vim_default = true
+
+[[visual.movement]]
 key = "ge"
 action = "word_end_backward"
 desc = "Extend selection to previous word end"
@@ -3212,6 +3226,13 @@ status = "implemented"
 vim_default = true
 
 [[visual.editing]]
+key = "g<BS>"
+action = "select_blockwise"
+desc = "Switch to blockwise Select mode"
+status = "implemented"
+vim_default = true
+
+[[visual.editing]]
 key = "<C-q>"
 action = "visual_block"
 desc = "Same as CTRL-V: a block selection"
@@ -3358,6 +3379,13 @@ action = "yank_selection_lines"
 desc = "Yank selected lines (or block in block mode)"
 status = "implemented"
 vim_default = true
+
+[[visual.editing]]
+key = "gy"
+action = "copy_ai_reference"
+desc = "Copy reference for an AI prompt"
+status = "implemented"
+vim_default = false
 
 [[visual.editing]]
 key = "p"

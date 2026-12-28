@@ -1371,6 +1371,11 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "visual Q replays the last recorded macro",
     ),
     visual_regression(
+        "gy",
+        "Copy a reference to the selection for an AI prompt",
+        "gy_copies_the_selection_with_its_path_lines_and_language",
+    ),
+    visual_regression(
         "zh / zl",
         "Scroll sideways, keeping the selection",
         "sideways_scroll_commands_keep_visual_mode",

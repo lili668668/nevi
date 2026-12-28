@@ -105,6 +105,10 @@ pub(super) fn handle_pending_prefix(editor: &mut Editor, key: KeyEvent) {
             editor.remember_operated_area(OperatedArea::AsSelected);
             editor.add_to_selected_numbers(if c == 'a' { count } else { -count }, true);
         }
+        (KeyModifiers::NONE, KeyCode::Char('y')) if editor.input_state.partial_key == Some('g') => {
+            editor.input_state.reset();
+            editor.copy_visual_reference();
+        }
         _ => handle_parsed_key(editor, key),
     }
 }

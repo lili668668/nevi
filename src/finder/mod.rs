@@ -10,6 +10,7 @@ pub use file_picker::FilePicker;
 pub use grep::GrepSearcher;
 pub(crate) use grep::case_insensitive_match_ranges;
 pub use keybinds::keymap_finder_items;
+pub(crate) use keybinds::{KeybindEntry, load_keybinds};
 pub use matcher::FuzzyMatcher;
 
 use encoding_rs_io::DecodeReaderBytesBuilder;

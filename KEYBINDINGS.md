@@ -54,6 +54,8 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 
 ## Normal Mode
 
+Pressing `g` in Normal or Visual mode lists at once what can follow it in that mode. `Esc` cancels the `g` and keeps the selection. The list stays away after an operator, as in `dg`, and `show_g_popup = false` under [`[keymap]`](CONFIGURATION.md#keymap) turns it off.
+
 ### Cancel / Exit Guidance
 
 | Key | Action |
@@ -762,6 +764,7 @@ The Insert mode keys work here too; what they type replaces characters.
 | `R` | Change selected lines |
 | `y` | Yank selection |
 | `Y` | Yank selected lines (or block in block mode) |
+| `gy` | Copy a reference to the selection for an AI prompt to the system clipboard: the file's absolute path and line numbers, then the selected text in a fenced code block with the file's language. Registers and marks stay as they are, and a count or register is ignored |
 | `p` | Paste over selection; an empty register just deletes it. Whole lines pasted over part of a line split it, and a count puts that many copies |
 | `P` | Paste over selection without changing the register |
 | `gp` / `gP` | Paste over selection and leave the cursor after the pasted text |
@@ -1033,7 +1036,9 @@ Split and navigate between windows.
 
 The leader key is `Space` by default. Press `Space` followed by these keys:
 Press `Space` by itself to show available continuations, keep typing to narrow
-the popup, or press `Esc` or `Ctrl+c` to cancel.
+the popup, or press `Esc` or `Ctrl+c` to cancel. The popup lists every
+continuation in as many columns as the window takes, and says how many are not
+shown when the window is too small for all of them.
 
 ### Files & Navigation (Telescope-like)
 

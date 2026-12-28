@@ -1,3 +1,4 @@
+mod ai_reference;
 mod autoindent;
 mod block;
 mod block_put;
@@ -28,6 +29,7 @@ mod file_info;
 mod folds;
 mod forced_motion;
 mod formatting;
+mod g_popup;
 mod man_window;
 mod motion_kind;
 mod save;

@@ -134,6 +134,7 @@ light one), or set `transparent = false`.
 leader = " "                 # Space by default
 timeoutlen = 1000            # ms to wait for the rest of a leader sequence
 show_leader_popup = true     # show available continuations after pressing the leader
+show_g_popup = true          # show what can follow g in Normal and Visual mode
 ```
 
 **Remap a normal-mode or visual-mode key.** `from` is the key you press, `to`

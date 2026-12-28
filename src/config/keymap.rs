@@ -863,6 +863,7 @@ mod tests {
             leader: " ".to_string(), // Literal space, as used in default config
             timeoutlen: 1000,
             show_leader_popup: true,
+            show_g_popup: true,
             normal: vec![],
             visual: vec![],
             insert: vec![],
@@ -898,6 +899,7 @@ mod tests {
             leader: "<Space>".to_string(),
             timeoutlen: 1000,
             show_leader_popup: true,
+            show_g_popup: true,
             normal: vec![],
             visual: vec![],
             insert: vec![],

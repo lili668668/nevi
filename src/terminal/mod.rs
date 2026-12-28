@@ -43,6 +43,7 @@ macro_rules! terminal_print {
 }
 
 mod folds;
+mod key_popup;
 
 const THEME_PICKER_TITLE: &str = " Themes ";
 const THEME_PICKER_ROWS: usize = 10;
@@ -1586,7 +1587,7 @@ pub struct Terminal {
     mouse_capture_enabled: bool,
     /// Whether the keyboard enhancement push was accepted, so leave only pops what was pushed.
     keyboard_enhancement_pushed: bool,
-    leader_popup_rect: Option<(u16, u16)>,
+    key_popup_rect: Option<(u16, u16)>,
     /// Whether the editor behind the open finder / Markdown preview has been
     /// painted since it opened. Those overlays skip the background, so the
     /// first frame must still draw it once (see `render`).
@@ -1634,7 +1635,7 @@ impl Terminal {
             stdout: ChromeWriter(stdout),
             mouse_capture_enabled: false,
             keyboard_enhancement_pushed: false,
-            leader_popup_rect: None,
+            key_popup_rect: None,
             overlay_background_drawn: false,
             owns_tty: true,
             screen,
@@ -1651,7 +1652,7 @@ impl Terminal {
             stdout: ChromeWriter(stdout),
             mouse_capture_enabled: false,
             keyboard_enhancement_pushed: cfg!(not(windows)),
-            leader_popup_rect: None,
+            key_popup_rect: None,
             overlay_background_drawn: false,
             owns_tty: false,
             screen: ScreenTarget::Stdout,
@@ -1727,7 +1728,7 @@ impl Terminal {
         let skip_background = overlay_open && self.overlay_background_drawn;
         self.overlay_background_drawn = overlay_open;
 
-        if self.leader_popup_rect.is_none() {
+        if self.key_popup_rect.is_none() {
             if let Some(kind) = Self::partial_render_kind(editor) {
                 return self.render_partial(editor, kind);
             }
@@ -1779,11 +1780,11 @@ impl Terminal {
             self.render_command_line(editor)?;
         }
 
-        if self.leader_popup_rect.is_some() && editor.leader_popup_items().is_empty() {
+        if self.key_popup_rect.is_some() && !Self::has_key_popup(editor) {
             if skip_background {
-                self.clear_leader_popup_area(editor)?;
+                self.clear_key_popup_area(editor)?;
             } else {
-                self.leader_popup_rect = None;
+                self.key_popup_rect = None;
             }
         }
 
@@ -1838,8 +1839,8 @@ impl Terminal {
             self.render_theme_picker(editor)?;
         }
 
-        if !editor.leader_popup_items().is_empty() {
-            self.render_leader_popup(editor)?;
+        if Self::has_key_popup(editor) {
+            self.render_key_popup(editor)?;
         }
 
         // Position cursor
@@ -1996,7 +1997,7 @@ impl Terminal {
             || editor.markdown_preview.is_some()
             || editor.theme_picker.is_some()
             || editor.labeled_jump.is_some()
-            || !editor.leader_popup_items().is_empty()
+            || Self::has_key_popup(editor)
             || editor.command_line.popup_mode != CommandPopupMode::None
             || !editor.search_matches.is_empty()
             || editor.selection_mode().is_visual()
@@ -2104,189 +2105,6 @@ impl Terminal {
             )?;
         }
 
-        Ok(())
-    }
-
-    /// Render available leader-key continuations above the status line.
-    fn render_leader_popup(&mut self, editor: &Editor) -> anyhow::Result<()> {
-        let Some(prefix) = editor.leader_sequence.as_deref() else {
-            self.clear_leader_popup_area(editor)?;
-            return Ok(());
-        };
-
-        let items = editor.leader_popup_items();
-        if items.is_empty() {
-            self.clear_leader_popup_area(editor)?;
-            return Ok(());
-        }
-
-        let status_row = editor.term_height.saturating_sub(2);
-        if status_row == 0 {
-            return Ok(());
-        }
-
-        let term_width = editor.term_width as usize;
-        if term_width < 12 {
-            return Ok(());
-        }
-
-        let minimal = editor.settings.resolved_ui_style().is_minimal();
-        let glyphs = editor.ui_glyphs();
-        // Rich wraps the list in a bordered box (top border with title +
-        // bottom border); minimal keeps the flat one-row header.
-        let chrome_rows = if minimal { 1 } else { 2 };
-        let available_rows = status_row as usize;
-        if available_rows < chrome_rows + 1 {
-            return Ok(());
-        }
-
-        let item_rows = items.len().min(8).min(available_rows - chrome_rows);
-        if item_rows == 0 {
-            self.clear_leader_popup_area(editor)?;
-            return Ok(());
-        }
-
-        let total_rows = (item_rows + chrome_rows) as u16;
-        let popup_top_row = status_row.saturating_sub(total_rows);
-        self.leader_popup_rect = Some((popup_top_row, total_rows));
-
-        let prefix_label = if prefix.is_empty() {
-            "<leader>".to_string()
-        } else {
-            format!("<leader>{prefix}")
-        };
-
-        // Side borders in rich mode shrink the usable row width by two.
-        let content_width = if minimal { term_width } else { term_width - 2 };
-        let key_col_width = content_width.saturating_sub(4).min(16).max(8);
-        let desc_col_width = content_width.saturating_sub(key_col_width + 3);
-
-        let theme = editor.theme();
-        let popup_fg = theme.ui.foreground;
-        let popup_bg = theme.ui.popup_bg;
-        let border_color = theme.ui.popup_border;
-
-        execute!(
-            self.stdout,
-            cursor::MoveTo(0, popup_top_row),
-            terminal::Clear(ClearType::CurrentLine)
-        )?;
-        if minimal {
-            let header_text = format!("[LEADER {prefix_label}] Esc:cancel");
-            execute!(
-                self.stdout,
-                SetForegroundColor(theme.ui.statusline_mode_normal),
-                SetBackgroundColor(theme.ui.statusline_bg)
-            )?;
-            let mut header_line = Self::truncate_inline(&header_text, term_width);
-            let header_len = header_line.chars().count();
-            if header_len < term_width {
-                header_line.push_str(&" ".repeat(term_width - header_len));
-            }
-            terminal_print!(self, "{}", header_line);
-        } else {
-            let title = format!(" {}{} ", glyphs.leader_title_icon, prefix_label);
-            draw_popup_top_border(
-                &mut self.stdout,
-                glyphs,
-                term_width,
-                &title,
-                " Esc:cancel ",
-                border_color,
-                theme.ui.finder_prompt,
-                theme.ui.line_number,
-                popup_bg,
-            )?;
-        }
-        execute!(self.stdout, ResetColor)?;
-
-        for (row_offset, item) in items.iter().take(item_rows).enumerate() {
-            let row = popup_top_row + row_offset as u16 + 1;
-            execute!(
-                self.stdout,
-                cursor::MoveTo(0, row),
-                terminal::Clear(ClearType::CurrentLine)
-            )?;
-            if !minimal {
-                queue!(
-                    self.stdout,
-                    SetForegroundColor(border_color),
-                    SetBackgroundColor(popup_bg)
-                )?;
-                write!(self.stdout, "\u{2502}")?;
-            }
-            execute!(
-                self.stdout,
-                SetForegroundColor(popup_fg),
-                SetBackgroundColor(popup_bg)
-            )?;
-
-            let key_raw = if item.has_children {
-                format!("{} +", item.key)
-            } else {
-                item.key.clone()
-            };
-            let mut desc_raw = if item.description == "prefix" {
-                "more...".to_string()
-            } else {
-                item.description.clone()
-            };
-            if item.is_exact && item.has_children && !desc_raw.is_empty() {
-                desc_raw.push_str(" (more)");
-            }
-
-            let key_text = Self::truncate_inline(&key_raw, key_col_width);
-            let desc_text = Self::truncate_inline(&desc_raw, desc_col_width);
-            let mut line = format!(
-                "  {:key_width$} {}",
-                key_text,
-                desc_text,
-                key_width = key_col_width
-            );
-
-            let printed = line.chars().count();
-            if printed < content_width {
-                line.push_str(&" ".repeat(content_width - printed));
-            } else if printed > content_width {
-                line = line.chars().take(content_width).collect();
-            }
-            terminal_print!(self, "{}", line);
-            if !minimal {
-                queue!(self.stdout, SetForegroundColor(border_color))?;
-                write!(self.stdout, "\u{2502}")?;
-            }
-            execute!(self.stdout, ResetColor)?;
-        }
-
-        if !minimal {
-            let row = popup_top_row + item_rows as u16 + 1;
-            execute!(
-                self.stdout,
-                cursor::MoveTo(0, row),
-                terminal::Clear(ClearType::CurrentLine)
-            )?;
-            draw_popup_bottom_border(&mut self.stdout, glyphs, term_width, border_color, popup_bg)?;
-            execute!(self.stdout, ResetColor)?;
-        }
-
-        Ok(())
-    }
-
-    fn clear_leader_popup_area(&mut self, editor: &Editor) -> anyhow::Result<()> {
-        let Some((top_row, rows)) = self.leader_popup_rect.take() else {
-            return Ok(());
-        };
-
-        let max_row = editor.term_height.saturating_sub(1);
-        let end_row = top_row.saturating_add(rows).min(max_row);
-        for row in top_row..end_row {
-            execute!(
-                self.stdout,
-                cursor::MoveTo(0, row),
-                terminal::Clear(ClearType::CurrentLine)
-            )?;
-        }
-        execute!(self.stdout, ResetColor)?;
         Ok(())
     }
 
@@ -11556,6 +11374,7 @@ pub fn execute_timed_out_leader_action(editor: &mut Editor, action: &LeaderActio
 
 #[cfg(test)]
 mod tests {
+    mod ai_reference;
     mod char_argument;
     mod clusters;
     mod control_chars;
@@ -11570,6 +11389,7 @@ mod tests {
     mod insert_keys;
     mod insert_paging;
     mod key_log;
+    mod key_popup;
     mod labeled_jump;
     mod list_paging;
     mod lsp_pickers;
