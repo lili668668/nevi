@@ -500,6 +500,30 @@ pub(super) const MAPPING_CASES: &[MappedCase] = &[
         "qaxq0Hj",
     ),
     mapped(
+        "U with nothing to take back drops the rest of a mapping",
+        &[normal("H", "Ux")],
+        TEXT,
+        "wH",
+    ),
+    mapped(
+        "g- at the oldest state goes on with a mapping",
+        &[normal("H", "g-x")],
+        TEXT,
+        "wH",
+    ),
+    mapped(
+        "g+ at the newest state goes on with a mapping",
+        &[normal("H", "g+x")],
+        TEXT,
+        "wH",
+    ),
+    mapped(
+        "g- in Visual mode drops the rest of a mapping",
+        &[normal("H", "vg-d")],
+        TEXT,
+        "wH",
+    ),
+    mapped(
         "a failing macro drops the rest of a mapping",
         &[normal("H", "@ax")],
         TEXT,

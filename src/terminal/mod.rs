@@ -7661,6 +7661,8 @@ fn goes_elsewhere(action: &KeyAction) -> bool {
             | KeyAction::ChangeListNewer(_)
             | KeyAction::Undo(_)
             | KeyAction::Redo(_)
+            | KeyAction::OlderText(_)
+            | KeyAction::NewerText(_)
             | KeyAction::NextDiagnostic
             | KeyAction::PrevDiagnostic
             | KeyAction::FirstDiagnostic
@@ -7890,6 +7892,21 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
         KeyAction::Redo(count) => {
             editor.dot_repeat.poison_candidate();
             editor.travel_history(false, count);
+        }
+
+        KeyAction::UndoLine => {
+            editor.dot_repeat.poison_candidate();
+            editor.undo_line();
+        }
+
+        KeyAction::OlderText(count) => {
+            editor.dot_repeat.poison_candidate();
+            editor.travel_time(false, count);
+        }
+
+        KeyAction::NewerText(count) => {
+            editor.dot_repeat.poison_candidate();
+            editor.travel_time(true, count);
         }
 
         KeyAction::ReplaceChar(c, count) => {

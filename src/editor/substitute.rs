@@ -412,6 +412,7 @@ impl Editor {
         matches: &[SubstituteMatch],
     ) -> Substituted {
         let mut done = Substituted::default();
+        self.undo_stack.line_save.release();
         let mut next = 0;
         while next < matches.len() {
             let buffer = &self.buffers[self.current_buffer_idx];
@@ -477,6 +478,9 @@ impl Editor {
             };
             let added =
                 new_text.matches('\n').count() as isize - old_text.matches('\n').count() as isize;
+            if !old_text.contains('\n') {
+                self.save_substituted_line(first, new_text.contains('\n'));
+            }
             self.record_change(
                 Change::new(first, 0, old_text.to_string(), new_text.to_string())
                     .with_mark_effect(MarkEffect::Substituted),

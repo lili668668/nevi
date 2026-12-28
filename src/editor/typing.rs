@@ -75,6 +75,10 @@ pub(super) struct InsertSession {
     /// The cursor was moved, or `CTRL-O` came back: until something is typed
     /// this is no change.
     pub(super) resumed: bool,
+    /// The line was saved for `U`, which happens once until the cursor moves
+    /// or `CTRL-U` or `CTRL-W` is typed, which Neovim maps to start with
+    /// `CTRL-G u`, neither of which `.` types again.
+    pub(super) line_saved: bool,
     /// The indent `^ CTRL-D` took away.
     restore_indent: Option<String>,
 }
@@ -92,6 +96,10 @@ impl InsertSession {
 impl Editor {
     /// Do what was typed and remember it.
     pub(crate) fn type_in_insert(&mut self, typed: Typed) {
+        let mapped = matches!(typed, Typed::DeleteWord | Typed::DeleteLine);
+        if mapped && !self.dot_repeat.is_replaying() {
+            self.insert_session.line_saved = false;
+        }
         let nothing_before = self.cursor == Cursor { line: 0, col: 0 }
             && matches!(
                 typed,
@@ -99,6 +107,9 @@ impl Editor {
             );
         if nothing_before || self.reject_read_only_edit() {
             return;
+        }
+        if typed != Typed::ToggleReplace {
+            self.save_typing_line();
         }
         self.perform_typed(&typed);
         self.insert_session.typed.push(typed);
@@ -457,6 +468,9 @@ impl Editor {
                 .anchor_first_change_at(self.cursor.line, self.cursor.col);
         }
         self.insert_session_start = (self.cursor.line, self.cursor.col);
+        if !self.dot_repeat.is_replaying() {
+            self.insert_session.line_saved = false;
+        }
     }
 
     /// `CTRL-T` and `CTRL-D`. In Replace mode `<BS>` takes away the blanks

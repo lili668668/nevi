@@ -57,6 +57,11 @@ impl Reflow {
         self.lines.len()
     }
 
+    /// Whether a line was broken, which opens a line.
+    pub(super) fn breaks_lines(&self) -> bool {
+        self.breaks.iter().any(Option::is_some)
+    }
+
     /// Where the position `line`, `col` is now, as Vim's `mark_col_adjust` moves
     /// marks. A column in the white space lost at a break is past its line.
     pub(crate) fn map(&self, line: usize, col: usize) -> (usize, usize) {

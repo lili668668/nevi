@@ -107,6 +107,7 @@ impl Editor {
         if reflow.changed_at.is_some() {
             self.put_reflow(&reflow);
         } else {
+            self.save_line_range_for_line_undo(first, last);
             self.keep_undo_step_over(first, last);
         }
 
@@ -176,6 +177,9 @@ impl Editor {
         self.change_list.muted = muted;
         self.buffers[self.current_buffer_idx].apply_change(first, 0, &old, &new);
         self.follow_reflow(reflow);
+        if reflow.breaks_lines() {
+            self.forget_line_undo();
+        }
         if let Some((line, col)) = reflow.changed_at {
             if starts_step {
                 self.change_list.begin_step();

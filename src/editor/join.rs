@@ -34,6 +34,7 @@ impl Editor {
         let adds_space = joins_with_space(current_line_len, previous_end, next_start);
 
         self.begin_change();
+        self.hold_line_undo();
         let trimmed = leading_ws as isize - isize::from(adds_space);
         self.record_change(
             Change::delete(self.cursor.line, current_line_len, "\n".to_string())
@@ -128,6 +129,7 @@ impl Editor {
 
         let current_line_len = self.buffers[self.current_buffer_idx].line_len(self.cursor.line);
         self.begin_change();
+        self.hold_line_undo();
         self.record_change(
             Change::delete(self.cursor.line, current_line_len, "\n".to_string())
                 .with_mark_effect(MarkEffect::Charwise),

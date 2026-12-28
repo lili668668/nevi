@@ -263,6 +263,7 @@ impl Editor {
         if top.start < top.end {
             cursor_col = top.start + top.before;
         }
+        self.hold_line_undo_over(block.top, block.bottom);
         for line in (block.top..=block.bottom).rev() {
             let part = self.block_line(line, block);
             if part.start < part.end {
@@ -287,6 +288,7 @@ impl Editor {
         self.cursor.col = self.col_at_screen_column(block.top, block.left);
         self.begin_change();
         self.delete_block(block);
+        self.save_put_line_for_line_undo(block.top, col);
         let column = self.screen_cells(block.top, col).0;
         let tab_width = self.get_effective_tab_width();
         for line in (block.top..=block.bottom).rev() {

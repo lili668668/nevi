@@ -31,6 +31,7 @@ impl Editor {
         self.begin_change();
         self.undo_stack.keep_step();
         self.undo_stack.note_saved_lines(start_line, end_line);
+        self.hold_line_undo();
 
         for &(line_num, width) in &widths {
             let old_indent = self.buffer().get_line_indent(line_num);

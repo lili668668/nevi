@@ -63,6 +63,9 @@ impl Editor {
             text.clone(),
             replacement.clone(),
         ));
+        if end_line > start_line {
+            self.forget_line_undo();
+        }
         self.buffers[self.current_buffer_idx].apply_change(start_line, 0, &text, &replacement);
         if had_lines {
             self.registers

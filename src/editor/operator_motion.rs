@@ -401,6 +401,7 @@ impl Editor {
                     self.change_span((start.line, start.col), last, register);
                     self.registers.keep_unnamed_charwise(register);
                 } else {
+                    self.save_line_for_line_undo(start.line);
                     self.begin_change();
                     self.enter_insert_mode_at_change(start.line, start.col);
                 }
@@ -512,6 +513,13 @@ impl Editor {
         self.set_curswant(curswant);
     }
 
+    /// A doubled operator starts in the column of curswant when that is left
+    /// of the cursor, as after `g-` and `g+`, and `u` comes back there.
+    fn start_from_curswant_column(&mut self) {
+        let wanted = self.col_at_screen_column(self.cursor.line, self.curswant());
+        self.cursor.col = self.cursor.col.min(wanted);
+    }
+
     /// An operator typed twice (`dd`, `>>`, `g??`, `gcc`) takes `count` lines.
     pub(crate) fn operate_lines(&mut self, op: Operator, count: usize, register: Option<char>) {
         self.note_linewise(true);
@@ -539,6 +547,9 @@ impl Editor {
             self.move_within_fold(first);
             folds.end(down) - first + 1
         };
+        if count == 1 {
+            self.start_from_curswant_column();
+        }
         let given_col = self.cursor.col;
         if matches!(
             op,

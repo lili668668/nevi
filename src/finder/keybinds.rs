@@ -683,9 +683,9 @@ vim_default = true
 
     /// One space-separated chord part: `Ctrl+Shift+T` -> `<C-S-T>`.
     fn notation_part(part: &str) -> String {
-        // A literal `+` key (as in `Ctrl+w +`) is not a modifier separator.
-        if part == "+" {
-            return "+".to_string();
+        // A literal `+` key (as in `Ctrl+w +` or `g+`) is not a modifier separator.
+        if part.ends_with('+') {
+            return part.to_string();
         }
         let pieces: Vec<&str> = part.split('+').collect();
         let (mods, key) = pieces.split_at(pieces.len() - 1);

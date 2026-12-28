@@ -35,6 +35,7 @@ impl Editor {
             .unwrap_or((first, start_col));
 
         self.begin_change();
+        self.hold_line_undo_over(first, end_line);
         self.record_change(Change::insert(end_line, end_col, close.to_string()));
         self.buffers[self.current_buffer_idx].insert_char(end_line, end_col, close);
         self.record_change(Change::insert(first, start_col, open.to_string()));

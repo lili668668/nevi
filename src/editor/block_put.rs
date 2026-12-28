@@ -62,6 +62,7 @@ impl Editor {
         let Cursor { line: top, col } = self.cursor;
         self.undo_stack.anchor_first_change_at(top, col);
 
+        self.hold_line_undo_over(top, top + text.matches('\n').count());
         let after = after && col < self.block_chars(top).count();
         let (start, end) = self.screen_cells(top, col);
         let column = if after { end } else { start };

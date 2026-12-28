@@ -49,6 +49,7 @@ impl Editor {
         let text = self.get_range_text(start_line, start_col, end_line, end_col);
         let transformed: String = text.chars().map(|c| op.apply(c)).collect();
         if text == transformed {
+            self.save_line_range_for_line_undo(start_line, end_line);
             self.keep_undo_step_over(start_line, end_line);
             return;
         }

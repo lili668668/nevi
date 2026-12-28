@@ -45,6 +45,7 @@ mod increment;
 mod insert_paging;
 mod join;
 mod jumps;
+mod line_undo;
 mod macro_registers;
 mod macros;
 mod mark_adjust;
@@ -72,6 +73,7 @@ pub(crate) mod text_object;
 mod topline;
 mod typing;
 mod undo;
+mod undo_tree;
 mod visual_eol;
 mod visual_insert;
 mod visual_put;
@@ -3462,6 +3464,7 @@ impl Editor {
         self.buffer_mut().set_text(content);
         self.mark_bufferline_if_dirty_changed(self.current_buffer_idx, was_dirty);
         let new_content = self.buffer().content();
+        self.hold_line_undo();
         self.record_change(
             Change::new(0, 0, old_content, new_content).with_mark_effect(MarkEffect::Rewrite),
         );
@@ -5158,6 +5161,7 @@ impl Editor {
                 .saturating_sub(1),
         );
         let text = self.get_lines_text(start_line, end_line);
+        self.forget_line_undo();
 
         // Delete from start of first line to end of last line (including newline)
         let end_col = self.buffers[self.current_buffer_idx].line_len_including_newline(end_line);
@@ -6059,6 +6063,7 @@ impl Editor {
         if matches!(self.mode, Mode::Insert | Mode::Replace) {
             self.expire_curswant();
             self.repeat_counted_insert();
+            self.insert_session.line_saved = true;
             self.remove_unused_autoindent();
             // Vim's `^` mark: where insert stopped, captured before the Esc
             // cursor shift so gi resumes typing at exactly that spot (the
@@ -6495,6 +6500,7 @@ impl Editor {
             Change::insert(self.cursor.line, line_len, insert_text.clone())
                 .with_mark_effect(MarkEffect::Appended),
         );
+        self.forget_line_undo();
 
         self.buffers[self.current_buffer_idx].insert_str(self.cursor.line, line_len, &insert_text);
         self.cursor.line += 1;
@@ -6525,6 +6531,7 @@ impl Editor {
         self.undo_stack
             .anchor_first_change_at(redo_cursor.0, redo_cursor.1);
         self.record_change(Change::insert(self.cursor.line, 0, insert_text.clone()));
+        self.forget_line_undo();
 
         self.buffers[self.current_buffer_idx].insert_str(self.cursor.line, 0, &insert_text);
         // Cursor stays on same line number (which is now the new line with indent)
@@ -6760,6 +6767,7 @@ impl Editor {
     /// the recorded change, so undo still returns to the empty buffer.
     pub fn record_change(&mut self, mut change: Change) {
         let saved_positions = self.follow_change(&mut change);
+        self.note_change_for_line_undo(&change);
         let buffer = &mut self.buffers[self.current_buffer_idx];
         if buffer.is_empty()
             && !buffer.is_read_only()
@@ -7726,6 +7734,7 @@ impl Editor {
                 self.cursor.line = top;
                 self.cursor.col = self.col_at_screen_column(top, block.left);
                 self.begin_change();
+                self.hold_line_undo_over(top, bottom);
                 for line_idx in (top..=bottom).rev() {
                     let part = self.block_line(line_idx, block);
                     let replacement_line = if replacement_lines.len() > 1 {
@@ -8017,6 +8026,7 @@ impl Editor {
         self.begin_change();
         self.undo_stack.keep_step();
         self.undo_stack.note_saved_lines(block.top, block.bottom);
+        self.save_line_range_for_line_undo(block.top, block.bottom);
         self.replace_block(block, ch);
         self.undo_stack.end_undo_group();
         self.clamp_cursor();
@@ -8106,6 +8116,7 @@ impl Editor {
         self.begin_change();
         self.undo_stack.keep_step();
         self.undo_stack.note_saved_lines(start_line, end_line);
+        self.save_line_range_for_line_undo(start_line, end_line);
         let mut changed = false;
         for (line_idx, range) in ranges {
             let Some(line) = self.buffers[buffer_idx].line(line_idx) else {
@@ -8449,14 +8460,13 @@ impl Editor {
     fn move_by_motion(&mut self, motion: Motion, count: usize) {
         if self.cannot_move(motion) {
             self.fail_command();
-            let stays = matches!(motion, Motion::Up | Motion::Down)
-                && self.closed_folds().containing(self.cursor.line).is_some();
-            if stays
-                || matches!(
-                    motion,
-                    Motion::NextLineFirstNonBlank | Motion::PrevLineFirstNonBlank
-                )
-            {
+            if matches!(
+                motion,
+                Motion::Up
+                    | Motion::Down
+                    | Motion::NextLineFirstNonBlank
+                    | Motion::PrevLineFirstNonBlank
+            ) {
                 return;
             }
         }
@@ -9834,6 +9844,7 @@ mod tests {
     mod screen_position;
     mod shada;
     mod special_marks;
+    mod undo_history;
     mod viewport_scroll;
 
     use super::{Editor, JumpList, JumpLocation, Mode, SearchDirection, SplitLayout};

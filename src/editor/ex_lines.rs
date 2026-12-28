@@ -130,6 +130,7 @@ impl Editor {
         let col = self.cursor.col;
         self.anchor_ex_change(lines.0, col);
         self.splice_lines(lines.0, lines.1 - lines.0 + 1, &[], MarkEffect::Linewise);
+        self.forget_line_undo();
         self.registers
             .delete(register, RegisterContent::Lines(text), false);
         self.cursor_to_first_non_blank(lines.0);
@@ -159,6 +160,7 @@ impl Editor {
         let copied = self.raw_lines(lines);
         self.anchor_ex_change(self.cursor.line, self.cursor.col);
         self.splice_lines(to, 0, &copied, MarkEffect::Linewise);
+        self.forget_line_undo();
         let last = to + copied.len() - 1;
         self.cursor_to_line(last, curswant);
         self.undo_stack.set_op_marks((to, 0), (last, 0));
@@ -187,6 +189,7 @@ impl Editor {
         let left_behind = if below <= first { first + count } else { first };
         self.splice_lines(below, 0, &moved, MarkEffect::Moved { from: first, to });
         self.splice_lines(left_behind, count, &[], MarkEffect::Placed);
+        self.forget_line_undo();
         let end = to + count - 1;
         self.cursor_to_line(end, curswant);
         self.undo_stack.set_op_marks((to, 0), (end, 0));
@@ -250,6 +253,7 @@ impl Editor {
         self.cursor.line = first;
         self.anchor_ex_change(first, 0);
         self.splice_lines(first, last - first + 1, &lines, MarkEffect::Filtered);
+        self.forget_line_undo();
         self.cursor_to_first_non_blank(first);
         // With nothing left `']` is the line above.
         let end = (first + lines.len()).saturating_sub(1);
@@ -312,6 +316,7 @@ impl Editor {
             // there is none.
             self.anchor_ex_change(above, 0);
             self.splice_lines(first, 0, &lines, MarkEffect::Linewise);
+            self.forget_line_undo();
             if count == 0 {
                 self.undo_stack.set_op_marks((above, 0), (above, 0));
                 return;

@@ -355,6 +355,11 @@ With `=`, `!`, `gc`, `gq`, `gw` and `zf`, which work on lines, each kind still d
 |-----|--------|
 | `u` | Undo |
 | `Ctrl+r` | Redo |
+| `g-` / `{n}g-` | Go to the text as it was n changes earlier |
+| `g+` / `{n}g+` | Go to the text as it was n changes later |
+| `U` | Undo all latest changes on one line, the one changed last; `U` again brings them back |
+
+A change made after undoing starts a new branch and keeps the old one, as in Neovim. `u` and `Ctrl+r` follow the branch used last, while `g-` and `g+` go through every state in the order it was made. `U` is a change of its own, so `u` takes it back. Opening or deleting a line leaves `U` with nothing to take back, and so does reloading the file.
 
 ### Indent
 

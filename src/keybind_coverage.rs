@@ -1577,6 +1577,21 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
     ),
     vim_oracle("u", "Undo latest change", "undo insert"),
     vim_oracle("<C-r>", "Redo latest undone change", "redo insert"),
+    vim_oracle(
+        "g-",
+        "Go to an older text state",
+        "g- reaches a branch that u has left",
+    ),
+    vim_oracle(
+        "g+",
+        "Go to a newer text state",
+        "g+ comes back from the older branch",
+    ),
+    vim_oracle(
+        "U",
+        "Undo all latest changes on one line",
+        "U takes back all changes to a line",
+    ),
     KeybindCoverage {
         mode: KeybindMode::Leader,
         key: "<leader>j",

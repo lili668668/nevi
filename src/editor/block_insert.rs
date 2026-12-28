@@ -239,6 +239,9 @@ impl Editor {
         }
         let typed = self.line_part(top, typed_at, typed_len as usize);
 
+        if block.bottom > top {
+            self.save_line_range_for_line_undo(top + 1, block.bottom);
+        }
         for line in (top + 1..=block.bottom).rev() {
             if append {
                 self.append_to_block_line(line, block, to_line_ends, &typed);

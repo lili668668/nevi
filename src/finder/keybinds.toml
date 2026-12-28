@@ -988,6 +988,13 @@ status = "implemented"
 vim_default = true
 
 [[normal.editing]]
+key = "U"
+action = "undo_line"
+desc = "Undo all latest changes on one line"
+status = "implemented"
+vim_default = true
+
+[[normal.editing]]
 key = "gp"
 action = "paste_after_move"
 desc = "Paste after and move cursor after text"
@@ -1894,6 +1901,20 @@ vim_default = true
 key = "g,"
 action = "goto_newer_change"
 desc = "Go to newer position in change list"
+status = "implemented"
+vim_default = true
+
+[[normal.g_commands]]
+key = "g-"
+action = "older_text_state"
+desc = "Go to older text state"
+status = "implemented"
+vim_default = true
+
+[[normal.g_commands]]
+key = "g+"
+action = "newer_text_state"
+desc = "Go to newer text state"
 status = "implemented"
 vim_default = true
 

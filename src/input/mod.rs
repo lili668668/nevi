@@ -346,6 +346,12 @@ pub enum KeyAction {
     Undo(usize),
     /// Redo
     Redo(usize),
+    /// `U`: undo all the latest changes on one line
+    UndoLine,
+    /// `g-`: go to an older text state, on whichever branch
+    OlderText(usize),
+    /// `g+`: go to a newer text state
+    NewerText(usize),
     /// Enter command mode; a count types the range of that many lines.
     EnterCommand(Option<usize>),
     /// Enter search mode (forward)
@@ -1574,6 +1580,10 @@ impl InputState {
                 self.reset();
                 KeyAction::Redo(count)
             }
+            (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char('U')) => {
+                self.reset();
+                KeyAction::UndoLine
+            }
 
             // Command mode
             (_, KeyCode::Char(':')) => {
@@ -1779,6 +1789,14 @@ impl InputState {
                 let action = self.motion_or_operator(Motion::DisplayLineUp, count);
                 self.reset();
                 action
+            }
+            ('g', _, KeyCode::Char('-')) => {
+                self.reset();
+                KeyAction::OlderText(count)
+            }
+            ('g', _, KeyCode::Char('+')) => {
+                self.reset();
+                KeyAction::NewerText(count)
             }
             // g0 - move to start of current display line
             ('g', KeyModifiers::NONE, KeyCode::Char('0')) => {

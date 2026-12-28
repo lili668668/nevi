@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 652 keybinds implemented, 51 planned Vim/Neovim parity defaults.**
+**Status: 655 keybinds implemented, 48 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -45,14 +45,6 @@ immediately. The ones most hands reach for first:
 2. Among the larger areas, quickfix before tabs and tags.
 
 ### Editor
-
-#### Editing
-
-| Keybind | Planned behavior |
-|---------|------------------|
-| `U` | Undo all latest changes on the last changed line |
-| `g-` | Go to older text state (undo over time) |
-| `g+` | Go to newer text state |
 
 #### Buffers
 

@@ -1,5 +1,6 @@
+use super::line_undo::LineSave;
 use super::mark_adjust::{MarkEffect, SavedPositions, replayed_block};
-use std::collections::VecDeque;
+use super::undo_tree::{Route, UndoTree};
 use std::time::{Duration, Instant};
 
 /// Default interval for grouping edits (300ms)
@@ -190,10 +191,10 @@ impl UndoEntry {
 /// Manages the undo/redo history
 #[derive(Debug, Clone)]
 pub struct UndoStack {
-    /// Stack of undoable entries (VecDeque for O(1) front removal during trimming)
-    undo_stack: VecDeque<UndoEntry>,
-    /// Stack of redoable entries
-    redo_stack: VecDeque<UndoEntry>,
+    /// The steps that are done, as a tree
+    steps: UndoTree<UndoEntry>,
+    /// What `U` brings back
+    pub(super) line_save: LineSave,
     /// Current entry being built (during editing)
     current_entry: Option<UndoEntry>,
     /// Nesting depth for compound groups that should not be split by nested edit commands.
@@ -219,8 +220,8 @@ pub struct UndoStack {
 impl Default for UndoStack {
     fn default() -> Self {
         Self {
-            undo_stack: VecDeque::new(),
-            redo_stack: VecDeque::new(),
+            steps: UndoTree::default(),
+            line_save: LineSave::default(),
             current_entry: None,
             compound_group_depth: 0,
             max_entries: 1000,
@@ -246,6 +247,7 @@ impl UndoStack {
             self.anchor_first_change_at(cursor_line, cursor_col);
         }
         self.op_marks_fresh = true;
+        self.line_save.release();
         if self.compound_group_depth > 0 && self.current_entry.is_some() {
             return false;
         }
@@ -271,6 +273,7 @@ impl UndoStack {
     /// End the current undo group (call after changes are done)
     /// Also resets the edit timing so the next edit starts a fresh group
     pub fn end_undo_group(&mut self) {
+        self.line_save.release();
         if self.compound_group_depth == 0 {
             self.finish_undo_group();
         }
@@ -279,13 +282,7 @@ impl UndoStack {
     fn finish_undo_group(&mut self) {
         if let Some(entry) = self.current_entry.take() {
             if !entry.is_empty() || entry.kept {
-                self.undo_stack.push_back(entry);
-                // Clear redo stack when new changes are made
-                self.redo_stack.clear();
-                // Trim if too many entries - O(1) with VecDeque
-                while self.undo_stack.len() > self.max_entries {
-                    self.undo_stack.pop_front();
-                }
+                self.steps.add(entry, self.max_entries);
             }
         }
         // Reset timing so next edit starts a fresh group
@@ -335,6 +332,9 @@ impl UndoStack {
             let (top, bottom) = entry.saved_lines.unwrap_or((first, last));
             entry.saved_lines = Some((top.min(first), bottom.max(last)));
         }
+        if first < last {
+            self.line_save.hold();
+        }
     }
 
     /// The step being made holds a put on `line`.
@@ -346,7 +346,7 @@ impl UndoStack {
 
     /// The step just made is a put on `line`.
     pub(super) fn note_put_on_last_step(&mut self, line: usize) {
-        if let Some(entry) = self.current_entry.as_mut().or(self.undo_stack.back_mut()) {
+        if let Some(entry) = self.current_entry.as_mut().or(self.steps.current_mut()) {
             entry.put_line = Some(line);
         }
     }
@@ -369,8 +369,7 @@ impl UndoStack {
             // No group started, create a single-change entry
             let mut entry = UndoEntry::new(0, 0);
             entry.push(change);
-            self.undo_stack.push_back(entry);
-            self.redo_stack.clear();
+            self.steps.add(entry, self.max_entries);
         }
     }
 
@@ -393,7 +392,7 @@ impl UndoStack {
         if let Some(entry) = self
             .current_entry
             .as_mut()
-            .or_else(|| self.undo_stack.back_mut())
+            .or_else(|| self.steps.current_mut())
         {
             entry.positions = Some(positions);
         }
@@ -401,18 +400,24 @@ impl UndoStack {
 
     /// After an undo, what the redo of that entry has to bring back.
     pub(super) fn exchange_redo_positions(&mut self, now: SavedPositions) {
-        Self::exchange_positions(self.redo_stack.back_mut(), now);
+        Self::exchange_positions(self.steps.next_mut(), now);
     }
 
     /// After a redo, what the undo of that entry has to bring back.
     pub(super) fn exchange_undo_positions(&mut self, now: SavedPositions) {
-        Self::exchange_positions(self.undo_stack.back_mut(), now);
+        Self::exchange_positions(self.steps.current_mut(), now);
     }
 
     fn exchange_positions(entry: Option<&mut UndoEntry>, now: SavedPositions) {
         if let Some(positions) = entry.and_then(|entry| entry.positions.as_mut()) {
             *positions = positions.exchanged_for(now);
         }
+    }
+
+    /// Put `'[` and `']` back after a change that Vim does not give them.
+    pub(super) fn restore_op_marks(&mut self, marks: Option<((usize, usize), (usize, usize))>) {
+        self.op_marks = marks;
+        self.op_marks_fresh = true;
     }
 
     /// Move `'[` and `']` along with their text.
@@ -447,54 +452,56 @@ impl UndoStack {
         }
     }
 
-    /// Pop an entry from the undo stack
-    pub fn pop_undo(&mut self) -> Option<UndoEntry> {
-        // Reset timing - undo operation breaks the edit sequence
+    /// End the step being made, even inside a compound group, before going
+    /// through the history.
+    fn close_step(&mut self) {
+        // Reset timing - going through history breaks the edit sequence
         self.last_edit_time = None;
 
-        // First finalize any current entry
         if let Some(entry) = self.current_entry.take() {
             if !entry.is_empty() || entry.kept {
-                self.undo_stack.push_back(entry);
+                self.steps.add(entry, self.max_entries);
             }
-        }
-
-        if let Some(entry) = self.undo_stack.pop_back() {
-            // Move to redo stack
-            self.redo_stack.push_back(entry.clone());
-            Some(entry)
-        } else {
-            None
         }
     }
 
-    /// Pop an entry from the redo stack
-    pub fn pop_redo(&mut self) -> Option<UndoEntry> {
-        // Reset timing - redo operation breaks the edit sequence
-        self.last_edit_time = None;
+    /// The step to undo next
+    pub fn step_back(&mut self) -> Option<UndoEntry> {
+        self.close_step();
+        self.steps.step_back().cloned()
+    }
 
-        if let Some(entry) = self.redo_stack.pop_back() {
-            // Move back to undo stack
-            self.undo_stack.push_back(entry.clone());
-            Some(entry)
-        } else {
-            None
-        }
+    /// The step to redo next
+    pub fn step_forward(&mut self) -> Option<UndoEntry> {
+        self.last_edit_time = None;
+        self.steps.step_forward().cloned()
+    }
+
+    /// The way `g-` or `g+` with `count` has to go.
+    pub(super) fn route_through_time(&mut self, newer: bool, count: usize) -> Option<Route> {
+        self.close_step();
+        self.steps.route(newer, count)
+    }
+
+    /// Change to the branch of step `target`, and say how many steps forward
+    /// reach it.
+    pub(super) fn turn_to_branch(&mut self, target: u64) -> usize {
+        self.steps.turn_to(target)
     }
 
     /// Check if undo is available
     pub fn can_undo(&self) -> bool {
-        !self.undo_stack.is_empty() || self.current_entry.as_ref().map_or(false, |e| !e.is_empty())
+        self.steps.undo_len() > 0 || self.current_entry.as_ref().is_some_and(|e| !e.is_empty())
     }
 
     /// Check if redo is available
     pub fn can_redo(&self) -> bool {
-        !self.redo_stack.is_empty()
+        self.steps.redo_len() > 0
     }
 
     /// Get the number of undo entries
     pub fn undo_count(&self) -> usize {
-        self.undo_stack.len()
+        self.steps.undo_len()
             + if self.current_entry.as_ref().map_or(false, |e| !e.is_empty()) {
                 1
             } else {
@@ -504,13 +511,13 @@ impl UndoStack {
 
     /// Get the number of redo entries
     pub fn redo_count(&self) -> usize {
-        self.redo_stack.len()
+        self.steps.redo_len()
     }
 
     /// Clear all history
     pub fn clear(&mut self) {
-        self.undo_stack.clear();
-        self.redo_stack.clear();
+        self.steps = UndoTree::default();
+        self.line_save = LineSave::default();
         self.current_entry = None;
         self.compound_group_depth = 0;
         self.last_edit_time = None;
@@ -587,7 +594,7 @@ mod tests {
         assert_eq!(stack.undo_count(), 1);
         stack.end_compound_group();
 
-        let entry = stack.pop_undo().expect("compound undo entry");
+        let entry = stack.step_back().expect("compound undo entry");
         assert_eq!(entry.changes.len(), 2);
         assert_eq!(entry.cursor_before, (0, 0));
     }

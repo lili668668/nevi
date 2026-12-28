@@ -264,6 +264,7 @@ impl Editor {
             self.undo_stack.end_undo_group();
             self.mark_buffer_modified(buffer_idx);
         } else {
+            self.save_line_range_for_line_undo(top, bottom);
             self.keep_undo_step_over(top, bottom);
         }
     }

@@ -66,6 +66,8 @@ mod side_scroll_cases;
 mod substitute_cases;
 mod text_object_cases;
 mod undo_cursor_cases;
+mod undo_line_cases;
+mod undo_time_cases;
 mod viewport_cases;
 mod visual_cases;
 mod visual_count_cases;
@@ -144,6 +146,8 @@ use side_scroll_cases::SIDE_SCROLL_CASES;
 use substitute_cases::SUBSTITUTE_CASES;
 use text_object_cases::TEXT_OBJECT_CASES;
 use undo_cursor_cases::UNDO_CURSOR_CASES;
+use undo_line_cases::UNDO_LINE_CASES;
+use undo_time_cases::UNDO_TIME_CASES;
 use viewport_cases::VIEWPORT_CASES;
 use visual_cases::VISUAL_CASES;
 use visual_count_cases::VISUAL_COUNT_CASES;
@@ -1797,6 +1801,14 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "undo-redo",
         cases: UNDO_REDO_CASES,
+    },
+    OracleCategory {
+        name: "undo-line",
+        cases: UNDO_LINE_CASES,
+    },
+    OracleCategory {
+        name: "undo-time",
+        cases: UNDO_TIME_CASES,
     },
     OracleCategory {
         name: "viewport",

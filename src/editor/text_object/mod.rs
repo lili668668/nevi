@@ -135,6 +135,13 @@ impl Editor {
             Operator::AutoIndent => self.auto_indent_lines(start.line, end.line),
             Operator::Filter => self.begin_filter((start.line, start.col), end.line),
             Operator::Delete | Operator::Change | Operator::Yank => {
+                if op == Operator::Delete
+                    && self.buffer().line_len(start.line) > 0
+                    && self.region_last(start, end).is_none()
+                {
+                    self.move_to(start.line, start.col);
+                    self.save_line_for_line_undo(start.line);
+                }
                 self.delete_change_or_yank(op, region, register, curswant)
             }
             Operator::Case(case) => {
@@ -147,6 +154,9 @@ impl Editor {
                 if let Some((line, col)) = self.region_last(start, end) {
                     self.move_to(start.line, start.col);
                     self.transform_case(start.line, start.col, line, col, case);
+                } else {
+                    self.move_to(start.line, start.col);
+                    self.save_line_for_line_undo(start.line);
                 }
                 self.move_to(start.line, start.col);
                 self.expire_curswant();

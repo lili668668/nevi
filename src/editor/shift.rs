@@ -89,6 +89,7 @@ impl Editor {
         self.begin_change();
         self.undo_stack.keep_step();
         self.undo_stack.note_saved_lines(block.top, block.bottom);
+        self.save_line_range_for_line_undo(block.top, block.bottom);
         if indent {
             self.indent_block(block, width);
         } else {
@@ -166,6 +167,7 @@ impl Editor {
         if let Some(col) = selection_col.filter(|&col| col >= self.buffer().line_len(start_line)) {
             self.undo_stack.anchor_first_change_at(start_line, col);
         }
+        self.save_line_range_for_line_undo(start_line, end_line);
         let mut changed = false;
         for line in start_line..=end_line {
             if self.buffer().line_len(line) == 0 {

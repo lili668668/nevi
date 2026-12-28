@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **652 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **51 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **498 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 446 verified against real Neovim (v0.11.3) by the Vim oracle
+- **655 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **48 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **501 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 449 verified against real Neovim (v0.11.3) by the Vim oracle
   - 51 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **6530 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), join (20), motion-kind (56), range-swap (34), put-indent (14), comments (25), character-keys (39), cursor-keys (33), comment-object (27), automatic-marks (32), kept-column (42), jumps (71), read-only-register (22), register-play (34), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), clusters (138), side-scroll (36), indent (61), insert-entry (22), linewise-operators (67), marks (58), mark-adjust (89), motion-boundaries (190), numbers (41), open-line (20), playback (160), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), forced-motion (228), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137), fold-create (30), fold-open (63), fold-visual (14), fold-motion (74), fold-step (30), fold-paragraph (18), fold-scroll (37), fold-operator (65), fold-put (16), fold-selection (19), fold-insert (27), fold-edge (176), fold-column (69), fold-split (18), fold-edit-closed (61), fold-edit-open (61), fold-edit-nested (61), fold-command (31), fold-range (56), fold-do (11), file-format (57), mapping (104)
+- **6620 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), join (20), motion-kind (56), range-swap (34), put-indent (14), comments (25), character-keys (39), cursor-keys (33), comment-object (27), automatic-marks (32), kept-column (42), jumps (71), read-only-register (22), register-play (34), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), clusters (138), side-scroll (36), indent (61), insert-entry (22), linewise-operators (67), marks (58), mark-adjust (89), motion-boundaries (190), numbers (41), open-line (20), playback (160), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), undo-line (52), undo-time (34), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), forced-motion (228), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137), fold-create (30), fold-open (63), fold-visual (14), fold-motion (74), fold-step (30), fold-paragraph (18), fold-scroll (37), fold-operator (65), fold-put (16), fold-selection (19), fold-insert (27), fold-edge (176), fold-column (69), fold-split (18), fold-edit-closed (61), fold-edit-open (61), fold-edit-nested (61), fold-command (31), fold-range (56), fold-do (11), file-format (57), mapping (108)
 - **0 tracked coverage gaps**
-- **398 of 689 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **401 of 692 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -363,6 +363,9 @@ claim protection.
 | `gJ` | Join lines without a space | `join without added space` |
 | `u` | Undo latest change | `undo insert` |
 | `<C-r>` | Redo latest undone change | `redo insert` |
+| `g-` | Go to an older text state | `g- reaches a branch that u has left` |
+| `g+` | Go to a newer text state | `g+ comes back from the older branch` |
+| `U` | Undo all latest changes on one line | `U takes back all changes to a line` |
 | `W` | Move to start of next WORD | `big word forward` |
 | `B` | Move to start of previous WORD | `big word backward` |
 | `E` | Move to end of WORD | `big word end` |

@@ -1,8 +1,16 @@
-//! `u` and `CTRL-R`: taking steps through the undo history, and leaving the
-//! cursor where Neovim's `u_undoredo` does.
+//! `u`, `CTRL-R`, `g-` and `g+`: taking steps through the undo history, and
+//! leaving the cursor where Neovim's `u_undoredo` does.
 
 use super::{Change, Editor, UndoEntry};
 use crate::input::motion::last_addressable_line;
+
+fn already_there(newest: bool) -> &'static str {
+    if newest {
+        "Already at newest change"
+    } else {
+        "Already at oldest change"
+    }
+}
 
 /// The lines one change of a step wrote: where they start, and how many there
 /// were before and are now.
@@ -52,58 +60,84 @@ impl Editor {
     pub(super) fn keep_undo_step_at(&mut self, line: usize, col: usize) {
         self.undo_stack.begin_undo_group(line, col);
         self.undo_stack.keep_step();
+        self.save_line_for_line_undo(line);
         self.undo_stack.end_undo_group();
     }
 
     /// `{count}u` and `{count}CTRL-R`. Running out of history part way takes
-    /// the steps there are and fails. Vim sets `''` before each step.
+    /// the steps there are and fails.
     pub(crate) fn travel_history(&mut self, undo: bool, count: usize) {
         self.undo_stack.end_undo_group();
         let curswant = self.curswant();
         for step in 0..count.max(1) {
-            let positions_now = self.positions_to_save();
-            let entry = if undo {
-                self.undo_stack.pop_undo()
-            } else {
-                self.undo_stack.pop_redo()
-            };
-            let Some(entry) = entry else {
+            if !self.take_history_step(undo, curswant) {
                 if step == 0 {
-                    self.set_status(if undo {
-                        "Already at oldest change"
-                    } else {
-                        "Already at newest change"
-                    });
+                    self.set_status(already_there(!undo));
                 }
                 self.fail_command();
                 return;
-            };
-            self.record_jump();
-            let last_line_before = self.buffer().addressable_line_count().saturating_sub(1);
-            let cursor_line = self.apply_history_entry(&entry, undo);
-            if let Some(saved) = &entry.positions {
-                self.restore_saved_positions(saved);
-                if undo {
-                    self.undo_stack.exchange_redo_positions(positions_now);
-                } else {
-                    self.undo_stack.exchange_undo_positions(positions_now);
-                }
-            }
-
-            // '[ and '] bracket the restored lines at column zero, like Vim.
-            let (first, last) = entry.touched_lines(undo);
-            self.undo_stack
-                .set_op_marks((first.min(last_line_before), 0), (last, 0));
-            self.place_cursor_after_history(&entry, cursor_line, curswant);
-
-            if undo {
-                let count = self.undo_stack.undo_count();
-                self.set_status(format!("Undo: {count} change(s) remaining"));
-            } else {
-                let count = self.undo_stack.redo_count();
-                self.set_status(format!("Redo: {count} change(s) remaining"));
             }
         }
+    }
+
+    /// `{count}g-` and `{count}g+`: to the text as it was `count` changes
+    /// earlier or later, on whichever branch (`:h g-`). Running out of states
+    /// is no failure, and unlike `u` they keep curswant.
+    pub(crate) fn travel_time(&mut self, newer: bool, count: usize) {
+        self.undo_stack.end_undo_group();
+        let curswant = self.curswant();
+        let Some(route) = self.undo_stack.route_through_time(newer, count.max(1)) else {
+            self.set_status(already_there(newer));
+            return;
+        };
+        for _ in 0..route.back {
+            self.take_history_step(true, curswant);
+        }
+        if let Some(target) = route.target {
+            for _ in 0..self.undo_stack.turn_to_branch(target) {
+                self.take_history_step(false, curswant);
+            }
+        }
+        self.set_curswant(curswant);
+    }
+
+    /// Undo or redo one step, if there is one. Vim sets `''` before each.
+    fn take_history_step(&mut self, undo: bool, curswant: usize) -> bool {
+        let positions_now = self.positions_to_save();
+        let entry = if undo {
+            self.undo_stack.step_back()
+        } else {
+            self.undo_stack.step_forward()
+        };
+        let Some(entry) = entry else {
+            return false;
+        };
+        self.record_jump();
+        let last_line_before = self.buffer().addressable_line_count().saturating_sub(1);
+        let cursor_line = self.apply_history_entry(&entry, undo);
+        if let Some(saved) = &entry.positions {
+            self.restore_saved_positions(saved);
+            if undo {
+                self.undo_stack.exchange_redo_positions(positions_now);
+            } else {
+                self.undo_stack.exchange_undo_positions(positions_now);
+            }
+        }
+
+        // '[ and '] bracket the restored lines at column zero, like Vim.
+        let (first, last) = entry.touched_lines(undo);
+        self.undo_stack
+            .set_op_marks((first.min(last_line_before), 0), (last, 0));
+        self.place_cursor_after_history(&entry, cursor_line, curswant);
+
+        if undo {
+            let count = self.undo_stack.undo_count();
+            self.set_status(format!("Undo: {count} change(s) remaining"));
+        } else {
+            let count = self.undo_stack.redo_count();
+            self.set_status(format!("Redo: {count} change(s) remaining"));
+        }
+        true
     }
 
     /// Apply the changes of `entry`, and give the line the cursor belongs on:
