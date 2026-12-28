@@ -1,6 +1,6 @@
 //! The leaders of 'comments' (:h format-comments): finding one at the start of
-//! a line, telling whether two lines continue each other, and building the
-//! start of a line broken off a comment.
+//! a line, telling whether two lines continue each other, building the start
+//! of a line broken off a comment, and what a join takes away.
 
 use super::is_blank;
 use crate::indent::{indent_of_width, indent_width};
@@ -46,6 +46,16 @@ impl Part {
             ..self
         }
     }
+
+    /// Whether the part stands in column `at` of `line`.
+    fn is_at(&self, line: &[char], at: usize) -> bool {
+        let mut rest = line[at..].iter();
+        if !self.text.chars().all(|ch| rest.next() == Some(&ch)) {
+            return false;
+        }
+        let after = at + self.text.chars().count();
+        !self.needs_blank || line.get(after).is_none_or(|c| is_blank(*c))
+    }
 }
 
 /// Neovim's default 'comments'.
@@ -77,7 +87,7 @@ pub(super) struct Leader {
 }
 
 #[derive(Debug)]
-pub(super) struct Comments {
+pub(in crate::editor) struct Comments {
     parts: Vec<Part>,
 }
 
@@ -123,14 +133,10 @@ impl Comments {
                 if found.is_some() && !part.nests {
                     continue;
                 }
-                let mut rest = line[at..].iter();
-                if !part.text.chars().all(|ch| rest.next() == Some(&ch)) {
+                if !part.is_at(line, at) {
                     continue;
                 }
                 let len = part.text.chars().count();
-                if part.needs_blank && line.get(at + len).is_some_and(|c| !is_blank(*c)) {
-                    continue;
-                }
                 if part.role == Role::Middle {
                     middle.get_or_insert((index, len));
                     continue;
@@ -154,6 +160,68 @@ impl Comments {
             }
         }
         found
+    }
+
+    /// Vim's `get_last_leader_offset`: whether a comment starts somewhere in
+    /// `line`, the leader furthest to the right not being one that ends it.
+    pub(in crate::editor) fn ends_in_comment(&self, line: &[char]) -> bool {
+        let indent = line.iter().take_while(|c| is_blank(**c)).count();
+        let mut found = None;
+        let mut bound = 0;
+        let mut at = line.len();
+        while at > bound {
+            at -= 1;
+            let Some(index) = self.parts.iter().position(|part| {
+                (part.role != Role::Middle || at <= indent) && part.is_at(line, at)
+            }) else {
+                continue;
+            };
+            found = Some(index);
+            if !self.parts[index].nests {
+                bound = self.overlapping_start(index, at);
+            }
+        }
+        found.is_some_and(|index| self.parts[index].role != Role::End)
+    }
+
+    /// The leftmost column where another leader could start and run into the
+    /// one of part `index` found in column `at`, as `/*` does into `*/`.
+    fn overlapping_start(&self, index: usize, at: usize) -> usize {
+        let found: Vec<char> = self.parts[index].text.chars().collect();
+        let mut start = at;
+        for (other_index, other) in self.parts.iter().enumerate() {
+            if other_index == index {
+                continue;
+            }
+            let other: Vec<char> = other.text.chars().collect();
+            let mut offset = other.len().min(at);
+            while offset > 0 && offset + found.len() > other.len() {
+                offset -= 1;
+                if found.starts_with(&other[offset..]) {
+                    start = start.min(at - offset);
+                }
+            }
+        }
+        start
+    }
+
+    /// Vim's `skip_comment`: how much of the start of `line` a join takes
+    /// away, which is its leader unless that ends a comment. Without
+    /// `with_blanks`, as for `gJ`, the white space after the leader stays.
+    pub(in crate::editor) fn joined_leader_len(&self, line: &[char], with_blanks: bool) -> usize {
+        let Some(leader) = self
+            .leader(line)
+            .filter(|&leader| !self.ends_comment(leader))
+        else {
+            return 0;
+        };
+        if with_blanks {
+            return leader.len;
+        }
+        line[..leader.len]
+            .iter()
+            .rposition(|c| !is_blank(*c))
+            .map_or(0, |last| last + 1)
     }
 
     pub(super) fn ends_comment(&self, leader: Leader) -> bool {

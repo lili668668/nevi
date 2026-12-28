@@ -8,7 +8,7 @@ use super::text_object::is_blank;
 use super::{Change, Editor, MarkEffect};
 use crate::input::Motion;
 use crate::input::motion::last_addressable_line;
-use comments::Comments;
+pub(super) use comments::Comments;
 use lines::{Layout, reflow};
 
 pub(crate) use lines::Reflow;
@@ -142,10 +142,14 @@ impl Editor {
             tab_width: self.get_effective_tab_width(),
             auto_indent: self.settings.editor.auto_indent,
         };
-        let comments =
-            Comments::for_file(self.syntax.language_name(), self.buffer().path.as_deref());
+        let comments = self.comments_of_buffer();
         let above = |distance| first.checked_sub(distance).map(|line| self.raw_line(line));
         reflow(&lines, first, &comments, layout, &above)
+    }
+
+    /// The 'comments' of the current buffer, which `gq` and joins go by.
+    pub(super) fn comments_of_buffer(&self) -> Comments {
+        Comments::for_file(self.syntax.language_name(), self.buffer().path.as_deref())
     }
 
     /// Replace the lines `reflow` was made from, as one change.

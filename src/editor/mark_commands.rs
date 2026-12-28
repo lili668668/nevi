@@ -124,7 +124,11 @@ impl Editor {
     fn show_buffer_of_mark(&mut self, mark: &Mark) -> anyhow::Result<bool> {
         if mark.buffer.is_some() {
             let index = self.buffer_index_of_mark(mark);
-            return Ok(index.is_some_and(|index| self.switch_to_buffer(index)));
+            let shown = index.is_some_and(|index| self.switch_to_buffer(index));
+            if shown {
+                self.reset_previous_context();
+            }
+            return Ok(shown);
         }
         match &mark.path {
             Some(path) => self.open_file(path.clone()).map(|()| true),

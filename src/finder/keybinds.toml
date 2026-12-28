@@ -4656,6 +4656,13 @@ status = "implemented"
 vim_default = true
 
 [[commands.file]]
+key = ":w !{command}"
+action = "write_to_command"
+desc = "Run a shell command with the buffer on its standard input, writing no file"
+status = "implemented"
+vim_default = true
+
+[[commands.file]]
 key = ":wa"
 action = "write_all"
 desc = "Write all modified buffers"

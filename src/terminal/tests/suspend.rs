@@ -3,6 +3,7 @@ use crate::config::{KeymapEntry, KeymapLookup};
 use crate::editor::{Editor, Mode};
 use crate::input::key_notation::parse_key_sequence;
 use crate::terminal::{SuspendOutcome, Terminal};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use crossterm::{cursor, event, terminal};
 use std::io;
 
@@ -252,7 +253,11 @@ fn external_commands_use_the_same_hand_off_as_suspend() {
     let command = "true";
     #[cfg(windows)]
     let command = "exit 0";
-    terminal.run_external_process(command).unwrap();
+    let command = crate::shell::ExternalCommand {
+        command_line: command.to_string(),
+        input: None,
+    };
+    terminal.run_external_process(&command).unwrap();
     let written = output.into_string();
     let leave_at = written
         .find(&ansi(terminal::LeaveAlternateScreen))
@@ -268,4 +273,37 @@ fn external_commands_use_the_same_hand_off_as_suspend() {
         !written[leave_at..].contains(&keyboard_enhancement_push()),
         "Windows must never attempt keyboard enhancement — crossterm has no real implementation"
     );
+}
+
+#[test]
+fn a_command_given_the_buffer_keeps_its_output_until_a_key_is_typed() {
+    let key = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+    let enter = key(KeyCode::Enter, KeyModifiers::NONE);
+    let space = key(KeyCode::Char(' '), KeyModifiers::NONE);
+    let interrupt = key(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let down = key(KeyCode::Char('j'), KeyModifiers::NONE);
+    let command = crate::shell::ExternalCommand {
+        command_line: "exit 0".to_string(),
+        input: Some(String::new()),
+    };
+    for (typed, left_over) in [
+        (vec![enter.clone()], vec![]),
+        (vec![space], vec![]),
+        (vec![interrupt], vec![]),
+        (vec![Event::FocusGained, enter.clone()], vec![]),
+        (vec![enter, down.clone()], vec![down.clone()]),
+        (vec![down.clone()], vec![down]),
+    ] {
+        let output = SharedOutput::default();
+        let mut terminal = Terminal::new_for_test(Box::new(output.clone()));
+        terminal.typed_ahead.borrow_mut().extend(typed);
+        terminal.run_external_process(&command).unwrap();
+
+        let written = output.into_string();
+        let leave_at = written.find(&ansi(terminal::LeaveAlternateScreen)).unwrap();
+        let prompt_at = written.find("\r\nPress ENTER").expect("shows the prompt");
+        let enter_at = written.find(&ansi(terminal::EnterAlternateScreen)).unwrap();
+        assert!(leave_at < prompt_at && prompt_at < enter_at);
+        assert_eq!(Vec::from(terminal.typed_ahead.take()), left_over);
+    }
 }

@@ -47,7 +47,10 @@ pub(super) fn handle_argument_key(editor: &mut Editor, key: KeyEvent) -> bool {
 fn handle_register_key(editor: &mut Editor, key: KeyEvent) {
     let control = key.modifiers.contains(KeyModifiers::CONTROL);
     match key.code {
-        KeyCode::Char('r') if control => return,
+        KeyCode::Char('r') if control => {
+            editor.insert_register_literal = true;
+            return;
+        }
         KeyCode::Char('o') if control => editor.insert_register_put = Some(false),
         KeyCode::Char('p') if control => editor.insert_register_put = Some(true),
         KeyCode::Char('[' | 'c') if control => editor.insert_register_put = None,
@@ -86,7 +89,7 @@ fn handle_ctrl_g_key(editor: &mut Editor, key: KeyEvent) {
     editor.pending_insert_ctrl_g = false;
     let movement = match key.code {
         KeyCode::Char('u') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-            editor.break_undo_while_typing();
+            editor.sync_undo_while_typing();
             return;
         }
         KeyCode::Char('j') | KeyCode::Down => TypingMove::DownToInsertStart,
@@ -110,13 +113,16 @@ fn move_while_typing(editor: &mut Editor, movement: TypingMove) {
 /// A key of Insert or Replace mode. Ctrl chords with no meaning type nothing;
 /// Ctrl+Alt is AltGr on some terminals, which types a character.
 pub(super) fn handle_typing_key(editor: &mut Editor, key: KeyEvent) {
+    let remapped = std::mem::take(&mut editor.insert_key_remapped);
     let control =
         key.modifiers.contains(KeyModifiers::CONTROL) && !key.modifiers.contains(KeyModifiers::ALT);
     let by_word = key
         .modifiers
         .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL);
     match key.code {
-        KeyCode::Char(ch) if control => handle_control_key(editor, ch.to_ascii_lowercase()),
+        KeyCode::Char(ch) if control => {
+            handle_control_key(editor, ch.to_ascii_lowercase(), remapped)
+        }
         KeyCode::Esc => editor.enter_normal_mode(),
         KeyCode::Backspace => editor.type_in_insert(Typed::Backspace),
         KeyCode::Enter => editor.type_in_insert(Typed::Newline),
@@ -144,14 +150,14 @@ pub(super) fn handle_typing_key(editor: &mut Editor, key: KeyEvent) {
     }
 }
 
-fn handle_control_key(editor: &mut Editor, ch: char) {
+fn handle_control_key(editor: &mut Editor, ch: char, remapped: bool) {
     match ch {
         '[' | 'c' => editor.enter_normal_mode(),
         'h' => editor.type_in_insert(Typed::Backspace),
         'j' | 'm' => editor.type_in_insert(Typed::Newline),
         'i' => editor.type_in_insert(Typed::Tab),
-        'w' => editor.type_in_insert(Typed::DeleteWord),
-        'u' => editor.type_in_insert(Typed::DeleteLine),
+        'w' => editor.type_erasing_key(Typed::DeleteWord, remapped),
+        'u' => editor.type_erasing_key(Typed::DeleteLine, remapped),
         't' => editor.type_in_insert(Typed::Indent),
         'd' => type_dedent(editor),
         'a' | '@' | ' ' => {
@@ -165,6 +171,7 @@ fn handle_control_key(editor: &mut Editor, ch: char) {
         'r' => {
             editor.pending_insert_register = true;
             editor.insert_register_put = None;
+            editor.insert_register_literal = false;
         }
         'v' | 'q' => {
             editor.pending_insert_literal = true;

@@ -18,6 +18,8 @@ pub enum Typed {
     Literal(char),
     /// The text `CTRL-R` read from a register.
     Register(String),
+    /// The text `CTRL-R CTRL-R` read, where a CR stays a character.
+    LiteralRegister(String),
     /// Text pasted into the terminal.
     Paste(String),
     /// `CTRL-R CTRL-O` and `CTRL-R CTRL-P`, which read their register again
@@ -96,10 +98,6 @@ impl InsertSession {
 impl Editor {
     /// Do what was typed and remember it.
     pub(crate) fn type_in_insert(&mut self, typed: Typed) {
-        let mapped = matches!(typed, Typed::DeleteWord | Typed::DeleteLine);
-        if mapped && !self.dot_repeat.is_replaying() {
-            self.insert_session.line_saved = false;
-        }
         let nothing_before = self.cursor == Cursor { line: 0, col: 0 }
             && matches!(
                 typed,
@@ -114,6 +112,26 @@ impl Editor {
         self.perform_typed(&typed);
         self.insert_session.typed.push(typed);
         self.scroll_to_cursor();
+    }
+
+    /// `CTRL-W` and `CTRL-U` as a key. Neovim maps both to start with `CTRL-G
+    /// u` (:h i_CTRL-W-default), so each begins a change of its own to undo.
+    /// The keys of a mapping and of `.` are not mapped, nor is what the user's
+    /// own insert mapping gives, which `remapped` says.
+    pub(crate) fn type_erasing_key(&mut self, typed: Typed, remapped: bool) {
+        if self.applies_mappings() && !remapped {
+            self.sync_undo_while_typing();
+        }
+        self.type_in_insert(typed);
+    }
+
+    /// `CTRL-G u`, which splits even the one change that a macro, a mapping
+    /// or an Ex command line makes. `.` does not type it again.
+    pub(crate) fn sync_undo_while_typing(&mut self) {
+        if !self.dot_repeat.is_replaying() {
+            self.undo_stack.sync_step();
+        }
+        self.break_undo_while_typing();
     }
 
     /// Remember something another path already did.
@@ -134,7 +152,8 @@ impl Editor {
             Typed::Char(ch) | Typed::Literal(ch) if replacing => self.replace_mode_char(*ch),
             Typed::Char(ch) => self.type_char(*ch),
             Typed::Literal(ch) => self.insert_text_at_cursor(ch.encode_utf8(&mut [0; 4])),
-            Typed::Register(text) => self.type_register(text),
+            Typed::Register(text) => self.type_register(text, &['\n', '\r', '\t']),
+            Typed::LiteralRegister(text) => self.type_register(text, &['\n', '\t']),
             Typed::Paste(text) if replacing => {
                 for ch in text.chars() {
                     self.replace_mode_char(ch);
@@ -182,11 +201,12 @@ impl Editor {
         self.insert_char(ch);
     }
 
-    /// The text is typed as it stands, except that a line break indents and a
-    /// tab goes to the next tab stop.
-    fn type_register(&mut self, text: &str) {
-        for part in text.split_inclusive(['\n', '\t']) {
-            let plain = part.trim_end_matches(['\n', '\t']);
+    /// Put the text in as it stands, but type the `keys` found in it: a line
+    /// break, which indents, for `\n` and, unless it is literal, `\r`
+    /// (:h i_CTRL-R), and `<Tab>`, which goes to the next tab stop.
+    fn type_register(&mut self, text: &str, keys: &[char]) {
+        for part in text.split_inclusive(keys) {
+            let plain = part.trim_end_matches(keys);
             if self.mode == Mode::Replace {
                 for ch in plain.chars() {
                     self.replace_mode_char(ch);
@@ -195,8 +215,8 @@ impl Editor {
                 self.insert_text_at_cursor(plain);
             }
             match part[plain.len()..].chars().next() {
-                Some('\n') => self.type_newline(LineBreak::Register),
-                Some(_) => self.type_tab(),
+                Some('\t') => self.type_tab(),
+                Some(_) => self.type_newline(LineBreak::Register),
                 None => {}
             }
         }
@@ -457,7 +477,8 @@ impl Editor {
         self.clear_replace_history();
     }
 
-    /// `CTRL-G u`: what follows is a change of its own to undo (:h i_CTRL-G_u).
+    /// What follows is a change of its own to undo, unless it is part of a
+    /// larger one that holds together.
     pub(crate) fn break_undo_while_typing(&mut self) {
         self.undo_stack.end_undo_group();
         if self
@@ -652,7 +673,15 @@ impl Editor {
         };
         Some(text)
             .filter(|text| !text.is_empty())
-            .map(Typed::Register)
+            .map(|text| self.register_typed(text))
+    }
+
+    /// `text` as the last `CTRL-R` or `CTRL-R CTRL-R` types it.
+    pub(super) fn register_typed(&self, text: String) -> Typed {
+        match self.insert_register_literal {
+            true => Typed::LiteralRegister(text),
+            false => Typed::Register(text),
+        }
     }
 
     /// What `CTRL-A` types, or None with E29 when nothing was inserted yet.
@@ -713,7 +742,8 @@ fn text_of_typed(typed: &[Typed]) -> String {
     for typed in typed {
         match typed {
             Typed::Char(ch) | Typed::Literal(ch) => text.push(*ch),
-            Typed::Register(inserted) | Typed::Paste(inserted) => text.push_str(inserted),
+            Typed::Register(inserted) => text.push_str(&inserted.replace('\r', "\n")),
+            Typed::LiteralRegister(inserted) | Typed::Paste(inserted) => text.push_str(inserted),
             Typed::Newline => text.push('\n'),
             Typed::Tab => text.push('\t'),
             Typed::Backspace | Typed::DropIndent { .. } => {

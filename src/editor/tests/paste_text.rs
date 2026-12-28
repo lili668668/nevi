@@ -34,7 +34,7 @@ fn normal_mode_paste_of_commands_only_adds_text() {
     assert_eq!(editor.buffer().content(), "odd:q!\nn:!echo pwned\ne\ntwo\n");
     assert_eq!(editor.mode, Mode::Normal);
     assert!(!editor.should_quit);
-    assert!(editor.pending_external_command.is_none());
+    assert!(editor.pending_external_commands.is_empty());
 }
 
 #[test]
@@ -310,7 +310,7 @@ fn command_line_paste_takes_the_first_line_and_never_submits() {
     editor.paste_text("!echo\tpwned\r\n");
     assert_eq!(editor.mode, Mode::Command);
     assert_eq!(editor.command_line.input, "!echopwned");
-    assert!(editor.pending_external_command.is_none());
+    assert!(editor.pending_external_commands.is_empty());
 
     // A pending <C-r> must not read the paste's first character as a
     // register name.

@@ -90,6 +90,7 @@ impl Editor {
         self.desired_col = None;
         self.viewport_offset = 0;
         self.h_offset = 0;
+        self.reset_previous_context();
         self.save_pane_state();
         self.sync_syntax_to_current_buffer();
         self.clear_status();

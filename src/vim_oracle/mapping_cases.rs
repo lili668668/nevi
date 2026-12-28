@@ -745,4 +745,22 @@ pub(super) const MAPPING_CASES: &[MappedCase] = &[
         "one a a\nthree e e\nfive a e\n",
         ":s/a/A/<CR>jHj@:",
     ),
+    mapped(
+        "Ctrl-W typed by a mapping keeps the mapping one undo step",
+        &[normal("H", "A xy<C-w>z<Esc>")],
+        "one two\nsecond\n",
+        "Hu",
+    ),
+    mapped(
+        "Ctrl-G u in a mapping splits its undo step",
+        &[normal("H", "A x<C-g>uy<Esc>")],
+        "one two\nsecond\n",
+        "Hu",
+    ),
+    mapped(
+        "Ctrl-W typed after a mapping starts a new undo step",
+        &[normal("H", "A xy")],
+        "one two\nsecond\n",
+        "Hz<C-w>q<Esc>u",
+    ),
 ];

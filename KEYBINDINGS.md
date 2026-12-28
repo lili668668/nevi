@@ -250,7 +250,7 @@ Nevi tracks where you jump from, so you can navigate back and forth.
 | ``` `` ``` | Jump to the exact position before the last jump |
 | <code>``</code> | Jump to the exact position before the last jump |
 
-`u` and `Ctrl+r` count as jumps from where the cursor was. Before any jump, `''` leads to where the first line was when the file was loaded, which follows edits and is gone once that line is deleted.
+`u` and `Ctrl+r` count as jumps from where the cursor was. Before any jump, `''` leads to where the first line was when the file was loaded, which follows edits and is gone once that line is deleted. Each window has its own `''`, and it does not remember a file, so `''` never opens one. A window that comes to show another file has `''` on line 1; `:bnext`, `:bprev`, `:bfirst`, `:blast`, `[b`, `]b` and the buffer picker instead leave it at the line and column the cursor had. `''` fails when the file shown has no such line.
 
 ### Change List
 
@@ -407,6 +407,8 @@ Lines are joined and broken to the width of the window less one column, at most 
 |-----|--------|
 | `J` / `{n}J` | Join lines with spaces |
 | `gJ` / `{n}gJ` | Join lines without adding spaces |
+
+As in Neovim, `J`, `gJ`, `:join` and Visual `J` remove the comment leader of a line joined to a comment, such as the `//` of the second line.
 
 ### Filters
 
@@ -643,12 +645,12 @@ View and edit recorded macros as readable key notation instead of re-recording.
 | `Enter` or `Ctrl+j` | Break the line, with autoindent |
 | `Tab` | Insert to the next tab stop (accepts or moves through the popup or a snippet first) |
 | `Insert` | Switch between Insert and Replace mode |
-| `Ctrl+w` | Delete the word before the cursor, stopping first where the insert started |
-| `Ctrl+u` | Delete to where the insert started on this line, or else to the indent |
+| `Ctrl+w` | Delete the word before the cursor, stopping first where the insert started, as a new undo step |
+| `Ctrl+u` | Delete to where the insert started on this line, or else to the indent, as a new undo step |
 | `Ctrl+t` | Increase indent of current line to the next multiple of the tab width |
 | `Ctrl+d` | Decrease indent of current line to the previous multiple of the tab width |
 | `Ctrl+a` | Insert previously inserted text |
-| `Ctrl+r {reg}` | Insert contents of register; `Ctrl+r` `Ctrl+r`, `Ctrl+o` or `Ctrl+p` `{reg}` put the text without typing it |
+| `Ctrl+r {reg}` | Insert contents of register, a carriage return in it as `Enter`; `Ctrl+r` `Ctrl+r`, `Ctrl+o` or `Ctrl+p` `{reg}` put the text without typing it |
 | `Ctrl+o` | Run one Normal or Visual mode command, then go on inserting (or replacing) where it left the cursor |
 | `Ctrl+v {key}` or `Ctrl+q {key}` | Insert the next key literally (e.g. `Ctrl+v` `Ctrl+y` inserts the `0x19` control character, `Ctrl+v` `Tab` a real tab) |
 | `Ctrl+v {code}` | Insert a character by its code: `065`, `x41`, `o101`, `u20ac`, `U0001f600` |
@@ -1264,7 +1266,7 @@ Any of these can be followed by `+n`, `-n`, `+` or `-`. Addresses are separated 
 
 A command that takes no range refuses one with an error and does nothing. `:w`, `:wq` and `:update` accept a range that covers the whole buffer; writing part of a buffer is not supported. A range that goes backwards, as in `:3,1d`, asks `Backwards range given, OK to swap (y/n)?` as Neovim does: `y` runs the command on the lines swapped round, `n`, `Esc` or `Ctrl+c` gives it up with the rest of the line, and other keys do nothing. A macro, `:normal` or a mapping answers with its next keys. Inside `:g` it is an error instead. A backwards range on its own goes to its second line without asking, and is an error when `|` follows it.
 
-`|` separates commands on one line, as in `:s/a/b/|d`. `:g`, `:v`, `:normal`, `:!`, `:r !` and the project replace and terminal rename commands take the rest of the line, `|` included. Write `\|` for a `|` in a file name.
+`|` separates commands on one line, as in `:s/a/b/|d`. `:g`, `:v`, `:normal`, `:!`, `:r !`, `:w !` and the project replace and terminal rename commands take the rest of the line, `|` included. Write `\|` for a `|` in a file name.
 
 ### Substitute
 
@@ -1308,12 +1310,15 @@ Each takes a range and, without one, works on the cursor line. Names can be cut 
 
 `Ctrl-S` uses the same format/save policy as `:w`. Explicit-path writes (`:w path` / `:w! path`) and autosave skip formatting. Formatting requires `format_on_save = true`; formatter failure still saves. Write-and-quit commands never request or wait for LSP formatting.
 
+`:w !{command}` (also `:write !`, `:w! !` and `:{range}w !`) sends the lines, with the line ends of the file, to a command that has the terminal as `:!` gives it: it can ask for a password, as in `:w !sudo tee %`, and what it prints stays on the screen until a key is typed. Enter, Space and `Ctrl+C` only go back to the editor; any other key is also taken as the next command. Nothing is saved, formatted or renamed, and the buffer stays as modified as it was. In the command `%` is the current file and `#` the alternate one, and `\%` and `\#` stay as they are; filename modifiers such as `%:p` are refused. A command that fails is reported with `shell returned {n}`. The space matters: `:w!sort` is not a command for the shell. `:w \!name` writes a file called `!name`.
+
 | Command | Action |
 |---------|--------|
 | `:w` / `:write` | Format if enabled, then save; refuse external disk changes |
 | `:w!` / `:write!` | Format if enabled, then overwrite external disk changes |
 | `:wa` / `:wall` | Format if enabled and save each modified named buffer |
 | `:up` / `:update` | Like `:w`, but only if the buffer is modified |
+| `:w !{command}` | Run a shell command with the buffer on its standard input, writing no file |
 | `:q` / `:quit` | Quit |
 | `:q!` / `:quit!` / `ZQ` | Force quit (discard changes) |
 | `:qa` / `:qall` | Quit all |

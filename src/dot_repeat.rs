@@ -298,6 +298,15 @@ impl DotRepeat {
         }
     }
 
+    /// `gi` is redone as `i`: drop the `g` from before the key just observed.
+    pub(crate) fn redo_without_prefix(&mut self) {
+        if !self.replaying
+            && let Some(prefix) = self.candidate.len().checked_sub(2)
+        {
+            self.candidate.remove(prefix);
+        }
+    }
+
     /// The keys ran an operator other than a yank.
     pub fn mark_operator(&mut self) {
         if !self.replaying {

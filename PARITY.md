@@ -14,9 +14,9 @@ the test suite enforces, so it cannot drift from what is actually verified.
   - 449 verified against real Neovim (v0.11.3) by the Vim oracle
   - 51 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **6620 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), join (20), motion-kind (56), range-swap (34), put-indent (14), comments (25), character-keys (39), cursor-keys (33), comment-object (27), automatic-marks (32), kept-column (42), jumps (71), read-only-register (22), register-play (34), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), clusters (138), side-scroll (36), indent (61), insert-entry (22), linewise-operators (67), marks (58), mark-adjust (89), motion-boundaries (190), numbers (41), open-line (20), playback (160), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), undo-line (52), undo-time (34), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), forced-motion (228), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137), fold-create (30), fold-open (63), fold-visual (14), fold-motion (74), fold-step (30), fold-paragraph (18), fold-scroll (37), fold-operator (65), fold-put (16), fold-selection (19), fold-insert (27), fold-edge (176), fold-column (69), fold-split (18), fold-edit-closed (61), fold-edit-open (61), fold-edit-nested (61), fold-command (31), fold-range (56), fold-do (11), file-format (57), mapping (108)
+- **6703 oracle cases**: dot-and-undo (62), replace-mode-keys (16), insert-keys (82), one-command (27), ex-ranges (110), filters (68), line-commands (415), join (53), motion-kind (56), range-swap (34), put-indent (14), comments (25), character-keys (39), cursor-keys (33), comment-object (27), automatic-marks (32), kept-column (42), jumps (77), read-only-register (22), register-play (34), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), clusters (138), side-scroll (36), indent (61), insert-entry (22), linewise-operators (67), marks (58), mark-adjust (89), motion-boundaries (190), numbers (41), open-line (20), playback (160), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), undo-line (52), undo-time (34), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), forced-motion (228), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137), fold-create (30), fold-open (63), fold-visual (14), fold-motion (74), fold-step (30), fold-paragraph (18), fold-scroll (37), fold-operator (65), fold-put (16), fold-selection (19), fold-insert (27), fold-edge (176), fold-column (69), fold-split (18), fold-edit-closed (61), fold-edit-open (61), fold-edit-nested (61), fold-command (31), fold-range (56), fold-do (11), file-format (57), mapping (111)
 - **0 tracked coverage gaps**
-- **401 of 692 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **401 of 693 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -564,7 +564,7 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>291 untracked rows</summary>
+<summary>292 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
@@ -770,6 +770,7 @@ rows may already be covered compositionally.)
 | `:w!` / `:write!` | Format if enabled, then overwrite external disk changes |
 | `:wa` / `:wall` | Format if enabled and save each modified named buffer |
 | `:up` / `:update` | Like `:w`, but only if the buffer is modified |
+| `:w !{command}` | Run a shell command with the buffer on its standard input, writing no file |
 | `:q` / `:quit` | Quit |
 | `:qa` / `:qall` | Quit all |
 | `:qa!` / `:qall!` | Force quit all |

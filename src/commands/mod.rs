@@ -1201,6 +1201,14 @@ fn trim_command(input: &str) -> &str {
     }
 }
 
+/// The file a write names. `\!` starts a name with `!`, which by itself would
+/// make it a shell command.
+fn written_path(args: Option<&str>) -> Option<PathBuf> {
+    let name = args.filter(|name| !name.is_empty())?;
+    let escaped = name.strip_prefix('\\').filter(|rest| rest.starts_with('!'));
+    Some(PathBuf::from(escaped.unwrap_or(name)))
+}
+
 pub fn parse_command(input: &str) -> Command {
     let input = trim_command(input);
 
@@ -1227,8 +1235,8 @@ pub fn parse_command(input: &str) -> Command {
 
     match cmd {
         // Write commands
-        "w" | "write" => Command::Write(args.filter(|s| !s.is_empty()).map(PathBuf::from)),
-        "w!" | "write!" => Command::ForceWrite(args.filter(|s| !s.is_empty()).map(PathBuf::from)),
+        "w" | "write" => Command::Write(written_path(args)),
+        "w!" | "write!" => Command::ForceWrite(written_path(args)),
         "wa" | "wall" => Command::WriteAll,
 
         // Quit commands
@@ -1244,7 +1252,7 @@ pub fn parse_command(input: &str) -> Command {
         "xa" => Command::WriteQuitAllIfModified,
         // :up[date], with every abbreviation Vim accepts
         name if name.len() >= 2 && "update".starts_with(name) => {
-            Command::Update(args.filter(|s| !s.is_empty()).map(PathBuf::from))
+            Command::Update(written_path(args))
         }
         "pw" | "pwd" => Command::Pwd,
 

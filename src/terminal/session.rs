@@ -5,13 +5,17 @@ use super::Terminal;
 use crossterm::{
     cursor,
     event::{
-        self, DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
-        PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind,
+        KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+        PushKeyboardEnhancementFlags,
     },
     execute, terminal,
 };
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Duration;
+
+const CONTINUE_PROMPT: &[u8] = b"\r\nPress ENTER or type command to continue";
 
 /// What came of a request to suspend the editor
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +90,36 @@ impl Terminal {
         // is worse than a stray escape code.
         let cooked = self.set_raw_mode(false);
         mouse.and(written).and(cooked)
+    }
+
+    /// Leave what a command printed on the screen until a key is typed. Enter,
+    /// Space and Ctrl+C only end the wait, as in Vim; any other key is also
+    /// the next one the editor gets.
+    pub(super) fn wait_for_key(&mut self) -> anyhow::Result<()> {
+        self.set_raw_mode(true)?;
+        self.stdout.write_all(CONTINUE_PROMPT)?;
+        self.stdout.flush()?;
+        while !shutdown_signal_pending() {
+            if !self.poll_key(Duration::from_millis(250))? {
+                continue;
+            }
+            let event = self.next_event()?;
+            let Event::Key(key) = &event else { continue };
+            if key.kind == KeyEventKind::Release {
+                continue;
+            }
+            let only_ends_the_wait = matches!(
+                (key.modifiers, key.code),
+                (_, KeyCode::Enter)
+                    | (KeyModifiers::NONE, KeyCode::Char(' '))
+                    | (KeyModifiers::CONTROL, KeyCode::Char('c'))
+            );
+            if !only_ends_the_wait {
+                self.typed_ahead.borrow_mut().push_front(event);
+            }
+            break;
+        }
+        Ok(())
     }
 
     /// After SIGHUP the terminal is gone: nothing is written to it on exit.

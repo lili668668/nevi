@@ -87,6 +87,7 @@ impl Editor {
             self.fail_command();
             return;
         }
+        self.dot_repeat.mark_operator();
 
         let start_col = self.cursor.col;
         let line = self.cursor.line;

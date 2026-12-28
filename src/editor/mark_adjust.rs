@@ -689,18 +689,20 @@ impl Editor {
         self.jump_list.follow(path.as_deref(), adjustments);
 
         if let Some(replaced) = &mut self.replaced_previous_context {
-            let (mut line, mut col) = replaced
-                .as_ref()
-                .map_or((0, 0), |(_, line, col)| (*line, *col));
+            let (mut line, mut col) = replaced.unwrap_or((0, 0));
             if follow(adjustments, &mut line, &mut col) {
                 self.replaced_previous_context = None;
-            } else if let Some((_, replaced_line, replaced_col)) = replaced {
-                (*replaced_line, *replaced_col) = (line, col);
+            } else if let Some(replaced) = replaced {
+                *replaced = (line, col);
             }
         }
 
-        if let Some((jump_path, line, col)) = &mut self.previous_jump_position
-            && *jump_path == path
+        let shown = self
+            .panes
+            .get(self.active_pane)
+            .is_none_or(|pane| pane.buffer_idx == self.current_buffer_idx);
+        if shown
+            && let Some((line, col)) = &mut self.previous_jump_position
             && follow(adjustments, line, col)
         {
             self.previous_jump_position = None;

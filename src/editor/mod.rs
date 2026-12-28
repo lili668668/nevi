@@ -81,6 +81,7 @@ mod visual_repeat;
 mod visual_replace;
 mod visual_select;
 mod workspace_edit;
+mod write_to_shell;
 
 pub use buffer::{Buffer, BufferEdit, regular_file_metadata};
 pub use cursor::{Cursor, DesiredCol};
@@ -292,6 +293,9 @@ pub struct Pane {
     pub size_weight: u16,
     /// Identity that survives reordering, for `Ctrl-w p`.
     pub id: u64,
+    /// This window's `''`, while another window is the active one.
+    previous_jump_position: Option<(usize, usize)>,
+    previous_jump_deleted: bool,
 }
 
 impl Pane {
@@ -307,6 +311,8 @@ impl Pane {
             half_page_scroll_rows: None,
             rect: Rect::default(),
             size_weight: 1,
+            previous_jump_position: None,
+            previous_jump_deleted: false,
         }
     }
 }
@@ -1089,7 +1095,7 @@ pub struct Editor {
     /// Action to execute when leader timeout expires
     pub leader_pending_action: Option<LeaderAction>,
     /// Pending external command to run (handled by main loop)
-    pub pending_external_command: Option<String>,
+    pub pending_external_commands: std::collections::VecDeque<crate::shell::ExternalCommand>,
     /// Ctrl-Z or `:suspend` asked the main loop to suspend the process
     pub pending_suspend: bool,
     /// Fuzzy finder state
@@ -1241,8 +1247,12 @@ pub struct Editor {
     /// `CTRL-R CTRL-O` or `CTRL-R CTRL-P` is waiting for its register; true
     /// to fix the indent.
     pub(crate) insert_register_put: Option<bool>,
+    /// The register waited for was asked for with `CTRL-R CTRL-R`.
+    pub(crate) insert_register_literal: bool,
     /// `CTRL-G` is waiting for its second key.
     pub(crate) pending_insert_ctrl_g: bool,
+    /// An insert mapping of the user's gave the key being typed.
+    pub(crate) insert_key_remapped: bool,
     /// Expression register input is active after `"=` or `<C-r>=`.
     pub pending_expression_register: Option<ExpressionRegisterTarget>,
     /// Expression being typed for the expression register.
@@ -1251,12 +1261,12 @@ pub struct Editor {
     expression_register_value: Option<String>,
     /// Insert mode temporarily handed control to one normal-mode command after `<C-o>`.
     pub insert_restart: Option<InsertRestart>,
-    /// Previous jump position for `''` command (path, line, col)
-    /// This is the position from which the last jump was made
-    pub previous_jump_position: Option<(Option<std::path::PathBuf>, usize, usize)>,
+    /// The active window's `''` (line, col): where its last jump was made
+    /// from.
+    pub previous_jump_position: Option<(usize, usize)>,
     /// What `previous_jump_position` held before the jump of the command now
     /// running.
-    replaced_previous_context: Option<Option<(Option<std::path::PathBuf>, usize, usize)>>,
+    replaced_previous_context: Option<Option<(usize, usize)>>,
     /// The line of `previous_jump_position` was deleted, so `''` fails.
     previous_jump_deleted: bool,
     /// Language-specific configuration (formatters, tab_width overrides)
@@ -1788,7 +1798,7 @@ impl Editor {
             explorer_key_sequence: None,
             leader_sequence_start: None,
             leader_pending_action: None,
-            pending_external_command: None,
+            pending_external_commands: Default::default(),
             pending_suspend: false,
             finder,
             lsp_status: None,
@@ -1862,7 +1872,9 @@ impl Editor {
             pending_insert_literal: false,
             insert_literal_key: LiteralKey::default(),
             insert_register_put: None,
+            insert_register_literal: false,
             pending_insert_ctrl_g: false,
+            insert_key_remapped: false,
             pending_expression_register: None,
             expression_register_input: String::new(),
             expression_register_value: None,
@@ -2357,6 +2369,7 @@ impl Editor {
         self.viewport_offset = 0;
         self.h_offset = 0;
         self.reset_current_undo_stack();
+        self.reset_previous_context();
 
         if self.active_pane < self.panes.len() {
             self.panes[self.active_pane].cursor = self.cursor;
@@ -3578,6 +3591,10 @@ impl Editor {
         }
     }
 
+    pub(crate) fn alternate_file_path(&self) -> Option<&std::path::PathBuf> {
+        self.alternate_file_path.as_ref()
+    }
+
     fn remember_current_file_as_alternate(&mut self) {
         self.alternate_file_path = self.buffers[self.current_buffer_idx].path.clone();
     }
@@ -3598,6 +3615,7 @@ impl Editor {
         match open_idx {
             Some(idx) if idx != self.current_buffer_idx => {
                 self.switch_to_buffer(idx);
+                self.reset_previous_context();
             }
             Some(_) => {
                 self.set_status("No alternate file");
@@ -3650,6 +3668,8 @@ impl Editor {
             self.panes[self.active_pane].viewport_offset = self.viewport_offset;
             self.panes[self.active_pane].h_offset = self.h_offset;
             self.panes[self.active_pane].buffer_idx = self.current_buffer_idx;
+            self.panes[self.active_pane].previous_jump_position = self.previous_jump_position;
+            self.panes[self.active_pane].previous_jump_deleted = self.previous_jump_deleted;
         }
     }
 
@@ -3670,6 +3690,9 @@ impl Editor {
             self.viewport_offset = self.panes[self.active_pane].viewport_offset;
             self.h_offset = self.panes[self.active_pane].h_offset;
             self.current_buffer_idx = self.panes[self.active_pane].buffer_idx;
+            self.previous_jump_position = self.panes[self.active_pane].previous_jump_position;
+            self.previous_jump_deleted = self.panes[self.active_pane].previous_jump_deleted;
+            self.replaced_previous_context = None;
             self.load_current_undo_stack();
             // Re-parse syntax for the buffer
             self.sync_syntax_to_current_buffer();
@@ -3694,6 +3717,7 @@ impl Editor {
         file_path: Option<std::path::PathBuf>,
         layout: SplitLayout,
     ) -> anyhow::Result<()> {
+        let names_file = file_path.is_some();
         // Determine which buffer the new pane shows
         let new_buffer_idx = if let Some(path) = file_path {
             if let Some(existing_idx) = self.buffer_index_for_path(&path) {
@@ -3709,6 +3733,9 @@ impl Editor {
             self.current_buffer_idx
         };
         self.split_pane_showing(new_buffer_idx, layout);
+        if names_file {
+            self.reset_previous_context();
+        }
         Ok(())
     }
 
@@ -3725,7 +3752,10 @@ impl Editor {
         self.split_layout = layout;
 
         // Create new pane
-        let new_pane = Pane::new(new_buffer_idx);
+        let shows_another = new_buffer_idx != self.current_buffer_idx;
+        let mut new_pane = Pane::new(new_buffer_idx);
+        new_pane.previous_jump_position = self.previous_jump_position;
+        new_pane.previous_jump_deleted = self.previous_jump_deleted;
         if let Some(pane) = self.panes.get(self.active_pane) {
             self.buffers[new_buffer_idx]
                 .folds
@@ -3741,6 +3771,9 @@ impl Editor {
         let new_pane_idx = self.panes.len() - 1;
         self.active_pane = new_pane_idx;
         self.load_pane_state();
+        if shows_another {
+            self.reset_previous_context();
+        }
 
         self.set_status(format!(
             "Pane {}/{}",
@@ -4209,11 +4242,15 @@ impl Editor {
         // Check if file is already open in an existing buffer
         if let Some(existing_idx) = self.buffer_index_for_path(&path) {
             // File already open, switch to that buffer
-            if existing_idx != self.current_buffer_idx {
+            let shows_another = existing_idx != self.current_buffer_idx;
+            if shows_another {
                 self.remember_current_file_as_alternate();
             }
             self.save_pane_state();
             self.current_buffer_idx = existing_idx;
+            if shows_another {
+                self.reset_previous_context();
+            }
             self.load_current_undo_stack();
             self.cursor = Cursor::default();
             self.viewport_offset = 0;
@@ -4253,6 +4290,7 @@ impl Editor {
             self.buffers[self.current_buffer_idx] = new_buffer;
             self.reset_current_undo_stack();
             // Update active pane's buffer_idx (it's already pointing to current_buffer_idx)
+            self.reset_previous_context_after_jumps();
         } else {
             self.remember_current_file_as_alternate();
             self.save_pane_state();
@@ -4264,6 +4302,7 @@ impl Editor {
             if self.active_pane < self.panes.len() {
                 self.panes[self.active_pane].buffer_idx = self.current_buffer_idx;
             }
+            self.reset_previous_context();
         }
 
         self.cursor = Cursor::default();
@@ -4317,6 +4356,8 @@ impl Editor {
                 pane.cursor = Cursor::default();
                 pane.viewport_offset = 0;
                 pane.h_offset = 0;
+                pane.previous_jump_position = Some((0, 0));
+                pane.previous_jump_deleted = false;
             }
         } else {
             // The closed file becomes the alternate, as in Vim, so Ctrl-^
@@ -4338,6 +4379,8 @@ impl Editor {
                     pane.cursor = Cursor::default();
                     pane.viewport_offset = 0;
                     pane.h_offset = 0;
+                    pane.previous_jump_position = Some((0, 0));
+                    pane.previous_jump_deleted = false;
                 } else if pane.buffer_idx > removed_idx {
                     pane.buffer_idx -= 1;
                 }
@@ -5963,7 +6006,7 @@ impl Editor {
                 self.set_status(format!("={}", expression));
             }
             ExpressionRegisterTarget::Insert => {
-                let typed = Typed::Register(result);
+                let typed = self.register_typed(result);
                 self.type_in_insert(typed.clone());
                 self.dot_repeat.record_register(vec![typed]);
                 self.clear_status();
@@ -6800,6 +6843,7 @@ impl Editor {
             self.cursor = Cursor::default();
             self.viewport_offset = 0;
             self.h_offset = 0;
+            self.reset_previous_context();
             self.reset_current_undo_stack();
             self.parse_current_buffer();
             self.set_status("File reloaded");
@@ -9639,9 +9683,11 @@ impl Editor {
             return true;
         }
 
+        let left = (self.cursor.line, self.cursor.col);
         self.remember_current_file_as_alternate();
         self.save_pane_state();
         self.current_buffer_idx = idx;
+        self.set_previous_context(left.0, left.1);
         self.load_current_undo_stack();
         if self.active_pane < self.panes.len() {
             self.panes[self.active_pane].buffer_idx = idx;
@@ -11432,6 +11478,8 @@ six
             rect: _,
             size_weight: _,
             id: _,
+            previous_jump_position,
+            previous_jump_deleted,
         } = pane;
 
         // Editor-mirrored fields must match the Editor's copies after load.
@@ -11440,6 +11488,8 @@ six
         assert_eq!(*desired_col, editor.desired_col);
         assert_eq!(*viewport_offset, editor.viewport_offset);
         assert_eq!(*h_offset, editor.h_offset);
+        assert_eq!(*previous_jump_position, editor.previous_jump_position);
+        assert_eq!(*previous_jump_deleted, editor.previous_jump_deleted);
         // Pane-local by design (counted Ctrl-d/Ctrl-u distance, layout).
         let _ = half_page_scroll_rows;
     }

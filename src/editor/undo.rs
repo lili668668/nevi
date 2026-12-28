@@ -297,6 +297,12 @@ impl UndoStack {
         self.finish_undo_group();
     }
 
+    /// Vim's `u_sync(TRUE)`: end the step being made, inside a compound group
+    /// too, whose depth stays for what follows.
+    pub(crate) fn sync_step(&mut self) {
+        self.finish_undo_group();
+    }
+
     /// Start a compound undo group that nested edit commands cannot split.
     pub fn begin_compound_group(&mut self, cursor_line: usize, cursor_col: usize) {
         if self.compound_group_depth == 0 {

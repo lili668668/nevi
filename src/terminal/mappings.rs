@@ -38,6 +38,7 @@ pub(super) fn insert_mode_key(editor: &mut Editor, key: KeyEvent) -> KeyEvent {
         return key;
     }
     let mapped = editor.keymap.remap_insert(key);
+    editor.insert_key_remapped = mapped != key;
     if mapped != key {
         editor.dot_repeat.replace_last_key(&[mapped]);
     }

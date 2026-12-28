@@ -1,5 +1,6 @@
-//! `gq` and `gw` where the oracle cannot go: file types, `\r\n` endings, a
-//! missing final newline, narrow panes, 'noautoindent' and read-only buffers.
+//! `gq`, `gw` and joins of comments where the oracle cannot go: file types,
+//! `\r\n` endings, a missing final newline, narrow panes, 'noautoindent' and
+//! read-only buffers.
 //! The 'noautoindent' contents are what Neovim writes for the same text.
 
 use super::handle_key;
@@ -41,6 +42,26 @@ fn comments_of_the_file_type_are_reflowed_as_comments() {
         editor.buffer_mut().path = Some(path.into());
         editor.syntax.set_language_from_path(Path::new(path));
         feed(&mut editor, "gqG");
+        assert_eq!(editor.buffer().content(), expected, "{path}: {text:?}");
+    }
+}
+
+#[test]
+fn a_join_takes_off_the_comment_leaders_of_the_file_type() {
+    let cases = [
+        ("a.lua", "-- aa\n-- bb\n", "-- aa bb\n"),
+        ("a.sql", "  -- aa\n  -- bb\n", "  -- aa bb\n"),
+        ("a.rs", "/// aa\n/// bb\n", "/// aa bb\n"),
+        ("a.rs", "//! aa\n//! bb\n", "//! aa bb\n"),
+        ("a.py", "# aa\n# bb\n", "# aa bb\n"),
+        ("a.clj", "; aa\n; bb\n", "; aa bb\n"),
+        ("a.c", "int x; // aa\n// bb\n", "int x; // aa bb\n"),
+    ];
+    for (path, text, expected) in cases {
+        let mut editor = editor_with(text);
+        editor.buffer_mut().path = Some(path.into());
+        editor.syntax.set_language_from_path(Path::new(path));
+        feed(&mut editor, "J");
         assert_eq!(editor.buffer().content(), expected, "{path}: {text:?}");
     }
 }

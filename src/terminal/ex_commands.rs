@@ -177,6 +177,11 @@ fn run_command(
             execute_command(editor, Command::Shell(shell));
             Ok(())
         }
+        ExCommand::WriteToShell(shell) => {
+            close_group(editor, run);
+            let lines = (!range.is_empty()).then(|| editor.cover_folds_in_range(resolved));
+            editor.write_to_shell(lines, &shell)
+        }
         command => {
             run.follow_cursor = true;
             open_group(editor, run);
@@ -335,7 +340,7 @@ fn run_on_lines(
             let lines = lines_of(editor, resolved)?;
             filter(editor, lines, &shell)?;
         }
-        ExCommand::Goto | ExCommand::Other(_) => {}
+        ExCommand::Goto | ExCommand::Other(_) | ExCommand::WriteToShell(_) => {}
     }
     Ok(())
 }
@@ -453,15 +458,6 @@ fn run_shell(editor: &mut Editor, shell: &str, input: String) -> Option<shell_fi
     }
 }
 
-fn report_exit_status(editor: &mut Editor, status: std::process::ExitStatus) {
-    if !status.success() {
-        match status.code() {
-            Some(code) => editor.set_status(format!("shell returned {code}")),
-            None => editor.set_status("shell command was killed"),
-        }
-    }
-}
-
 /// `:{range}!cmd`
 fn filter(editor: &mut Editor, lines: Lines, shell: &str) -> Result<(), ExError> {
     if shell.is_empty() {
@@ -470,7 +466,7 @@ fn filter(editor: &mut Editor, lines: Lines, shell: &str) -> Result<(), ExError>
     let input = editor.filter_input(lines);
     if let Some(output) = run_shell(editor, shell, input) {
         editor.filter_ex_lines(lines, output.lines);
-        report_exit_status(editor, output.status);
+        editor.report_exit_status(output.status);
     }
     Ok(())
 }
@@ -484,7 +480,7 @@ fn read(editor: &mut Editor, below: usize, source: ReadSource) -> Result<(), ExE
             }
             if let Some(output) = run_shell(editor, &shell, String::new()) {
                 editor.read_ex_lines(below, output.lines, true);
-                report_exit_status(editor, output.status);
+                editor.report_exit_status(output.status);
             }
         }
         ReadSource::File(name) => {

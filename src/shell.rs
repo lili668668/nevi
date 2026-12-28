@@ -4,7 +4,75 @@
 //! like Git for Windows put one on `PATH`, so there `SHELL` is used when it
 //! names a program that can be found, and PowerShell otherwise.
 
-use std::process::Command;
+use std::io::{self, Write};
+use std::process::{Command, ExitStatus, Stdio};
+
+/// A command line that gets the terminal, with what to write to its standard
+/// input when that is not the terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalCommand {
+    pub command_line: String,
+    pub input: Option<String>,
+}
+
+impl ExternalCommand {
+    /// Run it to its end. Ctrl+C meanwhile is the command's alone, as in Vim.
+    pub(crate) fn run(&self) -> io::Result<ExitStatus> {
+        let mut command = command_for(&self.command_line);
+        if self.input.is_some() {
+            command.stdin(Stdio::piped());
+        }
+        let _ignored = IgnoredInterrupt::for_command(&mut command);
+        let mut child = command.spawn()?;
+        if let (Some(input), Some(mut stdin)) = (self.input.clone(), child.stdin.take()) {
+            // A command need not read it all, as with `head`.
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(input.as_bytes());
+            });
+        }
+        child.wait()
+    }
+}
+
+/// Keeps SIGINT from ending the editor while it lives.
+#[cfg(unix)]
+struct IgnoredInterrupt(libc::sighandler_t);
+
+#[cfg(unix)]
+impl IgnoredInterrupt {
+    fn for_command(command: &mut Command) -> Self {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `signal` is async-signal-safe and takes no pointers, both
+        // here and between `fork` and `exec`.
+        unsafe {
+            command.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            });
+            Self(libc::signal(libc::SIGINT, libc::SIG_IGN))
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for IgnoredInterrupt {
+    fn drop(&mut self) {
+        // SAFETY: restores the handler `signal` returned.
+        unsafe {
+            libc::signal(libc::SIGINT, self.0);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+struct IgnoredInterrupt;
+
+#[cfg(not(unix))]
+impl IgnoredInterrupt {
+    fn for_command(_command: &mut Command) -> Self {
+        IgnoredInterrupt
+    }
+}
 
 #[cfg(windows)]
 pub use windows::{Shell, ShellKind, user_shell};

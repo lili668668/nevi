@@ -539,7 +539,7 @@ pub enum KeyAction {
     /// Reselect last visual selection (gv)
     ReselectVisual,
     /// Go to last insert position and enter insert mode (gi)
-    GotoLastInsert,
+    GotoLastInsert(usize),
     /// Start recording a macro to register (q{a-z})
     StartRecordMacro(char),
     /// Stop recording a macro (q while recording)
@@ -1902,7 +1902,7 @@ impl InputState {
             // gi - go to last insert position and enter insert mode
             ('g', KeyModifiers::NONE, KeyCode::Char('i')) => {
                 self.reset();
-                KeyAction::GotoLastInsert
+                KeyAction::GotoLastInsert(count)
             }
             // ge - move to end of previous word
             ('g', KeyModifiers::NONE, KeyCode::Char('e')) => {
@@ -3075,7 +3075,7 @@ mod tests {
             other => panic!("expected ChangeListNewer, got {:?}", other),
         }
         match run(&[key('g'), key('i')]) {
-            KeyAction::GotoLastInsert => {}
+            KeyAction::GotoLastInsert(_) => {}
             other => panic!("expected GotoLastInsert, got {:?}", other),
         }
     }

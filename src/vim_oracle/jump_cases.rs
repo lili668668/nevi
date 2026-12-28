@@ -216,4 +216,34 @@ pub(super) const JUMP_CASES: &[OracleCase] = &[
         "g, with a count past the newest change stops there",
         "Aa<Esc>jAb<Esc>jAc<Esc>jAd<Esc>9g;9g,x",
     ),
+    OracleCase {
+        name: "a new window takes the previous context with it",
+        initial_text: "l1\n  l2\n  l3\n  l4\nl5\nl6\n",
+        keys: "3G5G<C-w>s''x",
+    },
+    OracleCase {
+        name: "moving in a new window leaves the previous context of the old one",
+        initial_text: "l1\n  l2\n  l3\n  l4\nl5\nl6\n",
+        keys: "3G5G<C-w>s2G<C-w>w''x",
+    },
+    OracleCase {
+        name: "each window goes back to its own previous context",
+        initial_text: "l1\n  l2\n  l3\n  l4\nl5\nl6\n",
+        keys: "3G<C-w>s3G5G<C-w>w6G<C-w>w''x",
+    },
+    OracleCase {
+        name: "the previous context of a window left behind does not follow deleted lines",
+        initial_text: "l1\n  l2\n  l3\n  l4\nl5\nl6\n",
+        keys: "5G6G<C-w>sgg3Gdj<C-w>w''x",
+    },
+    OracleCase {
+        name: "a previous context below the last line fails",
+        initial_text: "l1\n  l2\n  l3\n  l4\nl5\nl6\n",
+        keys: "5G6G<C-w>sgg2GdG<C-w>wd''",
+    },
+    OracleCase {
+        name: "the previous context of the active window follows inserted lines",
+        initial_text: "l1\n  l2\n  l3\n  l4\nl5\nl6\n",
+        keys: "3G5G<C-w>sggOzz<Esc><C-w>w''x",
+    },
 ];

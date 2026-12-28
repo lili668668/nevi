@@ -198,24 +198,23 @@ impl Editor {
 
     /// `:j` and `:j!`
     pub(crate) fn join_ex_lines(&mut self, lines: Lines, spaces: bool) {
-        self.join_ex_lines_as_j(lines, spaces);
+        let join = match spaces {
+            true => Self::join_lines_count,
+            false => Self::join_lines_no_space_count,
+        };
+        self.join_ex_lines_as_j(lines, join);
         self.cursor_to_first_non_blank(lines.0);
     }
 
     /// Join the lines, leaving the cursor where `J` does.
-    pub(crate) fn join_ex_lines_as_j(&mut self, (first, last): Lines, spaces: bool) {
+    pub(crate) fn join_ex_lines_as_j(&mut self, (first, last): Lines, join: fn(&mut Self, usize)) {
         if self.reject_read_only_edit() {
             return;
         }
         self.cursor.line = first;
         self.clamp_cursor();
         self.anchor_ex_change(first, self.cursor.col);
-        let count = last - first + 1;
-        if spaces {
-            self.join_lines_count(count);
-        } else {
-            self.join_lines_no_space_count(count);
-        }
+        join(self, last - first + 1);
     }
 
     /// `:>` and `:<`, `levels` shiftwidths.

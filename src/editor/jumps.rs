@@ -260,9 +260,6 @@ impl ChangeList {
     }
 }
 
-/// A position `''` can go back to.
-type PreviousContext = (Option<std::path::PathBuf>, usize, usize);
-
 /// Where `''` is in a buffer before any jump. Neovim starts it on the first
 /// non-blank of line 1 of the text it loaded, and from then on moves and
 /// deletes it like any other mark.
@@ -321,9 +318,7 @@ impl Editor {
     /// that only count as a jump once they have moved the cursor.
     pub(super) fn record_jump_at(&mut self, line: usize, col: usize) {
         let path = self.buffer().path.clone();
-        let replaced = self
-            .previous_jump_position
-            .replace((path.clone(), line, col));
+        let replaced = self.previous_jump_position.replace((line, col));
         let was_deleted = std::mem::take(&mut self.previous_jump_deleted)
             || matches!(self.buffer().loaded_context, LoadedContext::Deleted);
         self.replaced_previous_context = (replaced.is_some() || !was_deleted).then_some(replaced);
@@ -352,25 +347,46 @@ impl Editor {
         let Some(replaced) = self.replaced_previous_context.take() else {
             return;
         };
-        let here: PreviousContext = (
-            self.buffer().path.clone(),
-            self.cursor.line,
-            self.cursor.col,
-        );
+        let here = (self.cursor.line, self.cursor.col);
         let deleted = self.previous_jump_position.is_none() && self.previous_jump_deleted;
-        if deleted || self.previous_jump_position.as_ref() == Some(&here) {
+        if deleted || self.previous_jump_position == Some(here) {
             self.previous_jump_position = replaced;
             self.previous_jump_deleted = false;
         }
     }
 
-    /// Where `''` leads in this buffer, where the loaded text put it until
-    /// there has been a jump.
+    /// Where `''` leads in this window, where the loaded text put it until
+    /// there has been a jump. Vim keeps it as a position without a file, and
+    /// one below the last line of the text shown now fails.
     pub(super) fn previous_context(&self) -> Option<(usize, usize)> {
-        match &self.previous_jump_position {
-            Some((path, line, col)) => (*path == self.buffer().path).then_some((*line, *col)),
+        let position = match self.previous_jump_position {
+            Some(position) => Some(position),
             None if self.previous_jump_deleted => None,
             None => self.loaded_context(),
+        };
+        position.filter(|(line, _)| *line < self.buffer().addressable_line_count())
+    }
+
+    /// Put `''` of a window that came to show another buffer at `line` and
+    /// `col` of that buffer.
+    pub(super) fn set_previous_context(&mut self, line: usize, col: usize) {
+        self.previous_jump_position = Some((line, col));
+        self.previous_jump_deleted = false;
+        self.replaced_previous_context = None;
+    }
+
+    /// Editing a file puts `''` on its first line. Only `:bnext`, `:buffer`
+    /// and the like keep the position that was left.
+    pub(crate) fn reset_previous_context(&mut self) {
+        self.set_previous_context(0, 0);
+    }
+
+    /// The same for a text that takes the place of an empty buffer. Until
+    /// there has been a jump, as at startup, `''` stays where the loaded text
+    /// puts it.
+    pub(super) fn reset_previous_context_after_jumps(&mut self) {
+        if self.previous_jump_position.is_some() || self.previous_jump_deleted {
+            self.reset_previous_context();
         }
     }
 
@@ -382,14 +398,13 @@ impl Editor {
         let leaving_end = self.jump_list.is_at_end();
         let Some(location) = self
             .jump_list
-            .go_back_steps(path.clone(), line, col, count.max(1))
+            .go_back_steps(path, line, col, count.max(1))
             .cloned()
         else {
             return false;
         };
         if leaving_end {
-            self.replaced_previous_context =
-                Some(self.previous_jump_position.replace((path, line, col)));
+            self.replaced_previous_context = Some(self.previous_jump_position.replace((line, col)));
         }
         self.jump_to_list_location(location)
     }
@@ -430,26 +445,12 @@ impl Editor {
 
     /// Going to `''` is a jump itself, so doing it again comes back.
     fn jump_to_previous_position(&mut self, exact: bool) -> bool {
-        let target = match &self.previous_jump_position {
-            Some(target) => Some(target.clone()),
-            None if self.previous_jump_deleted => None,
-            None => self
-                .loaded_context()
-                .map(|(line, col)| (self.buffer().path.clone(), line, col)),
-        };
-        let Some((path, line, col)) = target else {
+        let Some((line, col)) = self.previous_context() else {
             self.fail_command();
             return false;
         };
         self.note_linewise(!exact);
         self.record_jump();
-        if path != self.buffer().path {
-            if let Some(path) = path {
-                if self.open_file(path).is_err() {
-                    return false;
-                }
-            }
-        }
         self.cursor.line = line;
         self.cursor.col = if exact {
             col

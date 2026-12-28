@@ -340,3 +340,150 @@ fn completion_and_history_work_after_a_range() {
 
     assert_eq!(editor.command_line.input, "2,3d");
 }
+
+/// What the queued `:w !cmd` would give its command, oldest first.
+fn queued(editor: &mut Editor) -> Vec<(String, String)> {
+    editor
+        .pending_external_commands
+        .drain(..)
+        .map(|command| (command.command_line, command.input.expect("has input")))
+        .collect()
+}
+
+#[test]
+fn write_to_a_command_queues_the_lines_and_writes_no_file() {
+    let scratch = Scratch::new("write_shell");
+    let path = scratch.file("a.txt", "pear\napple\nfig\n");
+    let mut editor = editor_on(&path);
+    feed(&mut editor, "jdd");
+
+    for line in [
+        ":w !sort",
+        ":w  !sort",
+        ":write !sort",
+        ":w! !sort",
+        ":w!!sort",
+    ] {
+        feed(&mut editor, &format!("{line}<CR>"));
+        assert_eq!(
+            queued(&mut editor),
+            [("sort".to_string(), "pear\nfig\n".to_string())],
+            "{line}"
+        );
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "pear\napple\nfig\n"
+    );
+    assert_eq!(std::fs::read_dir(&scratch.0).unwrap().count(), 1);
+    assert!(editor.has_unsaved_changes());
+    assert_eq!(editor.buffer().path.as_deref(), Some(path.as_path()));
+    assert_eq!(
+        (editor.cursor.line, content(&editor)),
+        (1, "pear\nfig\n".into())
+    );
+}
+
+#[test]
+fn write_to_a_command_takes_a_range_and_keeps_the_bar() {
+    let mut editor = editor_with("one\ntwo\nthree\n");
+    let sent = |command: &str, input: &str| [(command.to_string(), input.to_string())];
+
+    feed(&mut editor, ":2,3w !cat | wc<CR>");
+    assert_eq!(queued(&mut editor), sent("cat | wc", "two\nthree\n"));
+    feed(&mut editor, "jVj:w !cat<CR>");
+    assert_eq!(queued(&mut editor), sent("cat", "two\nthree\n"));
+    feed(&mut editor, ":3,2w !cat<CR>y");
+    assert_eq!(queued(&mut editor), sent("cat", "two\nthree\n"));
+    feed(&mut editor, ":9w !cat<CR>");
+    assert_eq!(queued(&mut editor), []);
+    assert_eq!(status(&editor), "E16: Invalid range");
+    feed(&mut editor, ":w !<CR>");
+    assert_eq!(queued(&mut editor), []);
+}
+
+#[test]
+fn write_to_a_command_runs_once_for_each_line_of_a_global() {
+    let mut editor = editor_with("one\ntwo\nthree\n");
+
+    feed(&mut editor, ":g/o/.w !cat<CR>");
+
+    let inputs: Vec<String> = queued(&mut editor).into_iter().map(|sent| sent.1).collect();
+    assert_eq!(inputs, ["one\n", "two\n"]);
+}
+
+#[test]
+fn write_to_a_command_sends_the_line_ends_of_the_file() {
+    let scratch = Scratch::new("write_shell_dos");
+    let path = scratch.file("dos.txt", "one\r\ntwo\r\n");
+    let mut editor = editor_on(&path);
+
+    feed(&mut editor, ":w !cat<CR>:2w !cat<CR>");
+
+    let inputs: Vec<String> = queued(&mut editor).into_iter().map(|sent| sent.1).collect();
+    assert_eq!(inputs, ["one\r\ntwo\r\n", "two\r\n"]);
+}
+
+#[test]
+fn write_to_a_command_names_the_current_and_the_alternate_file() {
+    let scratch = Scratch::new("write_shell_names");
+    let first = scratch.file("first.txt", "a\n");
+    let second = scratch.file("second.txt", "b\n");
+    let mut editor = editor_on(&second);
+
+    feed(&mut editor, ":w !echo #<CR>");
+    assert!(status(&editor).starts_with("E194"), "{}", status(&editor));
+    editor.open_file(first.clone()).unwrap();
+    feed(&mut editor, r":w !tee % # \% \# %:p<CR>");
+    assert_eq!(status(&editor), "Filename modifiers are not supported");
+    feed(&mut editor, r":w !tee % # \% \#<CR>");
+
+    let commands: Vec<String> = queued(&mut editor).into_iter().map(|sent| sent.0).collect();
+    assert_eq!(
+        commands,
+        [format!("tee {} {} % #", first.display(), second.display())]
+    );
+
+    let mut unnamed = editor_with("a\n");
+    feed(&mut unnamed, ":w !tee %<CR>");
+    assert!(status(&unnamed).starts_with("E499"), "{}", status(&unnamed));
+    assert_eq!(queued(&mut unnamed), []);
+}
+
+#[test]
+fn an_escaped_bang_starts_a_file_name() {
+    let scratch = Scratch::new("write_bang_name");
+    let target = scratch.0.join("!name");
+    let mut editor = editor_with("a\n");
+
+    let parsed = crate::commands::parse_command(r"w \!name");
+    assert!(matches!(
+        parsed,
+        crate::commands::Command::Write(Some(path)) if path == Path::new("!name")
+    ));
+    feed(&mut editor, &format!(":w {}<CR>", target.display()));
+
+    assert!(editor.pending_external_commands.is_empty());
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "a\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_given_lines_gets_them_and_need_not_read_them() {
+    let scratch = Scratch::new("write_shell_run");
+    let out = scratch.0.join("out");
+    let run = |command_line: String, input: String| {
+        crate::shell::ExternalCommand {
+            command_line,
+            input: Some(input),
+        }
+        .run()
+        .unwrap()
+    };
+
+    assert!(run(format!("cat > '{}'", out.display()), "a\nb\n".into()).success());
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "a\nb\n");
+    assert!(run("true".into(), "line\n".repeat(1_000_000)).success());
+    assert_eq!(run("exit 3".into(), String::new()).code(), Some(3));
+}

@@ -1688,32 +1688,25 @@ impl Terminal {
 
     /// Run an external process (like lazygit) suspending the editor
     /// The terminal is restored before running and re-initialized after
-    pub fn run_external_process(&mut self, command: &str) -> anyhow::Result<()> {
+    pub fn run_external_process(
+        &mut self,
+        command: &crate::shell::ExternalCommand,
+    ) -> anyhow::Result<std::process::ExitStatus> {
         self.leave_editor_screen()?;
 
-        // Run the command
-        let status = crate::shell::command_for(command).status();
+        let status = command.run();
+        let waited = if status.is_ok() && command.input.is_some() {
+            self.wait_for_key()
+        } else {
+            Ok(())
+        };
 
         // Mouse capture comes back with the next render.
         self.enter_editor_screen()?;
+        waited?;
 
-        // Check if command succeeded
-        match status {
-            Ok(exit_status) => {
-                if !exit_status.success() {
-                    // Command failed but we don't treat this as an error for the editor
-                }
-                Ok(())
-            }
-            Err(e) => {
-                // If we can't run the command, return an error
-                Err(anyhow::anyhow!(
-                    "Failed to run command '{}': {}",
-                    command,
-                    e
-                ))
-            }
-        }
+        status
+            .map_err(|e| anyhow::anyhow!("Failed to run command '{}': {}", command.command_line, e))
     }
 
     /// Render the editor state to the terminal
@@ -7751,9 +7744,11 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             editor.reselect_visual();
         }
 
-        KeyAction::GotoLastInsert => {
+        KeyAction::GotoLastInsert(count) => {
             let resume_at = editor.last_insert_position;
             editor.enter_insert_mode();
+            editor.set_insert_repeat_count(count);
+            editor.dot_repeat.redo_without_prefix();
             if let Some((line, col)) = resume_at
                 && editor.mode == Mode::Insert
             {
@@ -10996,11 +10991,14 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
         Command::Edit(path) => {
             if let Some(p) = path {
                 match editor.open_file(p) {
-                    Ok(()) => CommandResult::Message(format!(
-                        "\"{}\"{}",
-                        editor.buffer().display_name(),
-                        editor.buffer().file_format().message_tag()
-                    )),
+                    Ok(()) => {
+                        editor.reset_previous_context();
+                        CommandResult::Message(format!(
+                            "\"{}\"{}",
+                            editor.buffer().display_name(),
+                            editor.buffer().file_format().message_tag()
+                        ))
+                    }
                     Err(e) => CommandResult::Error(format!("Error opening file: {}", e)),
                 }
             } else if editor.buffer().path.is_some() {
@@ -11529,7 +11527,12 @@ fn execute_command(editor: &mut Editor, cmd: Command) {
             editor.should_quit = true;
         }
         CommandResult::RunExternal(cmd) => {
-            editor.pending_external_command = Some(cmd);
+            editor
+                .pending_external_commands
+                .push_back(crate::shell::ExternalCommand {
+                    command_line: cmd,
+                    input: None,
+                });
         }
         CommandResult::ConfirmDelete(path) => {
             editor.set_status(format!("Delete {}? Use :rm! to confirm", path.display()));
@@ -11575,6 +11578,7 @@ mod tests {
     mod normal_interrupt;
     mod normal_recording;
     mod percent_counts;
+    mod previous_context;
     mod prompt_paging;
     mod range_question;
     mod reflow;
@@ -21193,7 +21197,7 @@ mod tests {
         editor.replace_buffer_content("current\n  previous spot\n");
         editor.cursor.line = 0;
         editor.cursor.col = 3;
-        editor.previous_jump_position = Some((None, 1, 11));
+        editor.previous_jump_position = Some((1, 11));
 
         handle_key(&mut editor, key('\''));
         handle_key(&mut editor, key('\''));
@@ -21207,7 +21211,7 @@ mod tests {
         editor.replace_buffer_content("current\n  previous spot\n");
         editor.cursor.line = 0;
         editor.cursor.col = 3;
-        editor.previous_jump_position = Some((None, 1, 11));
+        editor.previous_jump_position = Some((1, 11));
 
         handle_key(&mut editor, key('`'));
         handle_key(&mut editor, key('`'));

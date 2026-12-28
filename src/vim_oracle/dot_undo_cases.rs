@@ -258,4 +258,59 @@ pub(super) const DOT_UNDO_CASES: &[OracleCase] = &[
         initial_text: "one two three\n\nij   \nlast line\n  ind\nabc\ndef\n",
         keys: "xggjjVjj<C-a>ugg`]iZ<Esc>",
     },
+    OracleCase {
+        name: "a tilde on a blank is what dot repeats, not the delete before it",
+        initial_text: "aa\nbb cc dd\n",
+        keys: "ddwh~.",
+    },
+    OracleCase {
+        name: "a tilde that changes no letter is what dot repeats",
+        initial_text: "abc def\n\n12 == ..\nhello World\n",
+        keys: "x3G~4G0.",
+    },
+    OracleCase {
+        name: "a counted tilde over nothing but signs keeps its count for dot",
+        initial_text: "abc\n12\nhello\n",
+        keys: "xj3~j0.",
+    },
+    OracleCase {
+        name: "a tilde at the end of a line without a letter there is what dot repeats",
+        initial_text: "abc\n12\nhello\n",
+        keys: "xj$~j0.",
+    },
+    OracleCase {
+        name: "a failed tilde on an empty line is not what dot repeats",
+        initial_text: "a1\n\nhello\n",
+        keys: "xj~j.",
+    },
+    OracleCase {
+        name: "a tilde typed by a macro on a blank is what dot repeats",
+        initial_text: "abc def\n12\nhello\n",
+        keys: "xjqa~qj0.",
+    },
+    OracleCase {
+        name: "dot after gi inserts at the cursor",
+        initial_text: "abc\nhello\nworld\n",
+        keys: "iX<Esc>j0giY<Esc>G0.",
+    },
+    OracleCase {
+        name: "gi with nothing inserted before is redone as i",
+        initial_text: "abc\nhello\n",
+        keys: "gifoo<Esc>j0.",
+    },
+    OracleCase {
+        name: "a count before gi types the text that many times, and dot keeps it",
+        initial_text: "abc\nhello\nworld\n",
+        keys: "A1<Esc>j03gi2<Esc>j0.",
+    },
+    OracleCase {
+        name: "a new count for dot after gi",
+        initial_text: "abc\nhello\nworld\n",
+        keys: "A1<Esc>j03gi2<Esc>j02.",
+    },
+    OracleCase {
+        name: "gi that types nothing is redone as i with nothing",
+        initial_text: "abc def\n\nhello\n",
+        keys: "xjgi<Esc>j0.",
+    },
 ];

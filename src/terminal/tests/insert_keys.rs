@@ -1,7 +1,10 @@
 //! Insert mode where the oracle cannot look: the mode in the status line while
 //! the command after `i_CTRL-O` runs, and error messages.
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
 use super::handle_key;
+use crate::config::{KeymapEntry, KeymapLookup, KeymapSettings};
 use crate::editor::{Editor, Mode};
 use crate::input::key_notation::parse_key_sequence;
 
@@ -45,4 +48,26 @@ fn the_last_inserted_text_before_any_insert_is_reported() {
     );
     assert_eq!(editor.buffer().content(), "abc\n");
     assert_eq!(editor.mode, Mode::Visual);
+}
+
+#[test]
+fn ctrl_w_from_an_insert_mapping_does_not_start_an_undo_step() {
+    let mut editor = editor_with("one two\n");
+    editor.keymap = KeymapLookup::from_settings(&KeymapSettings {
+        insert: vec![KeymapEntry {
+            from: "<C-l>".to_string(),
+            to: "<C-w>".to_string(),
+        }],
+        ..KeymapSettings::default()
+    })
+    .0;
+
+    feed(&mut editor, "A xy");
+    handle_key(
+        &mut editor,
+        KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL),
+    );
+    feed(&mut editor, "z<Esc>u");
+
+    assert_eq!(editor.buffer().content(), "one two\n");
 }

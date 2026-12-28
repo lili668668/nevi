@@ -2330,9 +2330,11 @@ fn main() -> anyhow::Result<()> {
         }
 
         // Handle pending external command (like lazygit)
-        if let Some(cmd) = editor.pending_external_command.take() {
-            if let Err(e) = terminal.run_external_process(&cmd) {
-                editor.set_status(format!("Error running command: {}", e));
+        if let Some(command) = editor.pending_external_commands.pop_front() {
+            match terminal.run_external_process(&command) {
+                Ok(status) if command.input.is_some() => editor.report_exit_status(status),
+                Ok(_) => {}
+                Err(e) => editor.set_status(format!("Error running command: {}", e)),
             }
             if let Some(msg) = editor.handle_external_process_finished() {
                 editor.set_status(msg);

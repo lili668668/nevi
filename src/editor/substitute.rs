@@ -283,7 +283,7 @@ impl Editor {
     fn join_substituted_lines(&mut self, (first, last): (usize, usize), end: usize) {
         let last = (last + 1).min(end);
         if last > first {
-            self.join_ex_lines_as_j((first, last), false);
+            self.join_ex_lines_as_j((first, last), Self::join_lines_keeping_leaders);
         } else {
             let curswant = self.curswant();
             self.cursor_to_line(first, curswant);

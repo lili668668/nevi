@@ -130,6 +130,8 @@ pub(crate) enum ExCommand {
     Read(ReadSource),
     /// `:!cmd`, a filter when it has a range.
     Shell(String),
+    /// `:w !cmd`, which takes the rest of the line, bars and all.
+    WriteToShell(String),
     /// Any other command, as typed.
     Other(String),
 }
@@ -535,6 +537,12 @@ pub(crate) fn parse(line: &str) -> Result<ParsedCommand<'_>, ExError> {
         let (sort, next) = sort(after_bang, bang)?;
         return parsed(ExCommand::Sort(sort), next);
     }
+    if abbreviates(name, "write", 1)
+        && let Some(command) = skip_blanks(after_bang).strip_prefix('!')
+    {
+        let command = command.trim().to_string();
+        return parsed(ExCommand::WriteToShell(command), None);
+    }
     if abbreviates(name, "read", 1) {
         // `:r!cmd` is `:r !cmd`.
         if let Some(command) = skip_blanks(args).strip_prefix('!') {
@@ -639,7 +647,7 @@ mod tests {
 
     #[test]
     fn commands_that_take_the_rest_keep_their_bars() {
-        for line in ["g/a/d|j", "norm ax|y", "!a|b", "r !a|b"] {
+        for line in ["g/a/d|j", "norm ax|y", "!a|b", "r !a|b", "w !a|b"] {
             assert_eq!(parse(line).unwrap().next, None, "{line}");
         }
         assert_eq!(parse(r"e a\|b|noh").unwrap().next, Some("noh"));

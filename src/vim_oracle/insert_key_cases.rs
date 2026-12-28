@@ -262,4 +262,154 @@ pub(super) const INSERT_KEY_CASES: &[OracleCase] = &[
         initial_text: "abcdef ghi\nsecond line here\nthird\n",
         keys: "lliab<C-t>cd<Esc>j.",
     },
+    OracleCase {
+        name: "Ctrl-W starts a new undo step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "A xy<C-w>z<Esc>u",
+    },
+    OracleCase {
+        name: "Ctrl-U starts a new undo step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "A xy<C-u>z<Esc>u",
+    },
+    OracleCase {
+        name: "Ctrl-W with nothing typed before it is one step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "A<C-w>z<Esc>u",
+    },
+    OracleCase {
+        name: "each of two Ctrl-W is its own step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "A aa bb<C-w><C-w>z<Esc>uu",
+    },
+    OracleCase {
+        name: "each of two Ctrl-U is its own step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "A aa<C-u><C-u>z<Esc>uu",
+    },
+    OracleCase {
+        name: "undo after a counted insert with Ctrl-W",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "3Axy<C-w>z<Esc>u",
+    },
+    OracleCase {
+        name: "undo after a counted o with Ctrl-W",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "2oxy<C-w>z<Esc>u",
+    },
+    OracleCase {
+        name: "dot repeats an insert with Ctrl-W as one step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "A xy<C-w>z<Esc>j.uu",
+    },
+    OracleCase {
+        name: "Ctrl-W in Replace mode starts a new undo step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "Rxy<C-w>z<Esc>u",
+    },
+    OracleCase {
+        name: "Ctrl-U in a block insert starts a new undo step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "<C-v>jIab<C-u>z<Esc>u",
+    },
+    OracleCase {
+        name: "Ctrl-W in a macro splits its undo step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "qaA xy<C-w>z<Esc>qj@au",
+    },
+    OracleCase {
+        name: "Ctrl-W in normal splits its undo step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: ":normal A xy<C-v><C-w>z<CR>u",
+    },
+    OracleCase {
+        name: "Ctrl-W in a global normal splits its undo step",
+        initial_text: "one two\nsecond one\n",
+        keys: ":g/o/normal A xy<C-v><C-w>z<CR>u",
+    },
+    OracleCase {
+        name: "Ctrl-G u splits the undo step of a macro",
+        initial_text: "one two\nsecond\n",
+        keys: "qaA x<C-g>uy<Esc>qj@au",
+    },
+    OracleCase {
+        name: "Ctrl-G u splits the undo step of a counted macro",
+        initial_text: "a\nb\nc\n",
+        keys: "qaA x<C-g>uy<Esc>jq2@au",
+    },
+    OracleCase {
+        name: "Ctrl-G u splits the undo step of a command line",
+        initial_text: "one two\nsecond\n",
+        keys: ":normal A x<C-v><C-g>uy<CR>u",
+    },
+    OracleCase {
+        name: "undo after Ctrl-W leaves the bracket mark at the deletion",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "A xy<C-w>z<Esc>gg`[x",
+    },
+    OracleCase {
+        name: "Backspace does not start a new undo step",
+        initial_text: "one two\nsecond line\n    third\n",
+        keys: "A xy<BS>z<Esc>u",
+    },
+    OracleCase {
+        name: "a recorded Enter typed from its register breaks the line",
+        initial_text: "\n\n",
+        keys: "qa:normal x<CR>jqGo<C-r>a<Esc>",
+    },
+    OracleCase {
+        name: "Ctrl-R types a CR in a register as Enter",
+        initial_text: "x\ry\n\nfoo bar\nlast\n",
+        keys: "\"ay$jA<C-r>a<Esc>",
+    },
+    OracleCase {
+        name: "Ctrl-R Ctrl-R keeps a CR in a register",
+        initial_text: "x\ry\n\nfoo bar\nlast\n",
+        keys: "\"ay$jA<C-r><C-r>a<Esc>",
+    },
+    OracleCase {
+        name: "Ctrl-R Ctrl-O keeps a CR in a register",
+        initial_text: "x\ry\n\nfoo bar\nlast\n",
+        keys: "\"ay$jA<C-r><C-o>a<Esc>",
+    },
+    OracleCase {
+        name: "Ctrl-R in Replace mode types a CR as Enter",
+        initial_text: "x\ry\n\nfoo bar\nlast\n",
+        keys: "\"ay$jjwR<C-r>a<Esc>",
+    },
+    OracleCase {
+        name: "a counted insert types a CR from a register each time",
+        initial_text: "x\ry\n\nfoo bar\nlast\n",
+        keys: "\"ay$j3a<C-r>a<Esc>",
+    },
+    OracleCase {
+        name: "dot types a CR from a register as Enter again",
+        initial_text: "x\ry\n\nfoo bar\nlast\n",
+        keys: "\"ay$jA<C-r>a<Esc>j.",
+    },
+    OracleCase {
+        name: "Ctrl-R of a whole line with a CR breaks it in two",
+        initial_text: "x\ry\n\nfoo bar\nlast\n",
+        keys: "yyjA<C-r>\"<Esc>",
+    },
+    OracleCase {
+        name: "a CR and then a line break from a register are two breaks",
+        initial_text: "ab\r\r\nzz\n",
+        keys: "\"ayyjA<C-r>a<Esc>",
+    },
+    OracleCase {
+        name: "the indent of an empty line between two CRs is taken away",
+        initial_text: "x\r\ry\n\n    p\n",
+        keys: "\"ay$jjA<C-r>a<Esc>",
+    },
+    OracleCase {
+        name: "Ctrl-R of an expression with a CR breaks the line",
+        initial_text: "\n\n",
+        keys: "i<C-r>=\"a\\rb\"<CR><Esc>",
+    },
+    OracleCase {
+        name: "the last insert put again after a CR from a register",
+        initial_text: "x\ry\n\nfoo bar\nlast\n",
+        keys: "\"ay$jA<C-r>a<Esc>j\".p",
+    },
 ];
