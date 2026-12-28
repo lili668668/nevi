@@ -128,6 +128,7 @@ impl Editor {
             linewise: false,
             keep_end: false,
             to_line_end: right == usize::MAX,
+            covers_folds: true,
         };
         self.operate_block(op, ends, register, false, Some((left, right)));
         if !matches!(op, Operator::Delete | Operator::Change) {

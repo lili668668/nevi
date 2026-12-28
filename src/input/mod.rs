@@ -1,4 +1,6 @@
 pub(crate) mod char_argument;
+mod char_motion;
+pub(crate) mod cursor_keys;
 pub mod key_notation;
 pub(crate) mod literal_key;
 pub mod motion;
@@ -12,6 +14,7 @@ use crate::editor::ForcedMotion;
 use crate::editor::Mode;
 use char_argument::{find_target, is_control_of};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use cursor_keys::cursor_key_motion;
 use replace_argument::{ReplaceArgument, ReplaceReader};
 
 /// Type of find char command (f, F, t, T)
@@ -472,9 +475,9 @@ pub enum KeyAction {
     /// line's first non-blank
     JumpToSpecialMark(char, bool),
     /// Go to older change position (g;)
-    ChangeListOlder,
+    ChangeListOlder(usize),
     /// Go to newer change position (g,)
-    ChangeListNewer,
+    ChangeListNewer(usize),
     /// Go to next diagnostic (]d)
     NextDiagnostic,
     /// Go to previous diagnostic ([d)
@@ -991,7 +994,7 @@ impl InputState {
             let exact = self.pending_goto_mark_exact;
             self.reset();
             return match key.code {
-                KeyCode::Char(c) if c.is_ascii_alphabetic() || "'`.^[]<>".contains(c) => {
+                KeyCode::Char(c) if c.is_ascii_alphabetic() || "'`.^[]<>{}()".contains(c) => {
                     KeyAction::OperatorMark(operator, c, exact)
                 }
                 _ => KeyAction::Unknown,
@@ -1015,7 +1018,7 @@ impl InputState {
                     self.reset();
                     return KeyAction::JumpToLastInsert;
                 }
-                if matches!(c, '[' | ']' | '<' | '>') {
+                if "[]<>{}()".contains(c) {
                     self.reset();
                     return KeyAction::JumpToSpecialMark(c, false);
                 }
@@ -1045,7 +1048,7 @@ impl InputState {
                     self.reset();
                     return KeyAction::JumpToLastInsertExact;
                 }
-                if matches!(c, '[' | ']' | '<' | '>') {
+                if "[]<>{}()".contains(c) {
                     self.reset();
                     return KeyAction::JumpToSpecialMark(c, true);
                 }
@@ -1114,6 +1117,13 @@ impl InputState {
         if self.cannot_follow_operator(key) {
             self.reset();
             return KeyAction::Unknown;
+        }
+
+        if let Some(motion) = self
+            .control_motion_after_operator(key)
+            .or_else(|| cursor_key_motion(key, self.line_count()))
+        {
+            return self.motion_or_operator(motion, count);
         }
 
         match (key.modifiers, key.code) {
@@ -1426,6 +1436,10 @@ impl InputState {
                     KeyAction::EnterInsert(InsertPosition::AtCursor, count)
                 }
             }
+            (KeyModifiers::NONE, KeyCode::Insert) if self.pending_operator.is_none() => {
+                self.reset();
+                KeyAction::EnterInsert(InsertPosition::AtCursor, count)
+            }
             (KeyModifiers::SHIFT, KeyCode::Char('I')) => {
                 self.reset();
                 KeyAction::EnterInsert(InsertPosition::LineStart, count)
@@ -1649,6 +1663,19 @@ impl InputState {
         }
     }
 
+    /// `CTRL-H` and `CTRL-J` are `<BS>` and `j` after an operator. On their own
+    /// they go to another window here.
+    fn control_motion_after_operator(&self, key: KeyEvent) -> Option<Motion> {
+        self.pending_operator?;
+        if is_control_of(key, "h") {
+            Some(Motion::PreviousCharacter {
+                takes_line_break: false,
+            })
+        } else {
+            is_control_of(key, "j").then_some(Motion::Down)
+        }
+    }
+
     /// A command of its own typed after an operator, which Vim refuses with a
     /// beep (`:h operator`, `clearopbeep`).
     fn cannot_follow_operator(&self, key: KeyEvent) -> bool {
@@ -1659,9 +1686,9 @@ impl InputState {
         match key.code {
             KeyCode::Delete => self.count.is_none(),
             KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                g_operator || !is_control_of(key, "zshj")
+                !(is_control_of(key, "hjnp") || !g_operator && is_control_of(key, "zs"))
             }
-            KeyCode::Char('q') => g_operator,
+            KeyCode::Char('q') => true,
             KeyCode::Char('s') => self.forced_motion.is_some(),
             KeyCode::Char(c) => "dcy<>=!rm@\"ZxXpPJuU.~&CDYSoOIAKRQ:".contains(c),
             _ => false,
@@ -1823,6 +1850,10 @@ impl InputState {
                 self.reset();
                 KeyAction::ShowDiagnosticFloat
             }
+            // After an operator, `gc` is the comment text object.
+            ('g', KeyModifiers::NONE, KeyCode::Char('c')) if self.pending_operator.is_some() => {
+                self.motion_or_operator(Motion::CommentBlock, count)
+            }
             ('g', KeyModifiers::NONE, KeyCode::Char('c')) => self.g_operator(Operator::Comment),
             ('g', KeyModifiers::NONE, KeyCode::Char(c @ ('q' | 'w'))) => {
                 self.g_operator(Operator::Format {
@@ -1893,12 +1924,12 @@ impl InputState {
             // g; - go to older change position
             ('g', KeyModifiers::NONE, KeyCode::Char(';')) => {
                 self.reset();
-                KeyAction::ChangeListOlder
+                KeyAction::ChangeListOlder(count)
             }
             // g, - go to newer change position
             ('g', KeyModifiers::NONE, KeyCode::Char(',')) => {
                 self.reset();
-                KeyAction::ChangeListNewer
+                KeyAction::ChangeListNewer(count)
             }
             // zz / zt / zb keep the column; z. / z<CR> / z- also go to the
             // first non-blank. A count typed before z first jumps to that
@@ -1975,6 +2006,13 @@ impl InputState {
                 let action = self.motion_or_operator(motion, count);
                 self.reset();
                 action
+            }
+            (prefix @ ('[' | ']'), _, KeyCode::Char(quote @ ('\'' | '`'))) => {
+                let motion = Motion::NextMark {
+                    forward: prefix == ']',
+                    linewise: quote == '\'',
+                };
+                self.motion_or_operator(motion, count)
             }
             (prefix @ ('[' | ']'), KeyModifiers::NONE, KeyCode::Char('z')) => {
                 let motion = if prefix == '[' {
@@ -2165,6 +2203,12 @@ impl InputState {
     /// Return a motion action, or operator+motion if operator is pending
     fn motion_or_operator(&mut self, motion: Motion, count: usize) -> KeyAction {
         let action = if let Some(op) = self.pending_operator.take() {
+            let motion = match motion {
+                Motion::PreviousCharacter { .. } => Motion::PreviousCharacter {
+                    takes_line_break: matches!(op, Operator::Delete | Operator::Change),
+                },
+                motion => motion,
+            };
             // Use combined count for operator+motion (e.g., 2d3w = 6 words)
             KeyAction::OperatorMotion(op, motion, self.combined_count())
         } else {
@@ -2273,6 +2317,9 @@ impl InputState {
 
     fn key_to_surround_motion(&self, key: KeyEvent) -> Option<(Motion, usize)> {
         let count = self.effective_count();
+        if let Some(motion) = cursor_key_motion(key, self.count) {
+            return Some((motion, count));
+        }
         let motion = match (key.modifiers, key.code) {
             (KeyModifiers::NONE, KeyCode::Char('h')) | (_, KeyCode::Left) => Motion::Left,
             (KeyModifiers::NONE, KeyCode::Char('j')) | (_, KeyCode::Down) => Motion::Down,
@@ -3002,11 +3049,11 @@ mod tests {
             other => panic!("expected JumpForward(3), got {:?}", other),
         }
         match run(&[key('g'), key(';')]) {
-            KeyAction::ChangeListOlder => {}
+            KeyAction::ChangeListOlder(1) => {}
             other => panic!("expected ChangeListOlder, got {:?}", other),
         }
         match run(&[key('g'), key(',')]) {
-            KeyAction::ChangeListNewer => {}
+            KeyAction::ChangeListNewer(1) => {}
             other => panic!("expected ChangeListNewer, got {:?}", other),
         }
         match run(&[key('g'), key('i')]) {

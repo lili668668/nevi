@@ -93,6 +93,7 @@ impl Editor {
             linewise,
             keep_end,
             to_line_end: self.curswant() == usize::MAX,
+            covers_folds: true,
         })
     }
 

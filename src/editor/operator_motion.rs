@@ -31,6 +31,8 @@ pub(super) struct MotionEnds {
     pub keep_end: bool,
     /// A forced block runs to the ends of its lines, as after `$`.
     pub to_line_end: bool,
+    /// A closed fold that an end is in is taken whole.
+    pub covers_folds: bool,
 }
 
 impl Walker<'_> {
@@ -91,7 +93,10 @@ impl Editor {
 
     /// Where `motion` runs under an operator, or None when it fails.
     fn motion_ends(&mut self, motion: Motion, count: usize) -> Option<MotionEnds> {
-        let ends = self.ends_of_motion(motion, count);
+        let ends = match motion {
+            Motion::CommentBlock => Some(self.comment_object_ends()),
+            _ => self.ends_of_motion(motion, count),
+        };
         self.note_motion_kind(motion);
         match ends {
             None => self.fail_command(),
@@ -128,6 +133,7 @@ impl Editor {
             linewise: false,
             keep_end: false,
             to_line_end: self.curswant() == usize::MAX,
+            covers_folds: true,
         })
     }
 
@@ -221,7 +227,8 @@ impl Editor {
                 | Motion::LinewiseFirstNonBlank
                 | Motion::GoToByte
                 | Motion::SearchMatch { .. }
-                | Motion::Place { .. } => target.col,
+                | Motion::Place { .. }
+                | Motion::NextMark { .. } => target.col,
                 _ => self
                     .col_at_screen_column(target.line, self.curswant())
                     .min(buffer.last_char_col(target.line)),
@@ -229,17 +236,25 @@ impl Editor {
         }
 
         let to_line_end = match motion {
-            Motion::LineEnd | Motion::LastNonBlank => true,
+            Motion::LineEnd | Motion::BufferEnd(_) | Motion::LastNonBlank => true,
             Motion::ToColumn => false,
             _ => self.curswant() == usize::MAX,
         };
+        // Neovim's `CA_NO_ADJ_OP_END`: the line break `<BS>` took stays taken.
+        let keep_end = matches!(
+            motion,
+            Motion::PreviousCharacter {
+                takes_line_break: true
+            }
+        ) && (target.line..cursor.line).any(|line| buffer.line_len(line) > 0);
         Some(MotionEnds {
             from: cursor,
             to: target,
             inclusive,
             linewise,
-            keep_end: false,
+            keep_end,
             to_line_end,
+            covers_folds: true,
         })
     }
 
@@ -252,7 +267,7 @@ impl Editor {
         }
         let (mut start, mut end) = (ends.from.min(ends.to), ends.from.max(ends.to));
         let mut inclusive = ends.inclusive;
-        if ends.linewise || ends.to > ends.from {
+        if ends.covers_folds && (ends.linewise || ends.to > ends.from) {
             (start, end, inclusive) = self.cover_folds(start, end, inclusive, ends.linewise);
         }
         let region = Walker::new(self.buffer(), start, None, self.mode).operator_region(
@@ -612,7 +627,7 @@ impl Editor {
             '^' => self
                 .last_insert_position
                 .filter(|_| self.last_insert_buffer == Some(self.buffer_key())),
-            '[' | ']' | '<' | '>' => self.special_mark_position(name),
+            '[' | ']' | '<' | '>' | '{' | '}' | '(' | ')' => self.special_mark_position(name),
             _ if Marks::is_valid_mark(name) => self
                 .marks
                 .get(&self.buffer_key(), name)

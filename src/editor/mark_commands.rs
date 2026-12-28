@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use super::{Editor, Mark, Marks};
+use super::{Editor, Mark, Marks, last_addressable_line};
+use crate::input::motion::MotionEnd;
 
 impl Editor {
     /// What the marks of the current buffer are filed under.
@@ -27,6 +28,49 @@ impl Editor {
         self.marks
             .set(&buffer_key, buffer, name, self.cursor.line, self.cursor.col);
         self.set_status(format!("Mark '{}' set", name));
+    }
+
+    /// `]'` `` ]` `` `['` `` [` `` (:h ]'): the `count`th lowercase mark after or
+    /// before the cursor, or the last one on the way there. The quote forms go
+    /// by whole lines and end on the first non-blank. With no mark that way the
+    /// motion stays on the cursor's line and does not fail.
+    pub(super) fn next_mark_end(&self, forward: bool, linewise: bool, count: usize) -> MotionEnd {
+        let marks = self.marks.get_local_marks(&self.buffer_key());
+        let last_line = last_addressable_line(self.buffer());
+        let cursor = (self.cursor.line, self.cursor.col);
+        let mut at = cursor;
+        for _ in 0..count.max(1) {
+            let from = match (linewise, forward) {
+                (false, _) => at,
+                (true, true) => (at.0, usize::MAX),
+                (true, false) => (at.0, 0),
+            };
+            let positions = marks
+                .iter()
+                .map(|(_, mark)| (mark.line.min(last_line), mark.col));
+            let next = if forward {
+                positions.filter(|&position| position > from).min()
+            } else {
+                positions.filter(|&position| position < from).max()
+            };
+            let Some(next) = next else { break };
+            at = next;
+        }
+        let (line, col) = at;
+        let col = if linewise {
+            self.find_first_non_blank(line)
+        } else if at == cursor {
+            col
+        } else {
+            let last = self.buffer().last_char_col(line);
+            self.buffer().char_start(line, col.min(last))
+        };
+        MotionEnd {
+            line,
+            col,
+            inclusive: false,
+            fails: false,
+        }
     }
 
     /// Jump to the line of a mark (first non-blank character)

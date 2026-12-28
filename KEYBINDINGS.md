@@ -69,6 +69,10 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 | `j` | Move cursor down |
 | `k` | Move cursor up |
 | `l` | Move cursor right |
+| `Space` / `Backspace` | Move one character right / left, on to the next or previous line. With the default leader, a `Space` on its own starts a [leader sequence](#leader-key-mappings); it is the motion after an operator, a count or a register, and everywhere once the leader is another key |
+| `Ctrl+n` / `Ctrl+p` | Same as `j` / `k` |
+
+An operator takes the line break that `Space` or `Backspace` crosses: `d Space` on the last character of a line removes that character, `d2 Space` there joins the next line on as well, and `d Backspace` in the first column joins with the line above. `Ctrl+h` and `Ctrl+j` are `Backspace` and `j` after an operator; on their own they [move between windows](#window-management).
 
 ### Word Movement
 
@@ -82,6 +86,8 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 | `E` | Move to end of WORD |
 | `ge` | Move to end of previous word |
 | `gE` | Move to end of previous WORD |
+| `Shift+Right` / `Shift+Left` | Same as `w` / `b`, also with `Ctrl` held too |
+| `Ctrl+Right` / `Ctrl+Left` | Same as `W` / `B` |
 
 > **Word vs WORD:** A "word" is letters/numbers/underscores. A "WORD" is anything separated by whitespace. For example, in `foo-bar`, `w` stops at `-`, but `W` jumps over the whole thing.
 
@@ -93,6 +99,7 @@ keys, add leader shortcuts, or remap explorer and command-line keys, see
 | `^` | Move to first non-blank character |
 | `_` | Move to first non-blank, [count] - 1 lines down. Acts on whole lines with operators |
 | `$` / `End` | Move to end of line |
+| `Shift+Home` / `Shift+End` | Same as `Home` / `End` |
 | `g_` | Move to last non-blank character (count moves lines down) |
 | `\|` | Move to screen column [count] |
 | `gM` | Move to middle of the line's text (count is a percentage) |
@@ -134,6 +141,8 @@ nothing.
 | `gg` | Move to start of file |
 | `G` | Move to end of file |
 | `{n}G` | Move to line n (e.g., `50G` goes to line 50) |
+| `Ctrl+Home` / `{n}Ctrl+Home` | Same as `gg` / `{n}gg` |
+| `Ctrl+End` / `{n}Ctrl+End` | Move to the last character of the last line, or of line n |
 | `{n}go` | Go to byte n of the file |
 | `%` | Jump to matching bracket `()`, `{}`, `[]`, and also `<>` in HTML, Markdown, PHP and Rust files |
 | `{n}%` | Go to the line n percent into the file, keeping the column; after an operator it covers whole lines, and above 100 it does nothing |
@@ -249,8 +258,8 @@ Navigate through positions where you made edits.
 
 | Key | Action |
 |-----|--------|
-| `g;` | Jump to older change position |
-| `g,` | Jump to newer change position |
+| `g;` / `{n}g;` | Jump to older change position, n of them or as far as the oldest |
+| `g,` / `{n}g,` | Jump to newer change position, n of them or as far as the newest |
 | `'.` | Jump to the line of the last change |
 | <code>`.</code> | Jump to the exact position of the last change |
 | `'^` | Jump to the line of the last insert |
@@ -539,6 +548,13 @@ Marks let you save positions and jump back to them later.
 | `` `{a-z} `` | Jump to exact position of local mark |
 | `'{A-Z}` | Jump to line of global mark |
 | `` `{A-Z} `` | Jump to exact position of global mark |
+| `'{` / `'}` | Jump to the line where the paragraph motion `{` / `}` would go |
+| `'(` / `')` | Jump to the line where the sentence motion `(` / `)` would go |
+| <code>`{</code> <code>`}</code> <code>`(</code> <code>`)</code> | Jump to that exact position |
+| `]'` / `['` | Jump to the line of the next / previous lowercase mark; a count goes that many, or to the last one |
+| <code>]`</code> / <code>[`</code> | Jump to the exact position of the next / previous lowercase mark |
+
+All of these work after an operator, linewise with `'` and up to the position with `` ` ``. With no lowercase mark in that direction `]'` stays on its line, so `d]'` then deletes it.
 
 Marks follow the text when lines are added or removed. Deleting the line of a lowercase mark removes the mark, and `u` brings it back. An uppercase mark stays, on the line that took its place.
 
@@ -599,7 +615,7 @@ View and edit recorded macros as readable key notation instead of re-recording.
 
 | Key | Action |
 |-----|--------|
-| `i` | Insert before cursor |
+| `i` / `Insert` | Insert before cursor |
 | `a` | Insert after cursor |
 | `I` | Insert at first non-blank of line |
 | `A` | Insert at end of line |
@@ -706,7 +722,7 @@ The Insert mode keys work here too; what they type replaces characters.
 | `(` / `)` | Extend the selection to the previous / next sentence |
 | `\|` | Extend the selection to screen column {n} |
 | `Enter` / `+` / `-` | Extend the selection to the first nonblank of the next / next / previous line |
-| `Space` / `Backspace` | Extend the selection right / left, wrapping across lines |
+| `Space` / `Backspace` | Extend the selection right / left, wrapping across lines. The leader key does not start a sequence here |
 | `/` / `?` | Search and extend the selection to the match; `Esc` in the prompt brings the old selection back |
 | `n` / `N` | Extend the selection to the next / previous match |
 | `gn` / `gN` | Extend the selection to the end of the next match / the start of the previous one |
@@ -722,11 +738,11 @@ The Insert mode keys work here too; what they type replaces characters.
 | `Home` / `End` | Same as `0` / `$` |
 | `Ctrl+n` / `Ctrl+p` | Same as `j` / `k` |
 | `Ctrl+m` | Same as `Enter`; a terminal without enhanced keyboard support sends it as `Enter` |
-| `Shift+Right` / `Ctrl+Right` | Same as `W` |
-| `Shift+Left` / `Ctrl+Left` | Same as `B` |
+| `Shift+Right` / `Shift+Left` | Same as `w` / `b`, also with `Ctrl` held too |
+| `Ctrl+Right` / `Ctrl+Left` | Same as `W` / `B` |
 | `Shift+Home` / `Shift+End` | Same as `Home` / `End` |
-| `Ctrl+Home` | Same as `gg` |
-| `Ctrl+End` | Extend the selection to the end of the last line |
+| `Ctrl+Home` | Same as `gg`; a count names the line |
+| `Ctrl+End` | Extend the selection to the end of the last line, including the line break, or of the line a count names |
 | `Ctrl+q` | Same as `Ctrl+v` |
 | `Ctrl+g` | Switch to [Select mode](#select-mode) of the same kind, and back |
 | `gh` / `gH` / `g Ctrl+h` | Switch to characterwise / linewise / blockwise [Select mode](#select-mode); the one of the current kind ends the selection |
@@ -838,6 +854,7 @@ Text objects define regions of text. Use them with operators (`d`, `c`, `y`, etc
 | `ip` / `ap` | Inner/around paragraph |
 | `is` / `as` | Inner/around sentence |
 | `it` / `at` | Inner/around HTML/XML tag |
+| `gc` | The [comment](#comment) lines around the cursor, after an operator only |
 
 A count takes that many objects, typed before the operator, after it, or both: `d2aw`, `2daw`, `c3i(` (the third block out). In Visual mode the count works too (`v2iw`), and another object extends the selection: `viwiw`, `vi(i(`, `vitit`, `vipip`. `ip` and `ap` work on whole lines, and in Visual mode switch to linewise selection.
 
@@ -948,6 +965,9 @@ Toggle comments on code.
 |-----|--------|
 | `gcc` | Toggle comment on current line |
 | `gc{motion}` | Toggle comment with motion |
+| `{operator}gc` | The `gc` text object: the run of comment lines around the cursor, as in `dgc`, `ygc`, `cgc` and `gcgc` (which uncomments the block) |
+
+The `gc` text object ends at a line that is not a comment, blank lines included, takes whole lines, and ignores a count. Off a comment it covers nothing.
 
 **In Visual Mode:**
 | Key | Action |

@@ -4,7 +4,7 @@ Nevi aims for full vim/neovim keybind compatibility. Defaults follow Neovim, and
 keybinds are configurable — sensible defaults out of the box, overridable to your
 own taste.
 
-**Status: 626 keybinds implemented, 59 planned Vim/Neovim parity defaults.**
+**Status: 652 keybinds implemented, 51 planned Vim/Neovim parity defaults.**
 
 The Status line above is the hand-maintained source that the parity report
 reads to build [PARITY.md](PARITY.md). When a planned keybind lands, remove it
@@ -40,23 +40,11 @@ Neovim itself promotes to a default, plugin popularity like vim-unimpaired) and
 on what Nevi users actually ask for in issues — user reports move a key up
 immediately. The ones most hands reach for first:
 
-1. The named keys: `Home`, `End` and `Del` in insert mode, and `Backspace` in
-   normal mode. People who are new to Vim press these first.
-2. The small keys that are still missing. Each is a small, self-contained
+1. The small keys that are still missing. Each is a small, self-contained
    change.
-3. Among the larger areas, quickfix before tabs and tags.
+2. Among the larger areas, quickfix before tabs and tags.
 
 ### Editor
-
-#### Normal Mode
-
-| Keybind | Planned behavior |
-|---------|------------------|
-| `Ctrl+Home` / `Ctrl+End` | Same as `gg` / `G` |
-| `Insert` | Same as `i` |
-| `Backspace` | Same as `h`, but wraps to the previous line like Neovim's default `whichwrap=b,s` |
-| `Ctrl+n` / `Ctrl+p` | Same as `j` / `k` |
-| `Ctrl+Left` / `Ctrl+Right` | Same as `b` / `w`, also with `Shift`. Today they move one column |
 
 #### Editing
 
@@ -143,7 +131,8 @@ difference is a decision, not an accident.
 | `S{char}` (visual) | Surround the selection | Substitute the selected lines |
 | `gd` / `gr` | LSP definition / references | Local declaration / none |
 | `Ctrl+n` / `Ctrl+p` (insert) | Navigate the completion popup | Keyword completion |
-| `Ctrl+h` `Ctrl+j` `Ctrl+k` `Ctrl+l` (Normal mode) | Move to the neighboring window. In Insert mode `Ctrl+h` and `Ctrl+j` are `Backspace` and `Enter`, as in Vim | Cursor left, cursor down, unused, redraw the screen |
+| `Ctrl+h` `Ctrl+j` `Ctrl+k` `Ctrl+l` (Normal mode) | Move to the neighboring window. After an operator `Ctrl+h` and `Ctrl+j` are `Backspace` and `j`, and in Insert mode `Backspace` and `Enter`, as in Vim | Cursor left, cursor down, unused, redraw the screen |
+| `Space` (Normal mode, with the default leader) | Starts a leader sequence; after an operator, a count or a register it moves right | Moves right |
 | `r Ctrl+k {char1}{char2}` | Takes both keys and fails | Replace with a digraph |
 | `Ctrl+s` | Save the file | Unmapped. Neovim 0.11 maps it to signature help in insert mode |
 | `r Ctrl+v ud800` and other codes that are no character | The replace fails | Writes the bytes of the code, which are not valid text |
@@ -166,8 +155,7 @@ Audited and deliberately left off the planned list. If your hands actually
 reach for one of these, open an issue and it moves up.
 
 `ga` (char value), `g8` (UTF-8 bytes), `gF`
-(open file at line number), `['` / `]'` / `` [` `` / `` ]` `` (previous/next
-lowercase mark), `Ctrl+k` digraphs (insert), the `Ctrl+x` completion sub-mode
+(open file at line number), `Ctrl+k` digraphs (insert), the `Ctrl+x` completion sub-mode
 (insert; LSP completion covers this), `Ctrl+\` `Ctrl+o` (insert), and Neovim
 0.11's `gri`/`grn`/`grr`/`gra`/`gO` LSP maps (covered by Nevi's own LSP keys
 above).

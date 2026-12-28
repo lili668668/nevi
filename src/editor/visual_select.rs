@@ -71,42 +71,4 @@ impl Editor {
         }
         self.render_damage.mark_full();
     }
-
-    /// Space and <BS> in Visual mode: characters, running on over line breaks
-    /// (`whichwrap=b,s`), where each line's end is one position.
-    pub(crate) fn move_across_lines(&mut self, forward: bool, count: usize) {
-        self.note_linewise(false);
-        let buffer = self.buffer();
-        let last_line = buffer.addressable_line_count().saturating_sub(1);
-        let (mut line, mut col) = (self.cursor.line, self.cursor.col);
-        let mut left = count;
-        while left > 0 {
-            if forward {
-                if col < buffer.line_len(line) {
-                    col = buffer.char_end(line, col);
-                    left -= 1;
-                } else if line < last_line {
-                    line += 1;
-                    col = 0;
-                    left -= 1;
-                } else {
-                    break;
-                }
-            } else if col > 0 {
-                col = buffer.col_backward(line, col, 1);
-                left -= 1;
-            } else if line > 0 {
-                line -= 1;
-                col = buffer.line_len(line);
-                left -= 1;
-            } else {
-                break;
-            }
-        }
-        // Not `clamp_cursor`: the end of a line is a position in Visual mode.
-        self.cursor.line = line;
-        self.cursor.col = col;
-        self.desired_col = None;
-        self.scroll_to_cursor();
-    }
 }

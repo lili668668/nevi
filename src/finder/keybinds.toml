@@ -244,6 +244,90 @@ status = "implemented"
 vim_default = true
 
 [[normal.movement]]
+key = "<Space>"
+action = "right_wrap"
+desc = "Move right, on to the next line"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<BS>"
+action = "left_wrap"
+desc = "Move left, back to the previous line"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<C-n>"
+action = "move_down"
+desc = "Move down, same as j"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<C-p>"
+action = "move_up"
+desc = "Move up, same as k"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<S-Right>"
+action = "word_forward"
+desc = "Move to the next word, same as w"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<S-Left>"
+action = "word_backward"
+desc = "Move back a word, same as b"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<C-Right>"
+action = "word_forward_big"
+desc = "Move to the next WORD, same as W"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<C-Left>"
+action = "word_backward_big"
+desc = "Move back a WORD, same as B"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<S-Home>"
+action = "line_start"
+desc = "Move to the start of the line, same as 0"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<S-End>"
+action = "line_end"
+desc = "Move to the end of the line, same as $"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<C-Home>"
+action = "file_start"
+desc = "Move to the first line, or line [count]"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
+key = "<C-End>"
+action = "buffer_end"
+desc = "Move to the last character of the file, or of line [count]"
+status = "implemented"
+vim_default = true
+
+[[normal.movement]]
 key = "gg"
 action = "file_start"
 desc = "Move to start of file"
@@ -1336,6 +1420,90 @@ desc = "Jump to exact position of global mark"
 status = "implemented"
 vim_default = true
 
+[[normal.marks]]
+key = "'{"
+action = "jump_paragraph_mark_line"
+desc = "Jump to the line where { would go"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "'}"
+action = "jump_paragraph_mark_line"
+desc = "Jump to the line where } would go"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "`{"
+action = "jump_paragraph_mark_exact"
+desc = "Jump to where { would go"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "`}"
+action = "jump_paragraph_mark_exact"
+desc = "Jump to where } would go"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "'("
+action = "jump_sentence_mark_line"
+desc = "Jump to the line where ( would go"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "')"
+action = "jump_sentence_mark_line"
+desc = "Jump to the line where ) would go"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "`("
+action = "jump_sentence_mark_exact"
+desc = "Jump to where ( would go"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "`)"
+action = "jump_sentence_mark_exact"
+desc = "Jump to where ) would go"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "]'"
+action = "next_mark_line"
+desc = "Jump to the line of the next lowercase mark"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "['"
+action = "prev_mark_line"
+desc = "Jump to the line of the previous lowercase mark"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "]`"
+action = "next_mark_exact"
+desc = "Jump to the next lowercase mark"
+status = "implemented"
+vim_default = true
+
+[[normal.marks]]
+key = "[`"
+action = "prev_mark_exact"
+desc = "Jump to the previous lowercase mark"
+status = "implemented"
+vim_default = true
+
 # ----------------------------------------------------------------------------
 # Macros
 # ----------------------------------------------------------------------------
@@ -1732,6 +1900,13 @@ vim_default = true
 # ----------------------------------------------------------------------------
 # Mode switching (ALL IMPLEMENTED)
 # ----------------------------------------------------------------------------
+
+[[normal.mode]]
+key = "<Insert>"
+action = "insert_before"
+desc = "Enter insert mode before cursor, same as i"
+status = "implemented"
+vim_default = true
 
 [[normal.mode]]
 key = "i"
@@ -2401,8 +2576,8 @@ vim_default = true
 
 [[visual.movement]]
 key = "<S-Right>"
-action = "word_forward_big"
-desc = "Extend selection to the next WORD, same as W"
+action = "word_forward"
+desc = "Extend selection to the next word, same as w"
 status = "implemented"
 vim_default = true
 
@@ -2415,8 +2590,8 @@ vim_default = true
 
 [[visual.movement]]
 key = "<S-Left>"
-action = "word_backward_big"
-desc = "Extend selection back a WORD, same as B"
+action = "word_backward"
+desc = "Extend selection back a word, same as b"
 status = "implemented"
 vim_default = true
 
@@ -2444,14 +2619,14 @@ vim_default = true
 [[visual.movement]]
 key = "<C-Home>"
 action = "goto_first_line"
-desc = "Extend selection to the first line, same as gg"
+desc = "Extend selection to the first line, or line [count]"
 status = "implemented"
 vim_default = true
 
 [[visual.movement]]
 key = "<C-End>"
-action = "goto_file_end"
-desc = "Extend selection to the end of the last line"
+action = "buffer_end"
+desc = "Extend selection to the end of the last line, or of line [count]"
 status = "implemented"
 vim_default = true
 
@@ -4142,6 +4317,13 @@ vim_default = true
 key = "at"
 action = "around_tag"
 desc = "Around HTML/XML tag"
+status = "implemented"
+vim_default = true
+
+[[text_objects]]
+key = "gc"
+action = "comment_block"
+desc = "Comment lines around the cursor, after an operator"
 status = "implemented"
 vim_default = true
 

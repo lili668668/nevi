@@ -7293,6 +7293,8 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
         && key.modifiers == KeyModifiers::NONE
         && q_stops_recording(editor, key)
     {
+        // A count or register typed before `q` belongs to no command.
+        editor.input_state.reset();
         crate::remap::forget_recorded_trigger(editor);
         editor.stop_macro_recording();
         editor.set_status("Recording stopped");
@@ -7655,8 +7657,8 @@ fn goes_elsewhere(action: &KeyAction) -> bool {
             | KeyAction::JumpToLastInsert
             | KeyAction::JumpToLastInsertExact
             | KeyAction::JumpToSpecialMark(..)
-            | KeyAction::ChangeListOlder
-            | KeyAction::ChangeListNewer
+            | KeyAction::ChangeListOlder(_)
+            | KeyAction::ChangeListNewer(_)
             | KeyAction::Undo(_)
             | KeyAction::Redo(_)
             | KeyAction::NextDiagnostic
@@ -8385,15 +8387,15 @@ fn run_normal_action(editor: &mut Editor, action: KeyAction, register_before_act
             }
         }
 
-        KeyAction::ChangeListOlder => {
-            if !editor.change_list_older() {
+        KeyAction::ChangeListOlder(count) => {
+            if !editor.change_list_older(count) {
                 editor.set_status("Already at oldest change");
                 editor.fail_command();
             }
         }
 
-        KeyAction::ChangeListNewer => {
-            if !editor.change_list_newer() {
+        KeyAction::ChangeListNewer(count) => {
+            if !editor.change_list_newer(count) {
                 editor.set_status("Already at newest change");
                 editor.fail_command();
             }
@@ -9686,13 +9688,6 @@ fn handle_visual_mode(editor: &mut Editor, key: KeyEvent) {
                 Some(motion) => editor.apply_motion(motion, count),
                 None => editor.fail_command(),
             }
-        }
-
-        (KeyModifiers::NONE | KeyModifiers::SHIFT, KeyCode::Char(' ')) => {
-            editor.move_across_lines(true, count);
-        }
-        (KeyModifiers::NONE, KeyCode::Backspace) => {
-            editor.move_across_lines(false, count);
         }
 
         (KeyModifiers::SHIFT, KeyCode::Char('G')) => {
@@ -11559,6 +11554,7 @@ mod tests {
     mod list_paging;
     mod lsp_pickers;
     mod man_page;
+    mod motion_keys;
     mod normal_interrupt;
     mod normal_recording;
     mod percent_counts;

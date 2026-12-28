@@ -13,6 +13,8 @@ pub(super) fn is_jump_motion(motion: Motion) -> bool {
         Motion::FileStart
             | Motion::FileEnd
             | Motion::GotoLine(_)
+            | Motion::BufferEnd(_)
+            | Motion::NextMark { .. }
             | Motion::GotoPercent(..=100)
             | Motion::GoToByte
             | Motion::ScreenTop
@@ -226,23 +228,24 @@ impl ChangeList {
         self.position = self.changes.len();
     }
 
-    /// Go to older change position (g;)
-    pub fn go_older(&mut self) -> Option<&ChangeLocation> {
+    /// `g;`: a count past the oldest change stops there, and it fails only
+    /// when already on it.
+    pub fn go_older(&mut self, count: usize) -> Option<&ChangeLocation> {
         if self.position > 0 {
-            self.position -= 1;
+            self.position = self.position.saturating_sub(count);
             self.changes.get(self.position)
         } else {
             None
         }
     }
 
-    /// Go to newer change position (g,)
-    pub fn go_newer(&mut self) -> Option<&ChangeLocation> {
+    /// `g,`, which stops at the newest change in the same way.
+    pub fn go_newer(&mut self, count: usize) -> Option<&ChangeLocation> {
         let newest = self.changes.len().checked_sub(1)?;
         if self.position == newest {
             return None;
         }
-        self.position = (self.position + 1).min(newest);
+        self.position = self.position.saturating_add(count).min(newest);
         self.changes.get(self.position)
     }
 

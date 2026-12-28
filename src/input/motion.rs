@@ -1,4 +1,5 @@
 use super::FindCharType;
+use super::char_motion::{next_character, previous_character};
 use crate::editor::text_object::{NUL, Pos, Walker, is_blank};
 use crate::editor::{Buffer, ClosedFolds, Mode};
 
@@ -10,6 +11,20 @@ pub enum Motion {
     Right,
     Up,
     Down,
+    NextCharacter, // <Space>
+    /// `<BS>`.
+    PreviousCharacter {
+        takes_line_break: bool,
+    },
+    /// `<C-End>`: the last character of the line a count names, or of the buffer.
+    BufferEnd(Option<usize>),
+    /// `]'` `` ]` `` `['` `` [` ``: the next or previous lowercase mark.
+    NextMark {
+        forward: bool,
+        linewise: bool,
+    },
+    /// The `gc` text object, the comment lines around the cursor.
+    CommentBlock,
     DisplayLineUp,            // gk - up one display line when wrap is enabled
     DisplayLineDown,          // gj - down one display line when wrap is enabled
     DisplayLineStart,         // g0 - start of current display line
@@ -139,6 +154,7 @@ impl Motion {
                 | Motion::ScreenBottom
                 | Motion::SearchMatch { linewise: true, .. }
                 | Motion::Place { linewise: true, .. }
+                | Motion::NextMark { linewise: true, .. }
         )
     }
 
@@ -174,6 +190,7 @@ impl Motion {
                     ..
                 }
                 | Motion::LineEnd
+                | Motion::BufferEnd(_)
                 | Motion::DisplayLineEnd
                 | Motion::LastNonBlank
                 | Motion::FindChar(_)
@@ -304,6 +321,12 @@ pub(crate) fn motion_end(
                 end.col = buffer.char_start(end.line, indent.min(buffer.last_char_col(end.line)));
             }
             return Some(end);
+        }
+        Motion::NextCharacter => {
+            return next_character(buffer, line, col, count, motion_use);
+        }
+        Motion::PreviousCharacter { takes_line_break } => {
+            return previous_character(buffer, line, col, count, motion_use, takes_line_break);
         }
         // Under an operator `l` can take the last character of the line.
         Motion::Right if operate => {
@@ -526,6 +549,20 @@ fn fixed_target(
         Motion::ToColumn | Motion::MiddleOfLine => None,
 
         Motion::NextFold | Motion::PreviousFold | Motion::FoldStart | Motion::FoldEnd => None,
+
+        Motion::BufferEnd(target) => {
+            let last_line = last_addressable_line(buffer);
+            let target_line =
+                target.map_or(last_line, |line| line.saturating_sub(1).min(last_line));
+            Some((target_line, buffer.last_char_col(target_line)))
+        }
+
+        // `motion_end` steps the characters itself, and the marks and the
+        // comment parts belong to the editor.
+        Motion::NextCharacter
+        | Motion::PreviousCharacter { .. }
+        | Motion::NextMark { .. }
+        | Motion::CommentBlock => None,
 
         Motion::DisplayLineMiddle => {
             // Screen-aware handling lives in Editor::apply_motion; operator

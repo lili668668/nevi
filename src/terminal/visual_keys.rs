@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{ex_commands, leave_visual_for_command, retype_key, run_normal_action};
 use crate::editor::{Editor, Mode, OperatedArea, VisualPut};
+use crate::input::cursor_keys::cursor_key_motion;
 use crate::input::replace_argument::ReplaceArgument;
 use crate::input::{KeyAction, Motion, Operator, signed_count};
 use crate::replay::{play_macro_on_lines, refuse_record_key};
@@ -43,29 +44,22 @@ pub(super) fn handle_replace_argument(editor: &mut Editor, key: KeyEvent) {
     }
 }
 
-/// The shifted and control cursor keys and `CTRL-N`, `CTRL-P` and `CTRL-M`,
-/// which are motions in Visual and Select mode (:h visual-index).
+/// `<Space>`, `<BS>`, the shifted and control cursor keys and `CTRL-N`,
+/// `CTRL-P` and `CTRL-M`, which are motions in Visual and Select mode
+/// (:h visual-index).
 pub(super) fn handle_cursor_key(editor: &mut Editor, key: KeyEvent, count: Option<usize>) -> bool {
+    if let Some(motion) = cursor_key_motion(key, count) {
+        editor.apply_motion(motion, count.unwrap_or(1));
+        return true;
+    }
     if key.modifiers.contains(KeyModifiers::ALT) {
         return false;
     }
     let control = key.modifiers.contains(KeyModifiers::CONTROL);
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-    let times = count.unwrap_or(1);
     match key.code {
-        KeyCode::Right if shift || control => editor.apply_motion(Motion::BigWordForward, times),
-        KeyCode::Left if shift || control => editor.apply_motion(Motion::BigWordBackward, times),
-        KeyCode::Home if control => editor.apply_motion(Motion::GotoLine(times), 1),
-        KeyCode::End if control => {
-            editor.apply_motion(count.map_or(Motion::FileEnd, Motion::GotoLine), 1);
-            editor.apply_motion(Motion::LineEnd, 1);
-        }
-        KeyCode::Home if shift => editor.apply_motion(Motion::LineStart, 1),
-        KeyCode::End if shift => editor.apply_motion(Motion::LineEnd, times),
         KeyCode::PageUp if shift => editor.apply_page_motion(Motion::PageUp, count),
         KeyCode::PageDown if shift => editor.apply_page_motion(Motion::PageDown, count),
-        KeyCode::Char('n') if control => editor.apply_motion(Motion::Down, times),
-        KeyCode::Char('p') if control => editor.apply_motion(Motion::Up, times),
         KeyCode::Char('m') if control => {
             editor.input_state.count = count;
             let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);

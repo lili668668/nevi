@@ -202,4 +202,18 @@ pub(super) const JUMP_CASES: &[OracleCase] = &[
         initial_text: "a1\nb2\nc3\nd4\ne5\nf6\n",
         keys: "jvgo<Esc>``x",
     },
+    case("g; with a count", "Aa<Esc>jAb<Esc>jAc<Esc>jAd<Esc>3g;x"),
+    case(
+        "g; with a count past the oldest change stops there",
+        "Aa<Esc>jAb<Esc>jAc<Esc>jAd<Esc>99g;x",
+    ),
+    case(
+        "g; fails on the oldest change",
+        "Aa<Esc>jAb<Esc>jAc<Esc>jAd<Esc>9g;2g;x",
+    ),
+    case("g, with a count", "Aa<Esc>jAb<Esc>jAc<Esc>jAd<Esc>9g;2g,x"),
+    case(
+        "g, with a count past the newest change stops there",
+        "Aa<Esc>jAb<Esc>jAc<Esc>jAd<Esc>9g;9g,x",
+    ),
 ];

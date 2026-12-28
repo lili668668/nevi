@@ -59,6 +59,15 @@ impl Editor {
                 }
                 true
             }
+            // `<C-End>` goes to the line and is then `$` there.
+            Motion::BufferEnd(line) => {
+                self.record_jump();
+                let last = last_addressable_line(self.buffer());
+                self.cursor.line = line.map_or(last, |line| line.saturating_sub(1).min(last));
+                self.extend_selection_to_line_end();
+                self.open_fold_at_cursor();
+                true
+            }
             Motion::Right => {
                 let col =
                     self.buffer()

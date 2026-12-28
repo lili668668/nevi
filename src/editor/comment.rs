@@ -1,6 +1,9 @@
 //! Commenting lines with `gc`, laid out as Neovim's built-in commenting does it
 //! (`runtime/lua/vim/_comment.lua`).
 
+use super::forced_motion::ForcedMotion;
+use super::operator_motion::MotionEnds;
+use super::text_object::Pos;
 use super::{Editor, MarkEffect};
 
 /// What Lua's `%s` matches.
@@ -78,11 +81,7 @@ impl Editor {
         if self.reject_read_only_edit() {
             return;
         }
-        let language = self.syntax.language_name();
-        let parts = CommentParts {
-            left: crate::syntax::get_comment_string(language),
-            right: crate::syntax::get_comment_end(language).unwrap_or(""),
-        };
+        let parts = self.comment_parts();
         let last = self.buffer().addressable_line_count().saturating_sub(1);
         let lines = self.raw_lines((start_line.min(last), end_line.min(last)));
         let with_text = || lines.iter().filter(|line| !is_blank(line));
@@ -109,6 +108,89 @@ impl Editor {
         self.undo_stack.end_undo_group();
         self.follow_comment_toggle(start_line.min(last));
         self.clamp_cursor();
+    }
+
+    fn comment_parts(&self) -> CommentParts {
+        let language = self.syntax.language_name();
+        CommentParts {
+            left: crate::syntax::get_comment_string(language),
+            right: crate::syntax::get_comment_end(language).unwrap_or(""),
+        }
+    }
+
+    /// The first and last line of the run of comment lines holding `line`.
+    fn comment_block(&self, line: usize) -> Option<(usize, usize)> {
+        let parts = self.comment_parts();
+        let commented = |line: &usize| {
+            self.raw_lines((*line, *line))
+                .first()
+                .is_some_and(|text| parts.is_commented(text))
+        };
+        if !commented(&line) {
+            return None;
+        }
+        let end = self.buffer().addressable_line_count();
+        let first = (0..line).rev().take_while(commented).last();
+        let last = (line + 1..end).take_while(commented).last();
+        Some((first.unwrap_or(line), last.unwrap_or(line)))
+    }
+
+    /// The range of the `gc` text object (:h o_gc), an empty one off a comment.
+    ///
+    /// Neovim selects the block as `{first}GV{last}G` does: it is linewise
+    /// whatever `v` or `V` forced, a closed fold over the first line is taken
+    /// from its start and one over the last is left as it is, a forced block is
+    /// the cursor's column, and `''` leads to the first line.
+    pub(super) fn comment_object_ends(&mut self) -> MotionEnds {
+        let cursor = Pos {
+            line: self.cursor.line,
+            col: self.cursor.col,
+        };
+        let curswant = self.curswant();
+        let to_line_end = curswant == usize::MAX;
+        let Some((first, last)) = self.comment_block(cursor.line) else {
+            return MotionEnds {
+                from: cursor,
+                to: cursor,
+                inclusive: false,
+                linewise: false,
+                keep_end: false,
+                to_line_end,
+                covers_folds: true,
+            };
+        };
+        let first = self
+            .closed_folds()
+            .containing(first)
+            .map_or(first, |(start, _)| start);
+        let block = self.forced_motion == Some(ForcedMotion::Blockwise);
+        if !block {
+            self.forced_motion = None;
+        }
+        let in_column = |line| {
+            let col = self.col_at_screen_column(line, curswant);
+            Pos {
+                line,
+                col: col.min(self.buffer().last_char_col(line)),
+            }
+        };
+        let (from, to) = (in_column(first), in_column(last));
+        let typed_at = self.cursor;
+        for end in [from, to] {
+            self.record_jump();
+            (self.cursor.line, self.cursor.col) = (end.line, end.col);
+            self.check_previous_context();
+        }
+        self.cursor = typed_at;
+        MotionEnds {
+            from: if block { from } else { Pos { col: 0, ..from } },
+            to,
+            inclusive: block,
+            linewise: !block,
+            keep_end: false,
+            to_line_end,
+            covers_folds: false,
+        }
     }
 
     /// `{Visual}gc`, which leaves the cursor in the column the selection starts

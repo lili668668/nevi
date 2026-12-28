@@ -173,6 +173,9 @@ impl Editor {
                         fails: false,
                     });
             }
+            Motion::NextMark { forward, linewise } => {
+                return Some(self.next_mark_end(forward, linewise, count));
+            }
             Motion::ToColumn => count.saturating_sub(1),
             Motion::MiddleOfLine => {
                 let tab_width = self.get_effective_tab_width();

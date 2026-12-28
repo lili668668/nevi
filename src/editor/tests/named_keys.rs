@@ -209,8 +209,8 @@ fn delete_fills_the_unnamed_register_like_x() {
 }
 
 #[test]
-fn ctrl_end_does_not_move_to_line_end() {
-    let mut editor = editor_with("alpha beta\n");
+fn ctrl_end_goes_to_the_last_character_of_the_file() {
+    let mut editor = editor_with("alpha beta\ngamma\n");
     press(&mut editor, KeyCode::End, KeyModifiers::CONTROL);
-    assert_eq!((editor.cursor.line, editor.cursor.col), (0, 0));
+    assert_eq!((editor.cursor.line, editor.cursor.col), (1, 4));
 }

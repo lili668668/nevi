@@ -74,7 +74,11 @@ pub(crate) fn motion_opens_folds(motion: Motion, changed_line: bool) -> bool {
         | WordEnd
         | BigWordForward
         | BigWordBackward
-        | BigWordEnd => true,
+        | BigWordEnd
+        | NextCharacter
+        | PreviousCharacter { .. }
+        | BufferEnd(_)
+        | NextMark { .. } => true,
         ParagraphForward | ParagraphBackward | SentenceForward | SentenceBackward
         | SectionForward | SectionBackward | SectionEndForward | SectionEndBackward
         | UnmatchedOpenBrace | UnmatchedCloseBrace | UnmatchedOpenParen | UnmatchedCloseParen

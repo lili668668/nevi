@@ -6,12 +6,16 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod autoindent_cases;
+mod automatic_mark_cases;
 mod block_insert_cases;
 mod block_register_cases;
 mod case_operator_cases;
 mod char_argument_cases;
+mod character_key_cases;
 mod cluster_cases;
 mod comment_cases;
+mod comment_object_cases;
+mod cursor_key_cases;
 mod dot_count_cases;
 mod dot_undo_cases;
 mod editing_cases;
@@ -74,12 +78,16 @@ mod visual_register_cases;
 mod visual_repeat_cases;
 
 use autoindent_cases::AUTOINDENT_CASES;
+use automatic_mark_cases::AUTOMATIC_MARK_CASES;
 use block_insert_cases::BLOCK_INSERT_CASES;
 use block_register_cases::BLOCK_REGISTER_CASES;
 use case_operator_cases::CASE_OPERATOR_CASES;
 use char_argument_cases::CHAR_ARGUMENT_CASES;
+use character_key_cases::CHARACTER_KEY_CASES;
 use cluster_cases::CLUSTER_CASES;
 use comment_cases::COMMENT_CASES;
+use comment_object_cases::COMMENT_OBJECT_CASES;
+use cursor_key_cases::CURSOR_KEY_CASES;
 use dot_count_cases::DOT_COUNT_CASES;
 use dot_undo_cases::DOT_UNDO_CASES;
 use editing_cases::EDITING_CASES;
@@ -1649,6 +1657,22 @@ const ORACLE_CATEGORIES: &[OracleCategory] = &[
     OracleCategory {
         name: "comments",
         cases: COMMENT_CASES,
+    },
+    OracleCategory {
+        name: "character-keys",
+        cases: CHARACTER_KEY_CASES,
+    },
+    OracleCategory {
+        name: "cursor-keys",
+        cases: CURSOR_KEY_CASES,
+    },
+    OracleCategory {
+        name: "comment-object",
+        cases: COMMENT_OBJECT_CASES,
+    },
+    OracleCategory {
+        name: "automatic-marks",
+        cases: AUTOMATIC_MARK_CASES,
     },
     OracleCategory {
         name: "kept-column",

@@ -84,6 +84,118 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "Scroll page up, same as PageUp",
         "shift up scrolls a page up",
     ),
+    vim_oracle(
+        "<Space>",
+        "Move right, on to the next line",
+        "Space goes on to the next line",
+    ),
+    vim_oracle(
+        "<BS>",
+        "Move left, back to the previous line",
+        "BS goes back to the last character of the line above",
+    ),
+    vim_oracle(
+        "<C-n>",
+        "Move down, same as j",
+        "Ctrl-N and Ctrl-P keep the column",
+    ),
+    vim_oracle(
+        "<C-p>",
+        "Move up, same as k",
+        "Ctrl-N and Ctrl-P keep the column",
+    ),
+    vim_oracle(
+        "{operator}<C-h>",
+        "Same as <BS> after an operator",
+        "Ctrl-H after an operator is BS",
+    ),
+    vim_oracle(
+        "{operator}<C-j>",
+        "Same as j after an operator",
+        "Ctrl-J after an operator is j",
+    ),
+    vim_oracle(
+        "<S-Right>",
+        "Move to the next word, same as w",
+        "Shift-Right is w",
+    ),
+    vim_oracle("<S-Left>", "Move back a word, same as b", "Shift-Left is b"),
+    vim_oracle(
+        "<C-Right>",
+        "Move to the next WORD, same as W",
+        "Control-Right is W",
+    ),
+    vim_oracle(
+        "<C-Left>",
+        "Move back a WORD, same as B",
+        "Control-Left is B",
+    ),
+    vim_oracle(
+        "<S-Home>",
+        "Move to the start of the line",
+        "Shift-Home is 0 and sets the column",
+    ),
+    vim_oracle(
+        "<S-End>",
+        "Move to the end of the line",
+        "Shift-End with a count is $",
+    ),
+    vim_oracle(
+        "<C-Home>",
+        "Move to the first line, or line [count]",
+        "Control-Home is the first line and keeps the column",
+    ),
+    vim_oracle(
+        "<C-End>",
+        "Move to the last character of the file, or of line [count]",
+        "Control-End is the last character",
+    ),
+    vim_oracle("<Insert>", "Enter insert mode, same as i", "Insert inserts"),
+    vim_oracle(
+        "{operator}gc",
+        "The comment lines around the cursor",
+        "delete a comment block",
+    ),
+    vim_oracle(
+        "'{ '}",
+        "Jump to the line where { or } would go",
+        "jump to the paragraph end mark",
+    ),
+    vim_oracle(
+        "`{ `}",
+        "Jump to where { or } would go",
+        "jump to the exact paragraph start mark",
+    ),
+    vim_oracle(
+        "'( ')",
+        "Jump to the line where ( or ) would go",
+        "jump to the sentence end mark",
+    ),
+    vim_oracle(
+        "`( `)",
+        "Jump to where ( or ) would go",
+        "jump to the exact sentence start mark",
+    ),
+    vim_oracle(
+        "]'",
+        "Jump to the line of the next lowercase mark",
+        "next lowercase mark line",
+    ),
+    vim_oracle(
+        "['",
+        "Jump to the line of the previous lowercase mark",
+        "previous lowercase mark line",
+    ),
+    vim_oracle(
+        "]`",
+        "Jump to the next lowercase mark",
+        "next lowercase mark exactly",
+    ),
+    vim_oracle(
+        "[`",
+        "Jump to the previous lowercase mark",
+        "previous lowercase mark exactly",
+    ),
     vim_oracle("j", "Move cursor down", "move down"),
     vim_oracle("k", "Move cursor up", "move up"),
     vim_oracle("l", "Move cursor right", "move right"),
@@ -1851,6 +1963,41 @@ const KEYBIND_COVERAGE: &[KeybindCoverage] = &[
         "<C-n>",
         "Extend the selection down, same as j",
         "ctrl-n in visual mode moves down",
+    ),
+    visual_oracle(
+        "<Space>",
+        "Extend the selection right, on to the next line",
+        "Visual Space takes the line break",
+    ),
+    visual_oracle(
+        "<BS>",
+        "Extend the selection left, back to the previous line",
+        "Visual BS takes the line break",
+    ),
+    visual_oracle(
+        "<S-Right>",
+        "Extend to the next word, same as w",
+        "Visual Shift-Right is w",
+    ),
+    visual_oracle(
+        "<C-Right>",
+        "Extend to the next WORD, same as W",
+        "Visual Control-Right is W",
+    ),
+    visual_oracle(
+        "<C-S-Left>",
+        "Extend back a word, same as b",
+        "Visual Control-Shift-Left is b",
+    ),
+    visual_oracle(
+        "<C-Home>",
+        "Extend to the first line, or line [count]",
+        "Visual Control-Home",
+    ),
+    visual_oracle(
+        "<C-End>",
+        "Extend to the end of the last line, or of line [count]",
+        "Visual Control-End takes the last line break",
     ),
     visual_oracle(
         "<C-p>",

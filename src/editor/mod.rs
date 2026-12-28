@@ -6603,8 +6603,8 @@ impl Editor {
     }
 
     /// Go to older change position (g;)
-    pub fn change_list_older(&mut self) -> bool {
-        if let Some(loc) = self.change_list.go_older().cloned() {
+    pub fn change_list_older(&mut self, count: usize) -> bool {
+        if let Some(loc) = self.change_list.go_older(count).cloned() {
             self.note_linewise(false);
             self.cursor.line = loc.line;
             self.cursor.col = loc.col;
@@ -6617,8 +6617,8 @@ impl Editor {
     }
 
     /// Go to newer change position (g,)
-    pub fn change_list_newer(&mut self) -> bool {
-        if let Some(loc) = self.change_list.go_newer().cloned() {
+    pub fn change_list_newer(&mut self, count: usize) -> bool {
+        if let Some(loc) = self.change_list.go_newer(count).cloned() {
             self.note_linewise(false);
             self.cursor.line = loc.line;
             self.cursor.col = loc.col;
@@ -6697,6 +6697,18 @@ impl Editor {
     /// when a file is read; the visual marks are the last selection in buffer
     /// order.
     fn special_mark_position(&self, mark: char) -> Option<(usize, usize)> {
+        // `'{` `'}` `'(` `')` are where one paragraph or sentence motion ends.
+        let motion = match mark {
+            '{' => Some(Motion::ParagraphBackward),
+            '}' => Some(Motion::ParagraphForward),
+            '(' => Some(Motion::SentenceBackward),
+            ')' => Some(Motion::SentenceForward),
+            _ => None,
+        };
+        if let Some(motion) = motion {
+            let end = self.cursor_motion_end(motion, 1, self.text_rows(), MotionUse::Move)?;
+            return Some((end.line, end.col));
+        }
         let last_line = self.buffer().addressable_line_count().saturating_sub(1);
         let (start, end) = match mark {
             '[' | ']' => self
@@ -8531,7 +8543,7 @@ impl Editor {
                     _ if vertical => Some(self.curswant()),
                     Motion::ToColumn => Some(count.saturating_sub(1)),
                     // Vim: after $, vertical motion sticks to end of line.
-                    Motion::LineEnd => Some(usize::MAX),
+                    Motion::LineEnd | Motion::BufferEnd(_) => Some(usize::MAX),
                     _ => None,
                 };
                 // Use standard motion handling

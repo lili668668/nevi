@@ -91,4 +91,18 @@ pub(super) const REGISTER_PLAY_CASES: &[OracleCase] = &[
     ),
     case("the file name register cannot be played", TEXT, "qqx@%xq@q"),
     case("the clipboard is played", PLAY, "\"+yyj@+"),
+    case("q after an operator cancels it", TEXT, "jdqdgo"),
+    case("q after a g operator cancels it", TEXT, "gUqax<Esc>"),
+    case("a count before the last q is dropped", TEXT, "qax3qjp"),
+    case(
+        "a count before the last q does not reach the next command",
+        TEXT,
+        "qqx3qfg",
+    ),
+    case("a register before the last q is dropped", TEXT, "qax3q\"ap"),
+    case(
+        "Ctrl-N and a word key are recorded",
+        TEXT,
+        "qa<C-Right><C-n>xq0gg@a",
+    ),
 ];

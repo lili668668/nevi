@@ -9,14 +9,14 @@ the test suite enforces, so it cannot drift from what is actually verified.
 
 ## Summary
 
-- **626 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **59 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
-- **467 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
-  - 415 verified against real Neovim (v0.11.3) by the Vim oracle
+- **652 keybinds implemented** ([KEYBINDINGS.md](KEYBINDINGS.md)), **51 planned** ([KEYBINDS_ROADMAP.md](KEYBINDS_ROADMAP.md))
+- **498 keybinds in the coverage inventory**, each mapped to the automated test that protects it:
+  - 446 verified against real Neovim (v0.11.3) by the Vim oracle
   - 51 protected by focused Nevi regression tests
   - 1 covered as default-keymap plumbing with dedicated tests
-- **6388 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), join (20), motion-kind (56), range-swap (34), put-indent (14), comments (25), kept-column (42), jumps (66), read-only-register (22), register-play (28), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), clusters (138), side-scroll (36), indent (61), insert-entry (22), linewise-operators (67), marks (58), mark-adjust (89), motion-boundaries (190), numbers (41), open-line (20), playback (160), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), forced-motion (228), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137), fold-create (30), fold-open (63), fold-visual (14), fold-motion (74), fold-step (30), fold-paragraph (18), fold-scroll (37), fold-operator (65), fold-put (16), fold-selection (19), fold-insert (27), fold-edge (176), fold-column (69), fold-split (18), fold-edit-closed (61), fold-edit-open (61), fold-edit-nested (61), fold-command (31), fold-range (56), fold-do (11), file-format (57), mapping (104)
+- **6530 oracle cases**: dot-and-undo (51), replace-mode-keys (16), insert-keys (52), one-command (27), ex-ranges (110), filters (68), line-commands (415), join (20), motion-kind (56), range-swap (34), put-indent (14), comments (25), character-keys (39), cursor-keys (33), comment-object (27), automatic-marks (32), kept-column (42), jumps (71), read-only-register (22), register-play (34), screen-line-operator (9), replace-key (39), undo-cursor (60), motions (231), autoindent (42), dot-count (25), editing (307), increment (31), screen-column (194), clusters (138), side-scroll (36), indent (61), insert-entry (22), linewise-operators (67), marks (58), mark-adjust (89), motion-boundaries (190), numbers (41), open-line (20), playback (160), replace (31), search (91), search-commands (212), search-patterns (114), substitute (263), text-objects (86), undo-redo (2), viewport (23), visual (265), visual-count (54), visual-keys (17), visual-prefix (111), visual-register (72), reflow (157), forced-motion (228), case-operators (90), char-argument (42), block-register (139), visual-put (66), visual-repeat (76), visual-insert (44), block-insert (49), visual-final-line (55), select-mode (137), fold-create (30), fold-open (63), fold-visual (14), fold-motion (74), fold-step (30), fold-paragraph (18), fold-scroll (37), fold-operator (65), fold-put (16), fold-selection (19), fold-insert (27), fold-edge (176), fold-column (69), fold-split (18), fold-edit-closed (61), fold-edit-open (61), fold-edit-nested (61), fold-command (31), fold-range (56), fold-do (11), file-format (57), mapping (104)
 - **0 tracked coverage gaps**
-- **392 of 677 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
+- **398 of 689 documented keybind rows map to an inventoried keybind**; the rest work today but are not yet individually tracked ([full list below](#documented-but-not-yet-inventoried))
 
 ## How the Vim oracle works
 
@@ -39,6 +39,30 @@ claim protection.
 | `h` | Move cursor left | `move left` |
 | `<S-Down>` | Scroll page down, same as PageDown | `shift down scrolls a page down` |
 | `<S-Up>` | Scroll page up, same as PageUp | `shift up scrolls a page up` |
+| `<Space>` | Move right, on to the next line | `Space goes on to the next line` |
+| `<BS>` | Move left, back to the previous line | `BS goes back to the last character of the line above` |
+| `<C-n>` | Move down, same as j | `Ctrl-N and Ctrl-P keep the column` |
+| `<C-p>` | Move up, same as k | `Ctrl-N and Ctrl-P keep the column` |
+| `{operator}<C-h>` | Same as <BS> after an operator | `Ctrl-H after an operator is BS` |
+| `{operator}<C-j>` | Same as j after an operator | `Ctrl-J after an operator is j` |
+| `<S-Right>` | Move to the next word, same as w | `Shift-Right is w` |
+| `<S-Left>` | Move back a word, same as b | `Shift-Left is b` |
+| `<C-Right>` | Move to the next WORD, same as W | `Control-Right is W` |
+| `<C-Left>` | Move back a WORD, same as B | `Control-Left is B` |
+| `<S-Home>` | Move to the start of the line | `Shift-Home is 0 and sets the column` |
+| `<S-End>` | Move to the end of the line | `Shift-End with a count is $` |
+| `<C-Home>` | Move to the first line, or line [count] | `Control-Home is the first line and keeps the column` |
+| `<C-End>` | Move to the last character of the file, or of line [count] | `Control-End is the last character` |
+| `<Insert>` | Enter insert mode, same as i | `Insert inserts` |
+| `{operator}gc` | The comment lines around the cursor | `delete a comment block` |
+| `'{ '}` | Jump to the line where { or } would go | `jump to the paragraph end mark` |
+| ``{ `}` | Jump to where { or } would go | `jump to the exact paragraph start mark` |
+| `'( ')` | Jump to the line where ( or ) would go | `jump to the sentence end mark` |
+| ``( `)` | Jump to where ( or ) would go | `jump to the exact sentence start mark` |
+| `]'` | Jump to the line of the next lowercase mark | `next lowercase mark line` |
+| `['` | Jump to the line of the previous lowercase mark | `previous lowercase mark line` |
+| `]`` | Jump to the next lowercase mark | `next lowercase mark exactly` |
+| `[`` | Jump to the previous lowercase mark | `previous lowercase mark exactly` |
 | `j` | Move cursor down | `move down` |
 | `k` | Move cursor up | `move up` |
 | `l` | Move cursor right | `move right` |
@@ -411,6 +435,13 @@ claim protection.
 | `gH` | Switch to linewise Select mode | `gH in characterwise visual mode selects lines` |
 | `g<C-h>` | Switch to blockwise Select mode | `g ctrl-h in visual mode selects a block` |
 | `<C-n>` | Extend the selection down, same as j | `ctrl-n in visual mode moves down` |
+| `<Space>` | Extend the selection right, on to the next line | `Visual Space takes the line break` |
+| `<BS>` | Extend the selection left, back to the previous line | `Visual BS takes the line break` |
+| `<S-Right>` | Extend to the next word, same as w | `Visual Shift-Right is w` |
+| `<C-Right>` | Extend to the next WORD, same as W | `Visual Control-Right is W` |
+| `<C-S-Left>` | Extend back a word, same as b | `Visual Control-Shift-Left is b` |
+| `<C-Home>` | Extend to the first line, or line [count] | `Visual Control-Home` |
+| `<C-End>` | Extend to the end of the last line, or of line [count] | `Visual Control-End takes the last line break` |
 | `<C-p>` | Extend the selection up, same as k | `ctrl-p in visual mode moves up` |
 | `<C-m>` | Extend the selection to the next line | `ctrl-m in visual mode moves to the next line` |
 | `<C-q>` | Same as CTRL-V | `ctrl-q in visual mode turns the selection into a block` |
@@ -530,10 +561,12 @@ like `dw` are tracked as single inventory entries, so their building-block
 rows may already be covered compositionally.)
 
 <details>
-<summary>285 untracked rows</summary>
+<summary>291 untracked rows</summary>
 
 | Keybind | Behavior |
 |---------|----------|
+| `Shift+Right` / `Shift+Left` | Same as `w` / `b`, also with `Ctrl` held too |
+| `Shift+Home` / `Shift+End` | Same as `Home` / `End` |
 | ``` `` ``` | Jump to the exact position before the last jump |
 | `>` | Indent right |
 | `<` | Indent left |
@@ -569,6 +602,8 @@ rows may already be covered compositionally.)
 | `` `{a-z} `` | Jump to exact position of local mark |
 | `'{A-Z}` | Jump to line of global mark |
 | `` `{A-Z} `` | Jump to exact position of global mark |
+| `'{` / `'}` | Jump to the line where the paragraph motion `{` / `}` would go |
+| `'(` / `')` | Jump to the line where the sentence motion `(` / `)` would go |
 | `:Macros` | Open all recorded macros as notation in a read-only `[macros]` buffer |
 | `:MacroEdit {a-z}` | Edit one register's notation in a `[macro-{register}]` scratch buffer; `:w` applies it back to the register (empty content clears it) |
 | `Home` / `End` | Move to the start / end of the line |
@@ -588,6 +623,7 @@ rows may already be covered compositionally.)
 | `PageUp` / `Shift+Up` | Scroll a page up and continue replacing; a move starts a new undo step |
 | `'{mark}` / `` `{mark} `` | Extend the selection to a mark; a mark in another file ends Visual mode first |
 | `Home` / `End` | Same as `0` / `$` |
+| `Shift+Right` / `Shift+Left` | Same as `w` / `b`, also with `Ctrl` held too |
 | `Shift+Home` / `Shift+End` | Same as `Home` / `End` |
 | `"{register}` | Use that register for the next `d`, `x`, `c`, `s`, `y` or `p`, or their uppercase forms; any other command drops it |
 | `g Ctrl+a` / `g Ctrl+x` | The same, but each line with a number changes by one step more than the one before (1, 2, 3) |
@@ -599,6 +635,7 @@ rows may already be covered compositionally.)
 | `Ctrl+w {key}` | Window commands. Moving to a window on the same buffer keeps the selection; splitting, closing, or reaching another buffer ends Visual mode |
 | `Ctrl+r {register}` | Put the text that typing or deleting removes into that register. The choice stays for later selections, as in Neovim |
 | `` i` `` / `` a` `` | Inner/around backticks |
+| `gc` | The [comment](#comment) lines around the cursor, after an operator only |
 | `"+` | System clipboard |
 | `"*` | Selection clipboard (same as `+` on macOS) |
 | `"%` | Current filename |
