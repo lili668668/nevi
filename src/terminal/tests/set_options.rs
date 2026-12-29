@@ -35,11 +35,11 @@ fn set_takes_everything_after_the_command_name() {
 fn typed_set_changes_options_and_answers_queries() {
     let mut editor = editor_with("one\ntwo\n");
 
-    feed(&mut editor, ":set nonu rnu cul<CR>");
+    feed(&mut editor, ":set nonu rnu nocul<CR>");
     assert_eq!(editor.mode, Mode::Normal);
     assert!(!editor.settings.editor.line_numbers);
     assert!(editor.settings.editor.relative_numbers);
-    assert!(editor.settings.editor.cursor_line);
+    assert!(!editor.settings.editor.cursor_line);
 
     feed(&mut editor, ":set ts?<CR>");
     assert_eq!(editor.status_message.as_deref(), Some("  tabstop=4"));

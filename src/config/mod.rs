@@ -325,7 +325,7 @@ pub struct EditorSettings {
     pub sign_column: SignColumn,
     /// Vim's `fillchars`; only `eob` is drawn (default: the UI style's filler)
     pub fillchars: FillChars,
-    /// Highlight current line (default: false)
+    /// Highlight current line (default: true, unlike nvim). See ADR 0003.
     pub cursor_line: bool,
     /// Lines to keep visible above/below cursor (default: 8)
     pub scroll_off: usize,
@@ -365,7 +365,7 @@ impl Default for EditorSettings {
             relative_numbers: false,
             sign_column: SignColumn::Yes,
             fillchars: FillChars::default(),
-            cursor_line: false,
+            cursor_line: true,
             scroll_off: 8, // Neovim-like default
             auto_indent: true,
             wrap: false,
@@ -1299,7 +1299,7 @@ fn default_config_template() -> &'static str {
 # relative_numbers = false   # Show relative line numbers
 # sign_column = "yes"        # Git/diagnostic gutter: "auto" (only when a sign exists, like nvim), "yes", "no"
 # fillchars = "eob:~"        # Filler on rows past the end of the file (default: blank in rich, ~ in minimal)
-# cursor_line = false        # Highlight current line
+# cursor_line = true         # Highlight current line
 # scroll_off = 8             # Lines to keep visible above/below cursor
 # ignore_case = false        # Ignore case in / and ? searches, like Vim's ignorecase
 # smart_case = false         # With ignore_case, an uppercase letter in the pattern matches case
@@ -2102,6 +2102,16 @@ mod tests {
         assert!(!s.editor.mouse);
         let s: Settings = toml::from_str("").expect("parse empty");
         assert!(s.editor.mouse);
+    }
+
+    #[test]
+    fn cursor_line_defaults_on_and_toml_can_disable() {
+        assert!(EditorSettings::default().cursor_line);
+        let s: Settings = toml::from_str("[editor]\ntab_width = 2\n").expect("parse [editor]");
+        assert!(s.editor.cursor_line);
+        let s: Settings =
+            toml::from_str("[editor]\ncursor_line = false\n").expect("parse [editor]");
+        assert!(!s.editor.cursor_line);
     }
 
     #[test]

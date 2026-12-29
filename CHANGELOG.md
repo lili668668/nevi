@@ -122,6 +122,7 @@
 
 ### Interface
 
+- The cursor line is now highlighted by default, so the cursor is easy to find at a glance. Neovim leaves `cursorline` off; set `cursor_line = false` under `[editor]`, or `:set nocul` for the session, to do the same. Only the background changes: unused code and the text a labeled jump dims now keep their color on that line, where they were mixed toward the cursor line's color before. As in Neovim, the highlight is hidden while a Visual or Select selection is shown. See [ADR 0003](docs/adr/0003-cursor-line-on-by-default.md).
 - `gy` in Visual mode copies a reference to the selection for an AI prompt: the file's absolute path with its line numbers, such as `/home/me/proj/src/main.rs:483-485`, then the selected text in a code block marked with the file's language. It goes to the system clipboard only, so your registers stay as they were, and the status line says when the file has unsaved changes. A buffer without a file name copies nothing.
 - Pressing `g` in Normal or Visual mode now shows a popup at once that lists what can follow it in that mode, in as many columns as the window takes, as the leader popup does.
 - `Esc` and `Ctrl+[` now close the finder, like `Ctrl+c`, also when you have typed something. Before, the first press switched to a Normal mode and the second one closed it. The files, live grep, buffers, buffer lines, diagnostics, git changes and keymaps pickers have no Normal mode any more, so `j`, `k`, `g`, `G` and `p` are typed into the search there instead of navigating: use `Ctrl+j`/`Ctrl+k`, `Ctrl+n`/`Ctrl+p` or the arrows to move, `PageUp` and `PageDown` to move a page, and `Ctrl+t` to toggle the preview. Their input line no longer shows `[I]`. The Harpoon, marks and terminal pickers still open in Normal mode with the same keys, but once you start filtering, `Esc` closes them instead of going back. The `Ctrl+t` hint moved from under the preview to next to the result count, in every picker that has a preview, also while the preview is off.
@@ -145,6 +146,7 @@
 
 ### Fixed
 
+- Keys typed faster than the screen was redrawn, as when holding `j`, could leave parts of an earlier frame behind, such as a second highlighted cursor line, a bright line number or a Visual selection that had ended. Each key now adds to what is waiting to be repainted instead of replacing it.
 - The leader popup now lists every entry, in several columns. Before, it showed only the first eight and left the rest out without saying so; a window too small for all of them now says how many are not shown.
 - The cursor stays on screen when its window changes size: after resizing the terminal, resizing, maximizing or equalizing windows, closing the other windows, or opening or widening the explorer. Before, with soft wrap on, a narrower window could push the cursor line below the bottom edge until the next key, and so could a shorter terminal with or without wrap.
 - If a language server failed to start or stopped, `:LspRestart` lets you retry for the current file without quitting Nevi. (#462)

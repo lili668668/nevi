@@ -16,17 +16,17 @@ use alacritty_terminal::vte::ansi::{Color as AnsiColor, NamedColor};
 use crossterm::style::Color;
 use std::path::PathBuf;
 
-const COLS: u16 = 100;
-const ROWS: u16 = 30;
+pub(super) const COLS: u16 = 100;
+pub(super) const ROWS: u16 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Cell {
-    ch: char,
-    fg: Color,
-    bg: Color,
+pub(super) struct Cell {
+    pub(super) ch: char,
+    pub(super) fg: Color,
+    pub(super) bg: Color,
 }
 
-type Screen = Vec<Vec<Cell>>;
+pub(super) type Screen = Vec<Vec<Cell>>;
 
 fn color(color: AnsiColor) -> Color {
     match color {
@@ -41,7 +41,7 @@ fn color(color: AnsiColor) -> Color {
     }
 }
 
-fn replay(bytes: &str) -> Screen {
+pub(super) fn replay(bytes: &str) -> Screen {
     let dimensions = ReplayDimensions {
         rows: ROWS as usize,
         cols: COLS as usize,
@@ -65,7 +65,7 @@ fn replay(bytes: &str) -> Screen {
         .collect()
 }
 
-fn draw(editor: &Editor) -> Screen {
+pub(super) fn draw(editor: &Editor) -> Screen {
     replay(&render_editor_to_string(editor))
 }
 
@@ -106,7 +106,7 @@ fn text(screen: &Screen, row: usize) -> String {
     screen[row].iter().map(|cell| cell.ch).collect()
 }
 
-fn find(screen: &Screen, needle: &str) -> (usize, usize) {
+pub(super) fn find(screen: &Screen, needle: &str) -> (usize, usize) {
     (0..screen.len())
         .find_map(|row| {
             let text = text(screen, row);
@@ -116,7 +116,7 @@ fn find(screen: &Screen, needle: &str) -> (usize, usize) {
         .unwrap_or_else(|| panic!("{needle:?} is not on screen"))
 }
 
-fn cell(screen: &Screen, needle: &str) -> Cell {
+pub(super) fn cell(screen: &Screen, needle: &str) -> Cell {
     let (row, col) = find(screen, needle);
     screen[row][col]
 }
@@ -576,13 +576,14 @@ fn unnecessary_code_fades_the_same_way_on_and_off_the_cursor_line() {
 
     let screen = assert_same_text_colors(&mut editor);
 
-    for (word, behind) in [
-        ("alpha", theme.ui.cursor_line),
-        ("bravo", theme.ui.background),
-    ] {
+    for word in ["alpha", "bravo"] {
         assert_eq!(
             cell(&screen, word).fg,
-            fade_toward(theme.ui.foreground, behind, UNNECESSARY_TEXT_KEEP),
+            fade_toward(
+                theme.ui.foreground,
+                theme.ui.background,
+                UNNECESSARY_TEXT_KEEP
+            ),
             "{word}"
         );
     }
@@ -605,6 +606,8 @@ fn a_labeled_jump_dims_text_the_same_way() {
 #[test]
 fn previewing_another_theme_stays_transparent() {
     let mut editor = editor_with("demo\n");
+    // github-light's cursor line has the color of one of its surfaces.
+    editor.settings.editor.cursor_line = false;
     editor.open_theme_picker();
     editor.preview_theme("github-light");
     let light = editor.theme_manager.theme().clone();

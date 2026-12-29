@@ -45,7 +45,7 @@ until you set it. Every key below is optional.
 | `relative_numbers` | `false` | Relative line numbers |
 | `sign_column` | `"yes"` | Git and diagnostic gutter. `"auto"` shows it only while a sign exists, like nvim. `"no"` hides it. `:set signcolumn=auto` switches it at runtime. |
 | `fillchars` | unset | Vim's `fillchars`, only the `eob` item: the character drawn at the left edge of each window on rows past the end of the file. Unset, rich mode leaves those rows blank and minimal mode draws `~`. `"eob:~"` gives Vim's look in either style, and `"eob: "` (a plain space, no backslash) blanks it. Nvim's other items, such as `vert:|`, are accepted so a copied value still loads, but only `eob` is drawn. |
-| `cursor_line` | `false` | Highlight the cursor row |
+| `cursor_line` | `true` | Highlight the background of the cursor row, leaving text colors as they are. Hidden while a Visual or Select selection is shown, like Neovim. Neovim's `cursorline` is off by default; `:set nocul` turns it off for the session. See [ADR 0003](docs/adr/0003-cursor-line-on-by-default.md). |
 | `scroll_off` | `8` | Lines kept visible above and below the cursor |
 | `ignore_case` | `false` | Vim's `ignorecase`: `/`, `?`, `n`, `N`, `*`, `#` and `:s` match letters in any case. `:set ignorecase` and `:set noignorecase` switch it for the session. |
 | `smart_case` | `false` | Vim's `smartcase`: with `ignore_case` on, a typed pattern that has an uppercase letter matches case. It does nothing on its own, and `*` and `#` are not affected. `:set smartcase` switches it for the session. |

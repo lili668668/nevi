@@ -464,15 +464,6 @@ impl RenderLineContext<'_> {
         }
     }
 
-    /// The theme color behind this line, for faded text to mix toward.
-    fn fade_bg(&self) -> Color {
-        if self.is_cursor_line {
-            self.colors.cursor_line_bg
-        } else {
-            self.colors.editor_fade_bg
-        }
-    }
-
     /// The char of the character of `len` chars at `source_col` whose search
     /// match or jump target colors the whole of it, else the first one.
     fn highlighted_col(&self, source_col: usize, len: usize) -> usize {
@@ -533,7 +524,7 @@ impl RenderLineContext<'_> {
             };
             (
                 base_bg,
-                fade_toward(fg, self.fade_bg(), JUMP_DIMMED_TEXT_KEEP),
+                fade_toward(fg, self.colors.editor_fade_bg, JUMP_DIMMED_TEXT_KEEP),
             )
         } else if in_visual {
             (
@@ -550,7 +541,7 @@ impl RenderLineContext<'_> {
             let fg = syntax_color.unwrap_or(self.colors.editor_fg);
             (
                 base_bg,
-                fade_toward(fg, self.fade_bg(), UNNECESSARY_TEXT_KEEP),
+                fade_toward(fg, self.colors.editor_fade_bg, UNNECESSARY_TEXT_KEEP),
             )
         } else {
             (base_bg, syntax_color.unwrap_or(self.colors.editor_fg))
@@ -2075,7 +2066,7 @@ impl Terminal {
 
         let show_line_numbers = editor.settings.editor.line_numbers;
         let show_relative = editor.settings.editor.relative_numbers;
-        let highlight_cursor_line = editor.settings.editor.cursor_line;
+        let highlight_cursor_line = Self::highlights_cursor_line(editor, true);
         let pane_width = pane.rect.width as usize;
 
         let text_area_width = pane_width.saturating_sub(editor.gutter_width(pane.buffer_idx));
@@ -2177,6 +2168,12 @@ impl Terminal {
         Ok(())
     }
 
+    /// Whether the pane's cursor row gets the `cursor_line` background. As in
+    /// Neovim, no row does while a Visual selection is shown.
+    fn highlights_cursor_line(editor: &Editor, is_active: bool) -> bool {
+        is_active && editor.settings.editor.cursor_line && !editor.selection_mode().is_visual()
+    }
+
     /// Render a single pane's content
     fn render_pane(&mut self, editor: &Editor, pane: &Pane, is_active: bool) -> anyhow::Result<()> {
         let buffer = editor.buffer_at(pane.buffer_idx).unwrap();
@@ -2197,7 +2194,7 @@ impl Terminal {
         // Settings
         let show_line_numbers = editor.settings.editor.line_numbers;
         let show_relative = editor.settings.editor.relative_numbers;
-        let highlight_cursor_line = is_active && editor.settings.editor.cursor_line;
+        let highlight_cursor_line = Self::highlights_cursor_line(editor, is_active);
         let wrap_enabled = editor.settings.editor.wrap;
 
         let pane_height = rect.height as usize;
@@ -6991,6 +6988,7 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     let cursor_same_row_damage =
         CursorSameRowDamageCandidate::capture(editor, key).filter(|_| typed);
     let content_row_damage = ContentRowDamageCandidate::capture(editor, key).filter(|_| typed);
+    let unrendered_damage = editor.render_damage.clone();
 
     // Default key-driven redraws to full-frame because most keys can affect
     // selections, decorations, overlays, or buffer text. Narrow safe paths can
@@ -7181,6 +7179,9 @@ fn handle_key_inner(editor: &mut Editor, key: KeyEvent) {
     if let Some(content_row_damage) = content_row_damage {
         content_row_damage.apply(editor);
     }
+    // Keys typed faster than frames are drawn share one repaint, and the
+    // narrowing above covers this key alone.
+    editor.render_damage.merge(unrendered_damage);
 }
 
 /// Resume typing once the command after `i_CTRL-O` is complete, which may
@@ -11378,6 +11379,7 @@ mod tests {
     mod char_argument;
     mod clusters;
     mod control_chars;
+    mod cursor_line;
     mod ex_commands;
     mod file_format;
     mod file_openers;

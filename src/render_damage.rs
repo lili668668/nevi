@@ -101,6 +101,18 @@ impl RenderDamage {
     pub fn clear_after_full_render(&mut self) {
         *self = Self::clean();
     }
+
+    /// Adds what `earlier` still had to repaint.
+    pub fn merge(&mut self, earlier: Self) {
+        if earlier.full {
+            self.mark_full();
+        } else if !self.full {
+            self.statusline |= earlier.statusline;
+            self.bufferline |= earlier.bufferline;
+            self.command_line |= earlier.command_line;
+            self.editor_rows.extend(earlier.editor_rows);
+        }
+    }
 }
 
 impl Default for RenderDamage {

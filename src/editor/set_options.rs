@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(set(&mut editor, "mouse?").as_deref(), Some("  mouse="));
         assert_eq!(
             set(&mut editor, "wrap? cul?").as_deref(),
-            Some("nowrap  nocursorline")
+            Some("nowrap    cursorline")
         );
     }
 
@@ -700,11 +700,11 @@ mod tests {
         assert_eq!(editor.settings.editor.scroll_off, 3);
 
         assert_eq!(
-            error(&mut editor, "wrap bogus cul"),
+            error(&mut editor, "wrap bogus nocul"),
             "Unknown option: bogus"
         );
         assert!(editor.settings.editor.wrap, "applied before the error");
-        assert!(!editor.settings.editor.cursor_line, "not reached");
+        assert!(editor.settings.editor.cursor_line, "not reached");
     }
 
     #[test]
